@@ -765,17 +765,16 @@ struct TreeBuilder {
     block: Option<Block>,
 }
 
-/// An open multi-line block: the body's indent (its first line's depth), the
-/// captured lines, and the value already written on the opener line — PBI
-/// Desktop puts an expression's first line there when it continues below.
+/// An open multi-line expression. Desktop can put the first line of the
+/// expression on the opener itself (`prefix`).
 struct Block {
-    indent: usize,
+    /// Minimum (tabs, additional spaces) for a non-blank body line.
+    min_indent: (usize, usize),
+    /// Strip at most the first body line's tab count from each unfenced line.
+    dedent_tabs: usize,
     body: Vec<String>,
     prefix: Option<String>,
-    /// Set for a ```` ``` ```` fenced block: the opener line's depth. Its body
-    /// is kept raw until the closing fence, then dedented by the common tab
-    /// indent — no other trimming.
-    fence: Option<usize>,
+    fenced: bool,
 }
 
 /// Where [`TreeBuilder::place_spaced`] puts a line indented with spaces.
@@ -801,27 +800,27 @@ impl TreeBuilder {
                 // fence. A non-blank line at or above the opener's depth means
                 // the fence was never closed: end the block there rather than
                 // swallow the rest of the file.
-                Some(block) if block.fence.is_some() => {
+                Some(block) if block.fenced => {
                     if raw.trim() == FENCE {
                         self.close_block();
                         continue;
                     }
-                    let unterminated = block
-                        .fence
-                        .is_some_and(|opener| !raw.trim().is_empty() && depth <= opener);
-                    if !unterminated {
+                    let inside =
+                        raw.trim().is_empty() || indent_with_spaces(raw, depth) >= block.min_indent;
+                    if inside {
                         block.body.push((*raw).to_string());
                     }
-                    !unterminated
+                    inside
                 }
-                // Blank lines and lines at or below the body's indent belong
-                // to the block; trailing blanks are trimmed on close.
+                // Trailing blank lines are trimmed on close.
                 Some(block) if raw.trim().is_empty() => {
                     block.body.push(String::new());
                     true
                 }
-                Some(block) if depth >= block.indent => {
-                    block.body.push(raw[block.indent..].to_string());
+                Some(block) if indent_with_spaces(raw, depth) >= block.min_indent => {
+                    block
+                        .body
+                        .push(raw[depth.min(block.dedent_tabs)..].to_string());
                     true
                 }
                 _ => false,
@@ -897,15 +896,22 @@ impl TreeBuilder {
 
             if line.equals_form {
                 let value = line.value.unwrap_or_default();
+                // A partition source has no child properties. It can use spaces
+                // beyond the opener's tabs for any line of its body (#223).
+                let source_min_indent = (line.key == "source" && line.name.is_none()).then(|| {
+                    let (tabs, spaces) = indent_with_spaces(raw, depth);
+                    (tabs, spaces + 1)
+                });
                 // `key = ```` opens a verbatim block ending at a ```` ``` ````
                 // line (TMDL spec); `key = ```text```` is verbatim inline.
                 if value.trim_end() == FENCE {
                     self.open(node, depth);
                     self.block = Some(Block {
-                        indent: 0,
+                        min_indent: source_min_indent.unwrap_or((depth + 1, 0)),
+                        dedent_tabs: 0,
                         body: Vec::new(),
                         prefix: None,
-                        fence: Some(depth),
+                        fenced: true,
                     });
                     continue;
                 }
@@ -920,7 +926,7 @@ impl TreeBuilder {
                     continue;
                 }
 
-                // Two ways an `=` expression grows a block:
+                // Object headers grow an expression block in two ways:
                 //
                 // 1. `key =` with nothing after it — the whole value is the
                 //    following, deeper-indented block. Its first line fixes the
@@ -935,22 +941,22 @@ impl TreeBuilder {
                 let next = lines[index + 1..]
                     .iter()
                     .find(|probe| !probe.trim().is_empty());
-                let opens = match next {
-                    Some(next) if continuation => tab_depth(next) > depth + 1,
-                    Some(next) => tab_depth(next) > depth,
-                    None => false,
-                };
-                if opens && let Some(next) = next {
+                if let Some(next) = next {
                     let indent = tab_depth(next);
-                    let prefix = continuation.then(|| value.to_string());
-                    self.open(node, depth);
-                    self.block = Some(Block {
-                        indent,
-                        body: Vec::new(),
-                        prefix,
-                        fence: None,
-                    });
-                    continue;
+                    let opening_indent =
+                        source_min_indent.unwrap_or((depth + 1 + usize::from(continuation), 0));
+                    if indent_with_spaces(next, indent) >= opening_indent {
+                        let prefix = continuation.then(|| value.to_string());
+                        self.open(node, depth);
+                        self.block = Some(Block {
+                            min_indent: source_min_indent.unwrap_or((indent, 0)),
+                            dedent_tabs: indent,
+                            body: Vec::new(),
+                            prefix,
+                            fenced: false,
+                        });
+                        continue;
+                    }
                 }
                 // No block follows: the inline value (possibly empty) stands.
             }
@@ -1045,7 +1051,7 @@ impl TreeBuilder {
         let Some(block) = self.block.take() else {
             return;
         };
-        if block.fence.is_some() {
+        if block.fenced {
             if let Some((_, node)) = self.stack.last_mut() {
                 node.value = NodeValue::Block(dedent_verbatim(&block.body));
             }
@@ -1085,6 +1091,14 @@ fn dedent_verbatim(lines: &[String]) -> String {
 /// the line's content.
 fn tab_depth(line: &str) -> usize {
     line.bytes().take_while(|b| *b == b'\t').count()
+}
+
+/// Compare structural tabs first, then any additional spaces at that tab depth.
+fn indent_with_spaces(line: &str, tabs: usize) -> (usize, usize) {
+    (
+        tabs,
+        line[tabs..].bytes().take_while(|b| *b == b' ').count(),
+    )
 }
 
 /// One tokenized line, borrowing the content it was parsed from.
@@ -2458,6 +2472,21 @@ mod tests {
             assert_eq!(roots[0].children[0].key, "lineageTag");
         }
 
+        #[rstest]
+        #[case::unfenced("", "")]
+        #[case::fenced(" ```", "\t  ```\n")]
+        fn a_source_can_start_with_spaces_after_the_property_tabs(
+            #[case] opener: &str,
+            #[case] closer: &str,
+        ) {
+            let text = format!(
+                "partition P = calculated\n\t  source ={opener}\n\t    {{1}}\n{closer}\t  mode: import\n"
+            );
+            let partition = map_one(&text, "partition");
+            assert_eq!(key_at(&partition, "source").text(), Some("    {1}"));
+            assert_eq!(key_at(&partition, "mode").text(), Some("import"));
+        }
+
         #[test]
         fn closes_a_block_at_a_sibling_object_header() {
             let roots = parse("measure M =\n\t\tVAR x = 1\n\t\tRETURN x\nmeasure N = 2\n");
@@ -3175,6 +3204,37 @@ mod tests {
 
             assert!(skips.is_empty());
             assert_eq!(partition.source, expected);
+        }
+
+        #[test]
+        fn keeps_mixed_indent_rows_in_a_calculated_partition_source() {
+            let path = Path::new("Slots.tmdl");
+            let text = concat!(
+                "table Slots\n",
+                "\tpartition Slots = calculated\n",
+                "\t\tsource =\n",
+                "\t\t\tDATATABLE(\n",
+                "\t\t\t    \"m\", STRING, {\n",
+                "\t\t\t        {\"Echo\"},\n",
+                "\t\t        {\"Tree\"}\n",
+                "\t\t\t    }\n",
+                "\t\t\t)\n",
+                "\t\tmode: import\n",
+            );
+            let mut skips = Vec::new();
+            let roots = parse_document(text, path, &mut skips).expect("valid TMDL");
+            let partition = key_at(&roots[0], "partition");
+            let mapped = map_partition(partition, "Slots", path, &mut skips);
+
+            assert_eq!(
+                mapped.source,
+                PartitionSource::Calculated {
+                    expression: "DATATABLE(\n    \"m\", STRING, {\n        {\"Echo\"},\n        {\"Tree\"}\n    }\n)"
+                        .to_string()
+                }
+            );
+            assert_eq!(key_at(partition, "mode").text(), Some("import"));
+            assert!(skips.is_empty(), "{skips:?}");
         }
 
         #[test]

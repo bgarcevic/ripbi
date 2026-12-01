@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- TMDL partition sources now retain expression lines indented with a mix of
+  tabs and spaces. This fixes missing calculated-table rows and spurious
+  `unknown_property` warnings on Power BI Service exports (#223).
+
 ## [0.14.0] - 2026-12-01
 
 ### Added

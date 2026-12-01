@@ -189,6 +189,12 @@ followed by lines *below* the property level, i.e. deeper than depth+1), the
 value continues as `first line + "\n" + block` — the shape PBI Desktop
 serializes for multi-line DAX (see `samples/…/Owners.tmdl`).
 
+A partition's `source =` uses the property's own indentation to find the end
+of its expression. Lines with more tabs, or with the same tabs and additional
+spaces, continue the source. This keeps every row of a calculated table when
+a Power BI Service export mixes tabs and spaces. A sibling such as
+`mode: import` at the property's indentation closes the source.
+
 Only two things are `Error::Tmdl`, never notices: a line that tokenizes to
 nothing (e.g. starting with `:` or `=`), and a flag-shaped node whose key is a
 known descriptor that requires a name (a bare `table`). Everything else
