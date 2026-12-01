@@ -183,8 +183,8 @@ pub(super) fn load_database(
             match file_name.as_str() {
                 "tables" => loader.load_tables_dir(path, skips)?,
                 "roles" => loader.load_roles_dir(path, skips)?,
-                // Cultures and translations are deliberately unmodeled.
-                "cultures" => {}
+                // Translations and perspective membership do not affect reachability.
+                "cultures" | "perspectives" => {}
                 other => notice(
                     skips,
                     path,
