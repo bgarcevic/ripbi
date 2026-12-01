@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- TMDL models with a `definition/perspectives/` folder now load without an
+  unknown-directory notice. The folder alone no longer makes a scan partial (#224).
+
 ## [0.14.0] - 2026-12-01
 
 ### Added

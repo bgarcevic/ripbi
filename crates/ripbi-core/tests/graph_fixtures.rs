@@ -112,8 +112,7 @@ fn golden_unused_set_is_exact() {
     let unused = graph.unused_objects();
 
     let mut expected = vec![
-        // The calculated column nothing references; its own reference target
-        // (`Sales Amount`) is live through the measure.
+        // The Sales Star perspective lists this column. It still has no consumer.
         column_id("Sales", "Margin %"),
         // Hierarchy `Fiscal` is bound by nothing; its level columns follow.
         hierarchy_id("Sales", "Fiscal"),

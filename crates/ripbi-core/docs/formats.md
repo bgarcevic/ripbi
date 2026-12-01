@@ -172,8 +172,11 @@ Object headers, mapped into the AST:
 
 Property forms: `key: value` (scalar), `key = value` (raw), bare `key` (flag,
 e.g. `isHidden`), `annotation N = v`, `ref table N` (fixes table order;
-unreferenced table files append in file-name order). `cultures/` is never
-read. Names are single-quoted when they contain spaces or punctuation
+unreferenced table files append in file-name order). The loader skips
+`cultures/` and `perspectives/` silently. Perspective membership alone does
+not make an object reachable.
+
+Names are single-quoted when they contain spaces or punctuation
 (`'Sales Order'`), with `''` as an escaped quote; unquoting happens in the
 format layer. Column references are `Table.Column`, `'Quoted Table'.Column`,
 `'Quoted Table'.'Quoted Column'`, or a bare (possibly quoted) `Column` for
