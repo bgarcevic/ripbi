@@ -1,0 +1,5 @@
+perspective 'Sales Star'
+
+	perspectiveTable Sales
+
+		perspectiveColumn 'Margin %'

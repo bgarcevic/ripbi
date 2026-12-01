@@ -13,4 +13,6 @@ ref table Sales
 ref table 'Sales Order'
 ref table 'Time Intelligence'
 
+ref perspective 'Sales Star'
+
 ref cultureInfo en-US
