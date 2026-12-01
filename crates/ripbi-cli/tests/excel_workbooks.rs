@@ -2,9 +2,7 @@
 //! and CUBE formulas keep what they use alive, a stale pivot field is a broken
 //! binding, and binary workbooks are refused.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;

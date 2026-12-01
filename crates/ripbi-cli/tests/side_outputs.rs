@@ -2,9 +2,7 @@
 //! `--markdown-file` (issue #143): one scan writes every CI output at once,
 //! each file byte-identical to its stdout mode, whatever stdout shows.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;

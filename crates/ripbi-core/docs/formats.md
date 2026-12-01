@@ -587,5 +587,6 @@ Model queries reuse the query-log DAX and MDX binders. Report Builder's RSCustom
 column argument also contributes a model dependency. Static analysis reads the RDL locally,
 including for reports downloaded by fetch.
 
-Run `python3 scripts/check_paginated_samples.py` after `cargo build` to exercise Microsoft's
-seven sample definitions at the pinned revision. Pass `--sample-dir DIR` to use a local copy.
+Linux CI checks Microsoft's seven pinned sample definitions on pull requests that touch
+paginated analysis. To run the same baseline locally, run `cargo build --locked -p ripbi --bin ripbi`
+and then `python3 scripts/check_paginated_samples.py`. Pass `--sample-dir DIR` to use a local copy.

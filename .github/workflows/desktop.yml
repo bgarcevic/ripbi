@@ -64,7 +64,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
       # --locked also catches a lock file left stale by a workspace bump.
-      - run: cargo clippy --manifest-path desktop-egui/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo clippy --manifest-path desktop-egui/Cargo.toml --all-targets --all-features --locked -- -D warnings
+      - run: cargo lint-production
+        working-directory: desktop-egui
       - run: cargo test --manifest-path desktop-egui/Cargo.toml --locked
 
       # Only these builds update themselves (desktop-egui/src/update.rs).

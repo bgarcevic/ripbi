@@ -74,6 +74,24 @@ pub fn mini_pbip() -> PathBuf {
         .join("mini-pbip")
 }
 
+/// The two findings and source locations used by the public CI writers.
+pub fn mini_ci_scan() -> (ripbi_app::output::ScanOutput, ripbi_app::locate::Locator) {
+    use ripbi_app::scan::{Scan, ScanRequest, run};
+
+    let request = ScanRequest {
+        cwd: mini_pbip(),
+        locate: true,
+        ..ScanRequest::default()
+    };
+    let Scan::Done(outcome) = run(&request, &mut ()).expect("scan mini fixture") else {
+        panic!("mini fixture has a model and a report");
+    };
+    (
+        outcome.output,
+        outcome.locator.expect("requested source locations"),
+    )
+}
+
 /// The field-parameters PBIP fixture: two parameter tables, one bound through
 /// the per-role `fieldParameters` machinery, one only through
 /// `queryFieldParametersByRole` (issue #52).

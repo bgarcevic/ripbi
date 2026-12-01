@@ -16,9 +16,13 @@ use crate::scan::report_name;
 /// every other mode, kept by SARIF as suppressed results.
 #[derive(Debug, Default)]
 pub struct Existing {
+    /// Model and report objects already flagged by the baseline.
     pub findings: Vec<Finding>,
+    /// Report bindings that were already broken.
     pub broken: Vec<BrokenOut>,
+    /// DAX artifacts that already had unresolved references.
     pub broken_artifacts: Vec<BrokenArtifactOut>,
+    /// Auto date/time verdicts also present in the baseline.
     pub auto_date_time: Vec<AutoDateTimeRow>,
 }
 
@@ -27,7 +31,9 @@ pub struct Existing {
 /// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
+    /// Path to the model or report source file.
     pub path: PathBuf,
+    /// One-based declaration line, when available.
     pub line: Option<usize>,
 }
 
@@ -131,6 +137,7 @@ impl Locator {
         Site { path, line: None }
     }
 
+    /// Looks up the source site recorded for this finding's fingerprint.
     #[must_use]
     pub fn site(&self, entry: &Entry) -> Option<&Site> {
         self.sites.get(&entry.key())

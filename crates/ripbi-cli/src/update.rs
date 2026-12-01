@@ -681,6 +681,10 @@ fn channel_guidance(channel: Channel) -> Option<String> {
 }
 
 /// The running version, from the crate manifest.
+#[expect(
+    clippy::expect_used,
+    reason = "Cargo validates the manifest version at build time"
+)]
 pub(crate) fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION"))
         .expect("CARGO_PKG_VERSION is always a semantic version")
@@ -723,6 +727,10 @@ fn sha256_hex(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
     let mut out = String::with_capacity(64);
     for byte in digest {
+        #[expect(
+            clippy::expect_used,
+            reason = "fmt::Write on String is infallible for integer formatting"
+        )]
         write!(out, "{byte:02x}").expect("writing to a String cannot fail");
     }
     out

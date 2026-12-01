@@ -2,6 +2,7 @@
 //! TMSL `model.bim`, and the ABF/PBIX `DataModel` catalog, and a kept object
 //! is a reachability root in every one of them.
 
+#[expect(dead_code, reason = "only the decoded ABF fixture is needed here")]
 mod common;
 
 use std::path::PathBuf;

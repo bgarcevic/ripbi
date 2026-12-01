@@ -148,17 +148,14 @@ pub(super) fn broken_artifacts(
         for raw in dax::references(text) {
             if matches!(raw, RawRef::Field { .. })
                 && !field_resolves(db, index, home_table, &raw, report_measures, &query_time)
+                && let Some(field) = raw.to_field_ref()
             {
-                let written = raw
-                    .to_field_ref()
-                    .expect("a field reference materializes")
-                    .to_string();
                 out.entry(ArtifactKey {
                     id: owner.clone(),
                     report_index,
                 })
                 .or_default()
-                .push(written);
+                .push(field.to_string());
             }
         }
     };

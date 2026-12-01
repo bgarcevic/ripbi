@@ -50,13 +50,22 @@ icon = ["assets/ripbi.icns"]
 category = "public.app-category.developer-tools"
 
 [lints.rust]
-future_incompatible = "warn"
-nonstandard_style = "deny"
+future_incompatible = { level = "warn", priority = -1 }
+nonstandard_style = { level = "deny", priority = -1 }
+unsafe_code = "forbid"
 
 [lints.clippy]
-all = "deny"
+all = { level = "deny", priority = -1 }
+# The desktop app owns its process and can write to the terminal.
+disallowed_methods = "allow"
 redundant_clone = "deny"
 needless_collect = "deny"
+large_stack_arrays = "deny"
+large_types_passed_by_value = "deny"
+rc_mutex = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+ignore_without_reason = "deny"
 
 # Standalone: keeps native GUI dependencies out of CLI-only builds.
 [workspace]

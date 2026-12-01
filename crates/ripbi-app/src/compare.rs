@@ -182,6 +182,7 @@ pub enum Status {
 /// What the other checkout's scan detected, and how far that can be trusted.
 #[derive(Debug, Clone)]
 pub struct Baseline {
+    /// How much the scan in the other checkout could verify.
     pub coverage: Coverage,
     /// Why coverage is incomplete; `None` for a scanned baseline.
     pub detail: Option<String>,

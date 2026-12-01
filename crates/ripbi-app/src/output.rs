@@ -263,9 +263,13 @@ pub struct BrokenOut {
 /// One DAX-owning artifact with unresolved references.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenArtifactOut {
+    /// Display identifier of the artifact that owns the DAX expression.
     pub id: String,
+    /// Object kind used in scan output.
     pub kind: &'static str,
+    /// Owning report's path for a report-level artifact.
     pub report: Option<String>,
+    /// Field references in the expression that could not be resolved.
     pub unresolved_references: Vec<String>,
 }
 

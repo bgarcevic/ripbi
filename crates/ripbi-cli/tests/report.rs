@@ -2,7 +2,7 @@
 //! what ripbi sees in a report — pages → visuals → fields — in the three
 //! output modes, with unresolved bindings attributed to their visuals.
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::path::PathBuf;

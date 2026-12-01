@@ -264,7 +264,9 @@ pub fn run(
     };
     apply_filters(&mut output, request);
     if request.used {
-        let graph = graph.as_ref().expect("--used is refused without a model");
+        let graph = graph
+            .as_ref()
+            .ok_or_else(|| ScanError::new("--used needs a paired semantic model"))?;
         output.used = used_rows(graph, request);
     }
 
@@ -791,10 +793,14 @@ pub struct ReportNode {
     pub unresolved_count: usize,
 }
 
+/// A declaration in a paginated report's RDL inventory.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RdlObject {
+    /// RDL object kind, such as a dataset or parameter.
     pub kind: &'static str,
+    /// Display name of the declared object.
     pub name: String,
+    /// One-based source line of the declaration.
     pub line: usize,
 }
 

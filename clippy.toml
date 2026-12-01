@@ -1,0 +1,2 @@
+# The ripbi-core and ripbi-app library roots enable disallowed_methods.
+disallowed-methods = ["std::io::stdout", "std::io::stderr", "std::process::exit"]

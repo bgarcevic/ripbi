@@ -1,3 +1,4 @@
 # install.sh is piped straight into `sh` from the raw URL; CRLF would break it.
 *.sh text eol=lf
+.githooks/* text eol=lf
 *.ps1 text eol=crlf

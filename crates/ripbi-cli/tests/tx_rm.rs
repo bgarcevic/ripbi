@@ -1,9 +1,7 @@
 //! Integration tests for `scan --emit tx-rm`: the unused findings as JSON
 //! Lines for tomix's batch removal, `tx rm --from -`.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;

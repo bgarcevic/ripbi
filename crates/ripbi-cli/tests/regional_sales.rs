@@ -14,9 +14,7 @@
 //! format). The original analysis export stays in `target/`, which is
 //! gitignored — the distilled baseline is the committed contract.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::collections::HashMap;

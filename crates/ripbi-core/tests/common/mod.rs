@@ -4,8 +4,6 @@
 //! carry them. The layout mirrors what Power BI Desktop writes (checked
 //! against Microsoft's public `Revenue Opportunities.pbix`).
 
-#![allow(dead_code)]
-
 use std::io::{Cursor, Write};
 
 use ripbi_xpress9::Encoder;
