@@ -66,7 +66,7 @@ pub(super) fn load(
     connection
         .pragma_update(None, "query_only", true)
         .map_err(sqlite)?;
-    Catalog::read(&connection)?.build(files, path, skips)
+    Ok(Catalog::read(&connection)?.build(files, path, skips))
 }
 
 fn sqlite(error: rusqlite::Error) -> crate::Error {
@@ -272,7 +272,7 @@ impl Catalog {
         files: &[LoggedFile],
         path: &Path,
         skips: &mut Vec<SkipNotice>,
-    ) -> Result<TabularDatabase> {
+    ) -> TabularDatabase {
         let mut notes = Notes { path, skips };
         let storage: Storage = storage::attribute(self, files);
         let stats = |map: &HashMap<i64, StorageStats>, id: i64| map.get(&id).copied();
@@ -822,7 +822,7 @@ impl Catalog {
                 });
             }
         }
-        Ok(result)
+        result
     }
 
     /// The reason of the [`KEEP_ANNOTATION`](crate::model::KEEP_ANNOTATION)

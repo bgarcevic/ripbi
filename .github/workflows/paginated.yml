@@ -1,0 +1,50 @@
+name: Paginated report baselines
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/paginated.yml
+      - scripts/check_paginated_samples.py
+      - crates/ripbi-cli/tests/paginated.rs
+      - '**/*.rdl'
+      # Paginated analysis and the CLI/JSON paths the baseline exercises.
+      - crates/ripbi-cli/src/entry.rs
+      - crates/ripbi-cli/src/cli.rs
+      - crates/ripbi-cli/src/scan.rs
+      - crates/ripbi-app/src/deps.rs
+      - crates/ripbi-app/src/discover.rs
+      - crates/ripbi-app/src/report.rs
+      - crates/ripbi-app/src/scan.rs
+      - crates/ripbi-app/src/output.rs
+      - crates/ripbi-app/src/json.rs
+      - crates/ripbi-core/src/ingest.rs
+      - crates/ripbi-core/src/ingest/rdl.rs
+      - crates/ripbi-core/src/ingest/xml.rs
+      - crates/ripbi-core/src/report.rs
+      - crates/ripbi-core/src/report/**
+      - crates/ripbi-core/src/graph.rs
+      - crates/ripbi-core/src/graph/**
+      - crates/ripbi-core/src/identity.rs
+      - crates/ripbi-core/src/lookup.rs
+      - crates/ripbi-core/src/usage.rs
+      - crates/ripbi-core/src/dax.rs
+      - crates/ripbi-core/src/dax/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/ripbi-core/Cargo.toml
+      - crates/ripbi-app/Cargo.toml
+      - crates/ripbi-cli/Cargo.toml
+
+permissions:
+  contents: read
+
+jobs:
+  samples:
+    name: Scan seven Microsoft RDL samples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p ripbi --bin ripbi
+      - run: python3 scripts/check_paginated_samples.py

@@ -69,7 +69,9 @@ pub enum Resolution {
     Paired(Paired),
     /// The path is a folder holding several projects; the user must pick.
     Ambiguous {
+        /// Folder that discovery searched.
         dir: PathBuf,
+        /// Projects and archives available for selection.
         candidates: Vec<Candidate>,
     },
     /// An archive without the entries needed for a scan.
@@ -176,8 +178,9 @@ fn resolve_dir(path: &Path) -> Result<Resolution, ScanError> {
         return pair_report(path).map(Resolution::Paired);
     }
     let stems = project_stems(path);
-    match stems.len() {
-        0 => {
+    let mut stems = stems.values();
+    match (stems.next(), stems.next()) {
+        (None, _) => {
             let candidates = discover(path);
             match candidates.len() {
                 0 => Ok(Resolution::Unrecognized(path.to_path_buf())),
@@ -191,10 +194,7 @@ fn resolve_dir(path: &Path) -> Result<Resolution, ScanError> {
                 }),
             }
         }
-        1 => {
-            let stem = stems.values().next().expect("exactly one stem").clone();
-            pair_project(path, &stem).map(Resolution::Paired)
-        }
+        (Some(stem), None) => pair_project(path, stem).map(Resolution::Paired),
         _ => Ok(Resolution::Ambiguous {
             dir: path.to_path_buf(),
             candidates: discover(path),
@@ -316,12 +316,10 @@ pub fn report_items_without_model(path: &Path) -> Result<Vec<PathBuf>, ScanError
             return Ok(vec![path.to_path_buf()]);
         }
         let stems = project_stems(path);
-        return match stems.len() {
-            1 => Ok(project_reports(
-                path,
-                stems.values().next().expect("exactly one stem"),
-            )),
-            0 => Err(ScanError::new(format!(
+        let mut stems = stems.values();
+        return match (stems.next(), stems.next()) {
+            (Some(stem), None) => Ok(project_reports(path, stem)),
+            (None, _) => Err(ScanError::new(format!(
                 "{} does not name a report item or project",
                 path.display()
             ))

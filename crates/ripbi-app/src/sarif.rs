@@ -178,11 +178,16 @@ const fn unused(
     }
 }
 
-fn rule_index(kind: &str) -> usize {
+fn rule_index(kind: &str) -> io::Result<usize> {
     RULES
         .iter()
         .position(|rule| rule.kind == kind)
-        .expect("every finding kind has a SARIF rule")
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("unknown finding kind {kind:?}"),
+            )
+        })
 }
 
 /// One result, format-neutral: the SARIF log and the Azure DevOps `##vso`
@@ -212,7 +217,7 @@ pub(crate) fn issues<'a>(
     report: &'a ScanOutput,
     existing: &'a Existing,
     locator: &'a Locator,
-) -> Vec<Issue<'a>> {
+) -> io::Result<Vec<Issue<'a>>> {
     let mut issues = Vec::new();
     for (group, is_existing) in [
         (Group::of(report), false),
@@ -223,7 +228,7 @@ pub(crate) fn issues<'a>(
             existing: is_existing,
         };
         for finding in group.findings {
-            issues.push(context.finding(finding));
+            issues.push(context.finding(finding)?);
         }
         // An in-use table is advice, not a finding: nothing to annotate.
         for row in group
@@ -231,16 +236,16 @@ pub(crate) fn issues<'a>(
             .iter()
             .filter(|row| row.verdict != "in_use")
         {
-            issues.push(context.auto_date_time(row));
+            issues.push(context.auto_date_time(row)?);
         }
         for binding in group.broken {
-            issues.push(context.broken(binding));
+            issues.push(context.broken(binding)?);
         }
         for artifact in group.broken_artifacts {
-            issues.push(context.artifact(artifact));
+            issues.push(context.artifact(artifact)?);
         }
     }
-    issues
+    Ok(issues)
 }
 
 /// Writes the SARIF 2.1.0 log for one scan. `cwd` anchors the relative
@@ -248,7 +253,8 @@ pub(crate) fn issues<'a>(
 /// suppressed.
 ///
 /// # Errors
-/// Propagates stream write failures.
+/// Returns [`io::ErrorKind::InvalidInput`] before writing if a reported or
+/// suppressed finding has an unknown kind. Propagates stream write failures.
 pub fn write(
     out: &mut dyn io::Write,
     report: &ScanOutput,
@@ -262,7 +268,7 @@ pub fn write(
             "justification": format!("already in {}", compare.label),
         }])
     });
-    let results: Vec<Value> = issues(report, existing, locator)
+    let results: Vec<Value> = issues(report, existing, locator)?
         .iter()
         .map(|issue| sarif_result(issue, cwd, suppression.as_ref()))
         .collect();
@@ -372,7 +378,7 @@ struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    fn finding(&self, finding: &'a Finding) -> Issue<'a> {
+    fn finding(&self, finding: &'a Finding) -> io::Result<Issue<'a>> {
         let entry = Entry::unused(finding.kind, &finding.id);
         let label = finding.kind.replace('_', " ");
         let mut message = if finding.kind == "bookmark" {
@@ -388,7 +394,7 @@ impl<'a> Context<'a> {
         self.issue(&entry, finding.kind, message, &finding.id)
     }
 
-    fn auto_date_time(&self, row: &'a AutoDateTimeRow) -> Issue<'a> {
+    fn auto_date_time(&self, row: &'a AutoDateTimeRow) -> io::Result<Issue<'a>> {
         let entry = Entry::auto_date_time(&row.id, row.verdict);
         let source = row
             .source_column
@@ -407,7 +413,7 @@ impl<'a> Context<'a> {
         self.issue(&entry, "auto_date_time", message, &row.id)
     }
 
-    fn broken(&self, binding: &'a BrokenOut) -> Issue<'a> {
+    fn broken(&self, binding: &'a BrokenOut) -> io::Result<Issue<'a>> {
         let entry = Entry::broken_visual(&binding.target, binding.reason, &binding.provenance);
         let message = format!(
             "Broken visual binding {}: {} ({}).",
@@ -418,7 +424,7 @@ impl<'a> Context<'a> {
         self.issue(&entry, "broken_visual", message, &binding.target)
     }
 
-    fn artifact(&self, artifact: &'a BrokenArtifactOut) -> Issue<'a> {
+    fn artifact(&self, artifact: &'a BrokenArtifactOut) -> io::Result<Issue<'a>> {
         let entry = Entry::broken_artifact(
             &artifact.id,
             artifact
@@ -434,15 +440,21 @@ impl<'a> Context<'a> {
         self.issue(&entry, "broken_artifact", message, &artifact.id)
     }
 
-    fn issue(&self, entry: &Entry, kind: &str, message: String, name: &'a str) -> Issue<'a> {
-        Issue {
-            rule: rule_index(kind),
+    fn issue(
+        &self,
+        entry: &Entry,
+        kind: &str,
+        message: String,
+        name: &'a str,
+    ) -> io::Result<Issue<'a>> {
+        Ok(Issue {
+            rule: rule_index(kind)?,
             message,
             name,
             site: self.locator.site(entry),
             fingerprint: fingerprint(entry),
             existing: self.existing,
-        }
+        })
     }
 }
 
@@ -611,13 +623,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_finding_kind_has_a_rule() {
+    fn every_finding_kind_has_a_rule() -> io::Result<()> {
         for kind in crate::output::KINDS {
-            rule_index(kind);
+            rule_index(kind)?;
         }
         for kind in ["broken_visual", "broken_artifact", "auto_date_time"] {
-            rule_index(kind);
+            rule_index(kind)?;
         }
+        Ok(())
     }
 
     #[test]

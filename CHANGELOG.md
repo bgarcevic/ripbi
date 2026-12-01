@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read `.abf` model metadata), zip 9.6, ureq 3.5.2, flate2 1.1.11, jsonschema
   0.61, and cc 1.11.2, plus their transitive updates. No behavior change.
 
+### Fixed
+
+- The `ripbi-app` SARIF and Azure DevOps writers return an
+  `io::ErrorKind::InvalidInput` error when a caller supplies an unknown finding
+  kind. The error names the kind and is returned before any output is written.
+
 ## [0.13.0] - 2026-10-28
 
 ### Added

@@ -53,11 +53,14 @@ pub enum NoteLevel {
 /// carries no trailing period.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
+    /// How the front end should present this message.
     pub level: NoteLevel,
+    /// Message text ready to display.
     pub text: String,
 }
 
 impl Note {
+    /// Creates an informational message about the run.
     #[must_use]
     pub fn info(text: impl Into<String>) -> Self {
         Self {
@@ -66,6 +69,7 @@ impl Note {
         }
     }
 
+    /// Creates a warning that affects how to interpret the result.
     #[must_use]
     pub fn warn(text: impl Into<String>) -> Self {
         Self {
@@ -79,7 +83,9 @@ impl Note {
 /// working directory, or the one the picker returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Discovered {
+    /// Label of the sole project in the working directory.
     Only(String),
+    /// Label of the candidate the user picked.
     Selected(String),
 }
 
@@ -202,7 +208,10 @@ pub struct CompareRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
     /// No report is connected; `detail` explains the walk when one ran.
-    NoReports { detail: Option<String> },
+    NoReports {
+        /// Details from the report search, when one ran.
+        detail: Option<String>,
+    },
     /// The only reports are ripbi stubs, which bind nothing.
     OnlyStubs,
 }
@@ -211,7 +220,12 @@ pub enum SkipReason {
 #[derive(Debug)]
 pub enum Scan {
     /// No analysis: the model has nothing to scan against.
-    Skipped { model: PathBuf, reason: SkipReason },
+    Skipped {
+        /// Path to the semantic model that was resolved.
+        model: PathBuf,
+        /// Why the scan stopped before analysis.
+        reason: SkipReason,
+    },
     /// The analysis.
     Done(Box<ScanOutcome>),
 }
@@ -307,8 +321,8 @@ pub fn run(request: &ScanRequest, observer: &mut dyn Observer) -> Result<Scan, S
         Some(compare) => Some(baseline(compare, observer)?),
         None => None,
     };
-    Ok(analyze(request, config, before.as_ref(), observer, None)?
-        .expect("a scan without a probe always produces a result"))
+    analyze(request, config, before.as_ref(), observer, None)?
+        .ok_or_else(|| ScanError::new("scan completed without a result"))
 }
 
 /// The "before" pass of `--compare-root` (issue #141): the same scan, run
@@ -1153,8 +1167,11 @@ pub fn resolve_target(
 /// A resolved scan target: the pairing, the bound-report walk when one ran,
 /// and how discovery found the target when nothing named it.
 pub struct Resolved {
+    /// Model and reports selected for analysis.
     pub paired: discover::Paired,
+    /// Results of searching for reports bound to the model, when requested.
     pub walk: Option<ModelScan>,
+    /// How the working-directory search selected the target, if it ran.
     pub discovered: Option<Discovered>,
 }
 
@@ -2280,6 +2297,7 @@ fn dedupe_opaque_skips(skips: &mut Vec<SkipNoticeOut>) {
     });
 }
 
+/// Returns the stable output code for an ingestion skip.
 pub fn skip_kind_out(kind: SkipKind) -> &'static str {
     match kind {
         SkipKind::UnknownObject => "unknown_object",

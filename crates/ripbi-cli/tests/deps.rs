@@ -2,7 +2,7 @@
 //! overview, depth, lookup errors, and the input ladder it shares with scan.
 //! Output assertions are exact strings — the view is a contract.
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use common::{

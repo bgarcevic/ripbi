@@ -38,15 +38,23 @@ base64 = "0.23"
 # `fetch` pickers: type to filter, arrows to move. No editor/password prompts.
 dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select"] }
 
-# Ch2 of the Rust best-practices handbook: declare lints here so a local
-# `cargo clippy` matches CI. `redundant_clone` and `needless_collect` are nursery
-# lints, so `-D warnings` alone never runs them — and they are exactly the
-# allocation mistakes this codebase is prone to.
 [workspace.lints.rust]
-future_incompatible = "warn"
-nonstandard_style = "deny"
+future_incompatible = { level = "warn", priority = -1 }
+nonstandard_style = { level = "deny", priority = -1 }
+# Covers build scripts, examples and integration tests too. Only the XPress9
+# library opts out for its FFI.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
-all = { level = "deny", priority = 10 }
-redundant_clone = { level = "deny", priority = 9 }
-needless_collect = { level = "deny", priority = 9 }
+all = { level = "deny", priority = -1 }
+# Only the core and app library targets opt in to the terminal I/O rule.
+disallowed_methods = "allow"
+redundant_clone = "deny"
+needless_collect = "deny"
+large_stack_arrays = "deny"
+large_types_passed_by_value = "deny"
+rc_mutex = "deny"
+undocumented_unsafe_blocks = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+ignore_without_reason = "deny"

@@ -2,9 +2,7 @@
 //! line per finding, at the SARIF rule id and site, and nothing that
 //! already existed under `--compare-root`.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;
@@ -34,6 +32,23 @@ fn copy(from: &Path, to: &Path) {
             fs::copy(entry.path(), &target).expect("copy");
         }
     }
+}
+
+#[test]
+fn unknown_finding_kind_returns_invalid_input_before_writing() {
+    let (mut output, locator) = common::mini_ci_scan();
+    output
+        .findings
+        .last_mut()
+        .expect("mini has unused objects")
+        .kind = "unknown_kind";
+
+    let mut bytes = Vec::new();
+    let error = ripbi_app::vso::write(&mut bytes, &output, &locator, &mini_pbip())
+        .expect_err("unknown kind");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("unknown_kind"));
+    assert!(bytes.is_empty());
 }
 
 #[test]

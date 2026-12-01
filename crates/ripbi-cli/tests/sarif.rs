@@ -3,9 +3,7 @@
 //! the model file), is byte-for-byte deterministic, and under
 //! `--compare-root` keeps existing findings as suppressed results.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;
@@ -95,6 +93,28 @@ fn mini_pbip_matches_the_golden_log() {
         .expect("golden log (RIPBI_BLESS=1 writes it)")
         .replace("\r\n", "\n");
     assert_eq!(actual, expected, "set RIPBI_BLESS=1 to accept the new log");
+}
+
+#[rstest::rstest]
+#[case::reported(false)]
+#[case::baseline(true)]
+fn unknown_finding_kind_returns_invalid_input_before_writing(#[case] from_baseline: bool) {
+    let (mut output, locator) = common::mini_ci_scan();
+    let mut existing = ripbi_app::sarif::Existing::default();
+    let mut finding = output.findings.pop().expect("mini has unused objects");
+    finding.kind = "unknown_kind";
+    if from_baseline {
+        existing.findings.push(finding);
+    } else {
+        output.findings.push(finding);
+    }
+
+    let mut bytes = Vec::new();
+    let error = ripbi_app::sarif::write(&mut bytes, &output, &existing, &locator, &mini_pbip())
+        .expect_err("unknown kind");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("unknown_kind"));
+    assert!(bytes.is_empty());
 }
 
 #[test]

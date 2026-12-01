@@ -3,9 +3,7 @@
 //! reported and gate the exit code, and findings gone since are listed as
 //! fixed.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;

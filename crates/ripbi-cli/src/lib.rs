@@ -2,6 +2,8 @@
 //! presentation, and exit codes — the thin orchestration layer over
 //! `ripbi-core`, and the only crate that prints or sets exit codes.
 
+#![forbid(unsafe_code)]
+
 pub mod cli;
 pub use ripbi_app::{compare, config, discover, error, glob, markdown, sarif, tx_rm, vso};
 

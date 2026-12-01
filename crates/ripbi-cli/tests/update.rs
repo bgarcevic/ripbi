@@ -2,9 +2,7 @@
 //! Everything runs in-process against a `FakeClient`, a temp install dir, and
 //! in-memory streams — no test touches the network.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::collections::{BTreeMap, HashMap};

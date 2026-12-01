@@ -8,6 +8,8 @@
 //! two commands, on the same [`scan::Observer`].
 
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
+#![deny(clippy::disallowed_methods, clippy::print_stdout, clippy::print_stderr)]
 
 pub mod compare;
 pub mod config;

@@ -13,6 +13,10 @@
 //! handful of `unsafe` blocks below, each with a `SAFETY` note. The C side
 //! never prints and never aborts; every failure comes back as an [`Error`].
 
+#![expect(
+    unsafe_code,
+    reason = "this library wraps the vendored XPress9 C codec"
+)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(missing_docs)]
 

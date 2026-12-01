@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+#![deny(clippy::disallowed_methods, clippy::print_stdout, clippy::print_stderr)]
 #![deny(rustdoc::broken_intra_doc_links)]
 
 //! Core library for ripbi: Power BI ingestion, DAX lexing, and dependency-graph analysis.

@@ -33,21 +33,50 @@ cargo run -p ripbi -- scan "samples/AdventureWorks Sales.pbip"
 
 ## Local CI parity
 
-CI is the definition of done: if these pass locally, your PR will pass CI.
+Run the workspace Rust checks from the repository root.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo lint-production
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
-cargo test --workspace
+cargo test --workspace --locked
 ```
 
 The `cargo doc` step exists because broken intra-doc links are only caught by
 rustdoc — clippy and the test suite never see them. On PowerShell, set the
 variable first instead of prefixing: `$env:RUSTDOCFLAGS='-D warnings'`.
 
-Lint levels live in the root `Cargo.toml` under `[workspace.lints]`, so a
-plain local `cargo clippy` already denies what CI denies.
+The standalone desktop package has its own lockfile and platform CI. Run
+`cargo lint-production` from `desktop-egui/` to check its production targets.
+
+### Rust best practices
+
+| What gets checked | Where it runs |
+|---|---|
+| Redundant clones and collections, large stack arrays, large values passed by value, and `Rc<Mutex<_>>` | Clippy on all targets |
+| Lint exceptions use `#[expect(..., reason = "...")]`, stale expectations fail, and ignored tests give a reason | All-target Clippy with warnings denied |
+| `panic!`, `unwrap`, `expect`, `dbg!`, `todo!`, `unimplemented!`, and unnecessary `Option` or `Result` wrappers | `cargo lint-production` checks the libraries, binaries, and build scripts. Test fixtures can use panicking assertions |
+| Terminal print macros, direct stdout/stderr handles, and process exit in the core and app libraries | Crate-scoped Clippy checks |
+| Unsafe Rust outside the XPress9 FFI and missing safety comments on unsafe blocks or impls | Cargo lint policy and Clippy, including the optional encoder |
+| Public API documentation in core, app, service, and XPress9, rustdoc links, and runnable examples | Compiler, rustdoc, and doctests |
+
+Reviewers still judge schema-drift handling, the semantics of test assertions,
+whether a TODO's issue tracks the work, and design choices such as ownership
+and dispatch. Use release-mode measurements for performance claims.
+The repository includes the rationale in its [Rust handbook](.agents/skills/rust-best-practices/SKILL.md).
+
+### Local Git hook
+
+Enable the pre-commit hook per clone.
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+The hook uses Python 3 and rustfmt to check the staged Rust source in the
+workspace and the desktop app. With a partially staged file, it checks the
+version in the Git index and leaves your working copy alone.
 
 ## Where things live
 
@@ -62,8 +91,8 @@ The main crates:
   orchestration layer over `ripbi-app`. All printing lives here.
 
 The experimental [egui desktop app](desktop-egui/README.md) lives in
-`desktop-egui/`, a standalone Cargo package over `ripbi-app`. It is excluded
-from workspace builds and CI.
+`desktop-egui/`, a standalone Cargo package over `ripbi-app`. Its workflow
+checks Linux, macOS, and Windows separately from the workspace.
 
 For anything deeper, follow the routing: [AGENTS.md](AGENTS.md) →
 [crates/ripbi-core/CONTEXT.MD](crates/ripbi-core/CONTEXT.MD) and

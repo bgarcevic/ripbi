@@ -118,7 +118,10 @@ impl TreeBuilder {
 /// One recursive expansion. `expanded` holds every node whose children have
 /// been rendered anywhere in the tree; `path` holds the ancestors of `id`,
 /// which is what makes a back edge a cycle rather than a repeat.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive calls share the expansion budget and track ancestors separately from expanded nodes"
+)]
 fn expand(
     slice: &DepSlice,
     orientation: Orientation,

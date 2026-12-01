@@ -6,9 +6,7 @@
 //! name stays reachable, a name the model lacks is a `broken_visual`
 //! finding, and an expression ripbi cannot read is a strict-fatal skip.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;

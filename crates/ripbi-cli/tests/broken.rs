@@ -7,9 +7,7 @@
 //! is broken (V3 → `Broken Total`), and one KPI-style card (V4 → `Total
 //! Goal`), which must resolve rather than flag.
 
-// Uses only part of `common`; `expect` (not `allow`) fails this build if
-// that stops being true. Contract: common/mod.rs.
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::path::PathBuf;

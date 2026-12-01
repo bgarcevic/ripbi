@@ -14,7 +14,8 @@ use crate::sarif::{self, Existing, Issue, Locator};
 /// under `--compare-root` are dropped, as in every mode but SARIF.
 ///
 /// # Errors
-/// Propagates stream write failures.
+/// Returns [`io::ErrorKind::InvalidInput`] before writing if a finding has an
+/// unknown kind. Propagates stream write failures.
 pub fn write(
     out: &mut dyn io::Write,
     report: &ScanOutput,
@@ -22,7 +23,7 @@ pub fn write(
     cwd: &Path,
 ) -> io::Result<()> {
     let existing = Existing::default();
-    for issue in sarif::issues(report, &existing, locator)
+    for issue in sarif::issues(report, &existing, locator)?
         .iter()
         .filter(|issue| !issue.existing)
     {

@@ -1090,7 +1090,10 @@ impl Builder {
     /// level's column). A scanned name ([`FieldTarget::Mdx::exact`] false)
     /// may continue with a member instead of a level or hierarchy, so only a
     /// missing table or measure breaks it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the MDX target is decomposed by the caller alongside its resolution context"
+    )]
     fn mdx_outcome(
         &self,
         db: &TabularDatabase,
@@ -1157,7 +1160,10 @@ impl Builder {
     /// machinery cannot resolve is deliberately never broken — flagging it
     /// would risk calling an auto date/time serialization drift a breakage
     /// (issue #47).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the hierarchy target carries both its level and its optional variation path"
+    )]
     fn hierarchy_level_outcome(
         &self,
         db: &TabularDatabase,

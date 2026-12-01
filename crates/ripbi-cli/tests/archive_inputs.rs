@@ -1,6 +1,6 @@
 //! CLI contracts for TMSL, PBIT and archive-backed report inputs.
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::path::PathBuf;

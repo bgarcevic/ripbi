@@ -1,7 +1,7 @@
 //! CLI contracts for `ripbi stub-report` (issue #130) and how `scan` treats
 //! the stub it writes.
 
-#[expect(dead_code)]
+#[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
 use std::fs;

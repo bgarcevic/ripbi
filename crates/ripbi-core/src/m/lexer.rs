@@ -123,11 +123,10 @@ pub fn tokenize(source: &str) -> Vec<Token<'_>> {
     let mut tokens = Vec::new();
     let mut index = 0usize;
 
-    while index < source.len() {
+    while let Some(ch) = source[index..].chars().next() {
         let start = index;
         // `index` is always on a char boundary: every advance below moves past a
         // whole character (or an ASCII-only run).
-        let ch = source[index..].chars().next().expect("index < len");
         let ch_len = ch.len_utf8();
 
         if ch.is_whitespace() {
