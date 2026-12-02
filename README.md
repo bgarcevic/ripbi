@@ -200,6 +200,19 @@ topology diagram; `--plain` and `--json` never truncate. The full contract is
 documented in the user guide's
 [deps chapter](https://bgarcevic.github.io/ripbi/deps.html).
 
+## How can one table filter another?
+
+Trace the relationships a filter can follow from a source table to a target
+table, including paths through intermediate tables. Each step shows both
+columns, their cardinalities, the cross-filter direction, and the active state.
+
+```sh
+ripbi filter-paths --model "samples/AdventureWorks Sales.SemanticModel" --from Date --to Sales --include-inactive
+```
+
+In this sample, Date filters Sales by order date. The option also shows the
+inactive due-date and ship-date relationships. [Command guide](https://bgarcevic.github.io/ripbi/filter-paths.html)
+
 ## Where is this used in the code?
 
 `ripbi search` finds text in every DAX and Power Query expression of a model

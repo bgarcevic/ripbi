@@ -10,6 +10,7 @@ pub use ripbi_app::{compare, config, discover, error, glob, markdown, sarif, tx_
 pub mod deps;
 pub mod entry;
 pub mod fetch;
+pub mod filter_paths;
 pub mod notify;
 pub mod picker;
 pub mod progress;

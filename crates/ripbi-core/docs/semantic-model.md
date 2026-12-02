@@ -51,10 +51,13 @@ them or those references will not resolve.
 table is provenance for display, not part of its identity for lookup. See
 [name-resolution.md](name-resolution.md).
 
-**Relationships default to active.** TMDL omits the flag for active relationships, so
-`Relationship::default()` sets `is_active: true`. An inactive relationship still keeps its
-key columns alive — `USERELATIONSHIP` can switch it on at query time — so the flag is for
-reporting and linting, never for liveness.
+**Relationships** retain their two key columns, cardinalities, declared cross-filter
+behavior, and active state. TOM defaults to many on the from end, one on the to
+end, single-direction filtering, and active. The filter-path query uses these
+properties to trace filters from the to table to the from table, and in reverse
+for bidirectional and one-to-one relationships. Inactive relationships join a
+potential path when requested. The scan tracks their liveness through
+`USERELATIONSHIP` references.
 
 **A column's sort-by column is a liveness edge.** A used column keeps the column it sorts
 by alive, even when nothing else references it.

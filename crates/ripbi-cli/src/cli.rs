@@ -31,6 +31,12 @@ pub enum Command {
     #[command(after_help = DEPS_EXAMPLES)]
     Deps(DepsArgs),
 
+    /// Trace relationship paths that let one table filter another.
+    #[command(
+        after_help = "Examples:\n  ripbi filter-paths --from Date --to Sales\n  ripbi filter-paths --from Date --to Sales --model Sales.SemanticModel --include-inactive --json"
+    )]
+    FilterPaths(FilterPathsArgs),
+
     /// Find text in every DAX and Power Query expression of a model and its reports.
     #[command(after_help = SEARCH_EXAMPLES)]
     Search(SearchArgs),
@@ -208,6 +214,38 @@ Examples:
   ripbi search --regex \"SUMX?\\(\"     # a regular expression
   ripbi search USERELATIONSHIP --plain | cut -f2 | sort -u  # the objects, once each
   ripbi search DIVIDE --json";
+
+/// Arguments for the model's directed filter-path query.
+#[derive(Args, Debug)]
+pub struct FilterPathsArgs {
+    /// Model or .pbip project to inspect. Defaults to project discovery.
+    #[arg(long, value_name = "PATH")]
+    pub model: Option<PathBuf>,
+    /// Table supplying the filter.
+    #[arg(long, value_name = "TABLE")]
+    pub from: String,
+    /// Table receiving the filter.
+    #[arg(long, value_name = "TABLE")]
+    pub to: String,
+    /// Include potential paths through inactive relationships.
+    #[arg(long)]
+    pub include_inactive: bool,
+    /// Print structured JSON.
+    #[arg(long, conflicts_with = "plain")]
+    pub json: bool,
+    /// Print one tab-separated record per path step.
+    #[arg(long)]
+    pub plain: bool,
+    /// Print nothing. The exit code indicates success or error.
+    #[arg(short = 'q', long)]
+    pub quiet: bool,
+    /// Disable colored output.
+    #[arg(long)]
+    pub no_color: bool,
+    /// Never prompt for project selection.
+    #[arg(long)]
+    pub no_input: bool,
+}
 
 /// `ripbi search` arguments.
 #[derive(Args, Debug, Default)]
@@ -714,10 +752,16 @@ mod tests {
                 Some("model"),
                 "{name} must declare --model first — the inputs lead the help"
             );
+            // A filter path consumes only a model. Its next input is the source table.
+            let second = if name == "filter-paths" {
+                "from"
+            } else {
+                "reports"
+            };
             assert_eq!(
                 options.get(1).map(String::as_str),
-                Some("reports"),
-                "{name} must declare --report second"
+                Some(second),
+                "{name} must put the next input after --model"
             );
         }
     }

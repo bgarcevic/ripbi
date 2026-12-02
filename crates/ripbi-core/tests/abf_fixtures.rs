@@ -526,3 +526,25 @@ fn a_catalog_without_storage_tables_has_no_statistics() {
     assert!(model.storage_by_object().is_empty());
     assert!(model.tables.iter().all(|table| table.storage.is_none()));
 }
+
+#[test]
+fn filter_paths_read_abf_cardinality_and_direction_codes() {
+    let db = metadata_db(
+        r#"
+        ALTER TABLE "Relationship" ADD COLUMN FromCardinality INTEGER;
+        ALTER TABLE "Relationship" ADD COLUMN ToCardinality INTEGER;
+        ALTER TABLE "Relationship" ADD COLUMN CrossFilteringBehavior INTEGER;
+        UPDATE "Relationship" SET FromCardinality = 2, ToCardinality = 2, CrossFilteringBehavior = 2;
+    "#,
+    );
+    let model = ingest("many.abf", &decoded_backup(&db, &Backup::default()))
+        .unwrap()
+        .value;
+    let graph = ripbi_core::filter_paths::FilterGraph::build(&model);
+    let query = graph.query("Sales", "Product", false).unwrap();
+    let step = query.paths().next().unwrap()[0];
+    assert_eq!(
+        step.to_string(),
+        "'Sales'[ProductKey] (*) → 'Product'[Key] (*) · both · active"
+    );
+}

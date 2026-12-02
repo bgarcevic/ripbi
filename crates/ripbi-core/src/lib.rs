@@ -49,6 +49,7 @@
 //! warnings as data, so the CLI decides how to surface them.
 
 pub mod dax;
+pub mod filter_paths;
 pub mod graph;
 pub mod identity;
 pub mod ingest;
