@@ -1,0 +1,10 @@
+model Model
+	culture: en-US
+
+ref table 'Region'
+ref table 'Country'
+ref table 'Territory'
+ref table 'District'
+ref table 'Store'
+ref table 'Sales Order'
+ref table 'Sales'

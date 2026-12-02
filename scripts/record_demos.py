@@ -278,9 +278,9 @@ class Recorder:
         }
         self.env.pop("NO_COLOR", None)
 
-    def run(self, display: str, argv: list[str], cwd: Path) -> Step:
+    def run(self, display: str, argv: list[str], cwd: Path, *, check: bool = False) -> Step:
         """Runs one command for real; stdout and stderr interleave as on a TTY."""
-        if argv[0] == "rib":
+        if argv[0] in ("rib", "ripbi"):
             argv = [str(self.binary), *argv[1:]]
         done = subprocess.run(
             argv,
@@ -290,6 +290,7 @@ class Recorder:
             stderr=subprocess.STDOUT,
             text=True,
             encoding="utf-8",
+            check=check,
         )
         text = done.stdout.replace("\\", "/").replace(str(self.workdir).replace("\\", "/"), "~")
         return Step(display, parse_ansi(text))

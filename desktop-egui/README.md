@@ -1,77 +1,129 @@
-# ripbi desktop (egui, experimental)
+# ripbi desktop (experimental)
 
-An exploration of a pure-Rust desktop UI for ripbi using [egui](https://github.com/emilk/egui)
-(`eframe`). No Node.js, no WebView: one native binary.
-
-![The desktop app analyzing the AdventureWorks sample](../docs/media/ripbi-desktop.gif)
-
-`src/demo.rs` records this GIF headlessly; see its header to re-record it
-after a UI change.
+Use the desktop app to find unused objects in a Power BI model and see which
+reports and visuals use a field. For example, before removing a measure, you
+can select it, follow its references, and check which reports the scan covered.
 
 ## Run
 
-Each release attaches `ripbi-desktop-<version>-<target>` archives for Windows,
-macOS (Apple silicon) and Linux; see the release notes. From source:
+Download the `ripbi-desktop` archive for Windows x64, macOS on Apple silicon,
+or Linux x64. Extract it and open `ripbi-desktop.exe`, `ripbi.app`, or
+`ripbi-desktop`. [Release downloads](https://github.com/bgarcevic/ripbi/releases/latest)
+
+### Analyze a local model
+
+1. Open a `.pbip` project, a semantic model folder, or a model file such as a
+   PBIX, PBIT, BIM, or ABF. You can also drag it onto the window. On macOS,
+   **Open model…** accepts both files and folders.
+2. Read **Reports to check**. If a team uses another report with this model,
+   add its project or a folder to search. The preview updates as you make changes.
+3. Choose **Analyze model**, then open **Unused objects**. Select a finding
+   to see why it appears. Filter by table, object name, or type to narrow
+   the list.
+
+![AdventureWorks walkthrough from report selection to the ShipDateKey inspector and a highlighted three-hop filter path](../docs/media/ripbi-desktop.gif)
+
+### Check what the scan covered
+
+The report names above each results view belong to the last completed scan.
+Open **Scan coverage** to see the totals, expand a report and a page to see
+its visuals, or read the parser notices and logs below them.
+
+If a report is missing, choose **Edit inputs**, add it, and choose
+**Analyze again**. **Back to results** takes you to the previous scan while
+you decide. **Export last scan** saves those results and their diagnostics,
+including while a new scan is pending.
+
+### Choose a view
+
+| What do you want to know? | Where to look |
+| --- | --- |
+| Which visuals use this column or measure? | In **Inventory**, choose **Model → reports** and expand the field. For the fields used by a particular visual, choose **Reports → model**. |
+| What would a change to this measure affect? | Choose **Show lineage** on the object. Its dependencies appear on the left and its consumers on the right. Click a node to follow it. Hide **Objects** to give the graph more room. |
+| Where did we use this expression? | In **Search expressions**, enter text from a DAX or Power Query expression. Each match includes its line and column. You can match case, use a regular expression, or restrict the search to one language. Double-click a result to see its lineage. |
+| How can one table filter another? | In **Filter paths**, choose the **From** and **To** tables. Choose **Swap** to check the reverse direction. |
+
+### Follow a filter path
+
+In the AdventureWorks sample, choose **Date** as **From** and **Sales** as
+**To**. The solid arrow is the active order-date relationship. Turn on
+**Include inactive relationships** to see the dashed due-date and ship-date
+arrows. Select **ShipDateKey** to inspect the join columns, cardinality,
+cross-filter direction, and active state. The details also show the **By Ship
+Date** calculation item in the **Date Role** group. Measures from the model
+and checked reports appear here when they directly call `USERELATIONSHIP` on
+the selected columns.
+
+To find routes without choosing two tables first, open **Long paths (3+ hops)**.
+One hop is one relationship. The menu lists routes of three or more hops
+across the model, longest first, ten per page. It follows the inactive setting.
+Pick a route to highlight its exact relationships, even when other routes
+connect the same tables. Switch between **Graph** and **List** to see the same
+route as a diagram or as a sequence of steps.
+
+From local model setup, **Explore filter paths** also works before you run
+a report scan. After a scan, open **Explore → Filter paths** in the sidebar.
+
+### Get a model from your tenant
+
+1. Open **Tenant**, choose **Sign in with Microsoft**, and pick your work or
+   school account in your browser.
+2. The workspace list opens after sign-in. Select a workspace to open its
+   semantic models. You can also enter names or paste a model or report link.
+3. Choose **Preview reports** and review which downstream reports can be
+   downloaded. Pick a download folder, then choose **Fetch & analyze** to
+   save the project locally and scan it.
+
+Browser sign-in works without Azure CLI. Tokens stay in memory for the
+desktop session. Use **Switch account** or **Sign out** on the Tenant screen.
+Microsoft Entra identifies the browser sign-in as Power BI Desktop, the
+public client used for this flow. [Microsoft's first-party app list](https://learn.microsoft.com/en-us/power-platform/admin/apps-to-allow)
+
+**Advanced settings** also offers Azure CLI, an environment token, and
+service-principal credentials.
+
+### Run from the repository
+
+With Rust installed, run the app from the repository root. Passing the sample
+project opens it and starts the scan.
 
 ```sh
-cargo run --manifest-path desktop-egui/Cargo.toml
+cargo run --manifest-path desktop-egui/Cargo.toml -- "samples/AdventureWorks Sales.pbip"
 ```
 
-1. Pick a `.SemanticModel` / TMDL folder or a `.pbip` project (or drop it on the window).
-2. Add `.pbip` projects, `.Report` folders, or search folders (or drop them).
-3. Analyze, then browse unused objects, broken references, date tables, and coverage.
-   Export JSON writes `{ result, diagnostics }`.
-4. **Inventory** lists everything the analysis read, two ways round.
-   *Model → reports* lists tables and their members; expand an object to see
-   the visuals it reaches, directly or through what uses it. *Reports → model*
-   lists pages and visuals; expand a visual to its fields, and a field on
-   through what it uses. Filter either, or show unused objects only; select an
-   object to see what it uses, what uses it, and where reports bind it.
-5. **Lineage** draws one object's dependencies as a graph: what it uses on the
-   left, what uses it on the right, out to the report visuals. Pick the object
-   from the inventory beside it (Objects hides it to widen the graph), search
-   for it, or choose "Show lineage" on an unused one or in Inventory (or
-   double-click its row); click any node to move the focus there.
-6. **Search** finds text in every DAX and Power Query expression of the
-   model and its reports, as you type: each object with a match, then its
-   matching lines as `line:column`, the match highlighted. Match case, read the
-   pattern as a regular expression, or keep to DAX or Power Query; double-click
-   a row for that object's lineage. This is `ripbi search`.
+Add `--setup` after the project path to review reports before scanning.
+This command opens the Date → Sales example with inactive relationships visible.
 
-Or switch to **Tenant**: paste a link to a model or report (or name the
-workspace and model, or leave both blank to pick from lists), choose a folder, and
-Fetch & analyze. This is `ripbi fetch --scan`: it signs in (Azure CLI, a token, or a
-service principal; see the CLI's `--auth`), shows the downstream forecast, asks before
-downloading an incomplete report set, writes the project, and analyzes it.
+```sh
+cargo run --manifest-path desktop-egui/Cargo.toml -- "samples/AdventureWorks Sales.pbip" --from Date --to Sales --include-inactive
+```
 
-Release builds update themselves, like `ripbi update`: `src/update.rs` checks
-GitHub for a newer release, downloads and verifies (sha256) its archive in the
-background, and a card in the bottom-left corner offers "Restart to update".
-Builds from source never update; `RIPBI_NO_UPDATE_CHECK` turns the check off.
+Omit the project path to open the start screen. Use
+`cargo run --manifest-path desktop-egui/Cargo.toml -- --tenant` for Tenant setup.
 
-The header's theme icon cycles through system, light and dark.
-The choice, like the window size, is remembered across runs.
+### Updates and appearance
+
+Release builds download and verify available updates in the background. When
+one is ready, choose **Restart to update**. Set `RIPBI_NO_UPDATE_CHECK` to
+turn off the check. Source builds use the version you compile. The header's
+theme button cycles through system, light, and dark. The app remembers your
+choice and window size.
 
 ## Design
 
-`src/analysis.rs` calls `ripbi_app::scan::run` on a worker thread: the same
-pipeline `ripbi scan` runs, with a typed `ScanRequest` in and a typed
-`ScanOutput` out — no CLI crate, no JSON round-trip. Its notes are collected
-for the coverage tab, and Export JSON writes `ripbi_app::json` (schema v1,
-exactly what `ripbi scan --json` prints) under `result`.
-`src/fetching.rs` runs `ripbi_app::fetch::run` on a worker thread; the fetch's
-questions (workspace and model pickers, the incomplete-set confirmation) arrive
-as events and block the worker until the UI answers from a modal.
-`src/lineage.rs` loads `ripbi_app::deps::load` once per analysis (the graph
-`ripbi deps` explores), asks its `Explorer` for each focused view, and lays the
-slices out in columns by edge distance, painted with egui's painter.
-`src/inventory.rs` builds the object tree from the same `Explorer` (on the
-same worker): objects grouped by table, report bindings grouped by report,
-page and visual, and for every object the visuals that reach it.
-`src/main.rs` is the immediate-mode UI. The package is
-standalone (its own `[workspace]` and `Cargo.lock`) so GUI dependencies stay
-out of CLI builds; `.github/workflows/desktop.yml` checks it on Windows, macOS
-and Linux in CI and packages it on release.
+The desktop app is a standalone Rust package built with egui and eframe.
+It calls `ripbi-app` directly. Its own Cargo workspace and lockfile keep GUI
+dependencies out of the CLI build.
+
+| To work on… | Start here |
+| --- | --- |
+| Scanning and export | `src/analysis.rs` runs the same scan pipeline as the CLI on a worker thread. **Scan coverage** shows its notes. The JSON export contains `{ result, diagnostics }`, with the CLI's schema v1 scan output under `result`. |
+| Tenant downloads | `src/fetching.rs` runs the fetch worker and passes questions about report coverage or model selection back to the UI. |
+| Lineage and inventory | `src/lineage.rs` and `src/inventory.rs` use the dependency explorer to connect model objects, reports, and visuals. |
+| The window and the demo | `src/main.rs` draws the UI. `src/demo.rs` records the walkthrough GIF headlessly and contains the recording command. |
+
+The desktop workflow builds and tests the app on all three platforms. Run
+these checks locally from the repository root.
 
 ```sh
 cargo clippy --manifest-path desktop-egui/Cargo.toml --all-targets -- -D warnings

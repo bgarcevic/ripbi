@@ -1,38 +1,50 @@
 # `ripbi.toml`
 
-Found in the working directory or its nearest ancestor; relative paths resolve against
-the file's own directory. Flags override the file; the file overrides discovery.
-Unknown keys are errors, so a misspelled setting cannot silently change a scan.
+Put a `ripbi.toml` in your project to reuse the same model and reports on
+every run. For example, this is enough to run `ripbi scan` from the root of
+the sample repository:
 
 ```toml
-target = "samples/AdventureWorks Sales.SemanticModel"  # used when no PATH is given
-reports = ["samples/AdventureWorks Sales.Report"]      # extra roots when discovery finds none
-queries_from = "exports/semantic-model-logs.csv"        # logged queries as consumers (scan and deps)
-queries_item = "AdventureWorks Sales"                   # the log's model, when its name differs
+target = "samples/AdventureWorks Sales.SemanticModel"
+reports = ["samples/AdventureWorks Sales.Report"]
+```
+
+ripbi looks in the current directory, then its parents, and uses the nearest
+configuration file. Relative paths start at the directory containing that file.
+Command-line flags take precedence. An unknown key produces an error.
+
+## Optional settings
+
+Add the following entries only when they apply to your project. The filenames
+illustrate where to put your own exports and app folders.
+
+```toml
+queries_from = "exports/semantic-model-logs.csv"
+queries_item = "AdventureWorks Sales"
 
 [scan]
-ignore = ["'*Time Intelligence'[*]", "*Legacy*"]       # object-name globs, never reported unused
-stats_from = "exports/AdventureWorks Sales.abf"        # sizes for a PBIP/TMDL model, or "none"
-external_consumers = "none"                            # nothing outside these reports reads the model
+ignore = ["'*Time Intelligence'[*]", "*Legacy*"]
+stats_from = "exports/AdventureWorks Sales.abf"
+external_consumers = "none"
 
 [apps]
-"apps/sales-dashboard" = "models/Sales.SemanticModel"  # a Fabric app and the model(s) it reads
+"apps/sales-dashboard" = "models/Sales.SemanticModel"
 ```
+
+## Settings reference
 
 | Key | Flag it stands in for | Read by |
 |---|---|---|
-| `target` | `PATH` (`--model` for `deps`) | `scan`, `deps`, `report` |
-| `reports` | `--report` | `scan`, `deps`, `report` |
+| `target` | Project path or `--model` | `scan`, `deps`, `report`, `search`, `filter-paths` |
+| `reports` | `--report` | `scan`, `deps`, `report`, `search` |
 | `queries_from` | `--queries-from` | `scan`, `deps` |
 | `queries_item` | `--queries-item` | `scan`, `deps` |
 | `[scan].ignore` | — | `scan` |
 | `[scan].stats_from` | `--stats-from` | `scan` |
 | `[scan].external_consumers` | — | `scan` |
-| `[apps]` | — | `scan`, `deps`, `report` |
+| `[apps]` | — | `scan`, `deps`, `report`, `search` |
 
-`target` and `reports` feed the input ladder every command shares: see
-[inputs and pairing](scan/overview.md#inputs-and-pairing). `--model` disables
-`target`, and passing `--report` replaces `reports`.
+For commands that accept reports, see [how ripbi pairs inputs](scan/overview.md#inputs-and-pairing). Pass `--model` to override `target`, or `--report` to replace the configured report list.
 
 `stats_from` is the config form of `--stats-from` (see [Storage sizes](scan/storage.md)):
 a path resolved against the file's directory, or `none` to turn off

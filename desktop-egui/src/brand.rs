@@ -8,6 +8,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, pos2};
 
 const TILE: Color32 = Color32::from_rgb(0x2e, 0xa0, 0x43);
 const GRID: f32 = 64.0;
+// In the Dock the visible tile occupies about four fifths of the icon canvas.
+const MACOS_TILE_FRACTION: f32 = 824.0 / 1024.0;
 const CORNER: f32 = 14.0;
 const NODE: f32 = 6.0;
 const EDGE: f32 = 4.0;
@@ -68,16 +70,29 @@ pub fn paint(painter: &egui::Painter, rect: Rect) {
     }
 }
 
-/// The mark as a `size`×`size` window icon, antialiased from signed
-/// distances so no image file or decoder is needed.
-pub fn icon(size: u32) -> egui::IconData {
-    let pixel = GRID / size as f32;
+pub fn window_icon() -> egui::IconData {
+    if cfg!(target_os = "macos") {
+        // eframe supplies this image to the Dock while the app is running.
+        icon(256, MACOS_TILE_FRACTION)
+    } else {
+        icon(64, 1.0)
+    }
+}
+
+/// Rasterizes the whole mark at the given fraction of a square canvas.
+fn icon(size: u32, tile_fraction: f32) -> egui::IconData {
+    let tile_size = size as f32 * tile_fraction;
+    let inset = (size as f32 - tile_size) * 0.5;
+    let pixel = GRID / tile_size;
     let cover = |distance: f32| (0.5 - distance / pixel).clamp(0.0, 1.0);
     let marks = marks();
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let p = pos2((x as f32 + 0.5) * pixel, (y as f32 + 0.5) * pixel);
+            let p = pos2(
+                (x as f32 + 0.5 - inset) * pixel,
+                (y as f32 + 0.5 - inset) * pixel,
+            );
             let alpha = cover(rounded_square(p));
             let mut rgb = [TILE.r(), TILE.g(), TILE.b()].map(f32::from);
             for (mark, opacity) in &marks {
@@ -138,7 +153,7 @@ mod tests {
                     (*b"ic10", 1024),
                 ]),
             ),
-            ("ripbi.png", png(256)),
+            ("ripbi.png", png(icon(256, 1.0))),
         ];
         let write = std::env::var_os("RIPBI_WRITE_ICONS").is_some();
         for (name, bytes) in files {
@@ -154,10 +169,9 @@ mod tests {
         }
     }
 
-    fn png(size: u32) -> Vec<u8> {
-        let icon = icon(size);
+    fn png(icon: egui::IconData) -> Vec<u8> {
         let mut out = Vec::new();
-        let mut encoder = png::Encoder::new(&mut out, size, size);
+        let mut encoder = png::Encoder::new(&mut out, icon.width, icon.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().unwrap();
@@ -168,7 +182,7 @@ mod tests {
 
     /// An ICO of PNG images, which Windows reads since Vista.
     fn ico(sizes: &[u32]) -> Vec<u8> {
-        let images: Vec<_> = sizes.iter().map(|&size| png(size)).collect();
+        let images: Vec<_> = sizes.iter().map(|&size| png(icon(size, 1.0))).collect();
         let mut out = Vec::new();
         out.extend(0u16.to_le_bytes());
         out.extend(1u16.to_le_bytes()); // icon
@@ -191,7 +205,7 @@ mod tests {
     fn icns(entries: &[([u8; 4], u32)]) -> Vec<u8> {
         let mut body = Vec::new();
         for &(kind, size) in entries {
-            let image = png(size);
+            let image = png(icon(size, MACOS_TILE_FRACTION));
             body.extend(kind);
             body.extend((image.len() as u32 + 8).to_be_bytes());
             body.extend(image);
@@ -211,7 +225,7 @@ mod tests {
 
     #[test]
     fn icon_is_a_green_tile_with_a_white_live_node() {
-        let icon = icon(64);
+        let icon = icon(64, 1.0);
         assert_eq!(icon.rgba.len(), 64 * 64 * 4);
         assert_eq!(
             pixel(&icon, pos2(0.5, 0.5))[3],
@@ -222,5 +236,16 @@ mod tests {
         assert_eq!(pixel(&icon, LIVE), [255, 255, 255, 255]);
         let hollow = pixel(&icon, DEAD);
         assert_eq!(hollow, [0x2e, 0xa0, 0x43, 255], "the dead node is hollow");
+    }
+
+    #[test]
+    fn dock_tile_is_centered_with_transparent_margins() {
+        let icon = icon(256, MACOS_TILE_FRACTION);
+        let opaque = |x: usize, y: usize| icon.rgba[(y * 256 + x) * 4 + 3] != 0;
+        // 100 pixels of margin at 1024px correspond to 25 at 256px.
+        for i in 0..256 {
+            assert_eq!(opaque(i, 128), (25..231).contains(&i));
+            assert_eq!(opaque(128, i), (25..231).contains(&i));
+        }
     }
 }

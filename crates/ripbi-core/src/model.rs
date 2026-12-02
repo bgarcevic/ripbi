@@ -19,6 +19,7 @@
 
 pub mod index;
 mod relationship;
+pub(crate) use relationship::RelationshipColumns;
 pub use relationship::{Cardinality, CrossFilter, RelationshipFiltering};
 
 use std::collections::HashMap;

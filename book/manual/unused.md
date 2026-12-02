@@ -1,88 +1,67 @@
 # What counts as unused
 
-`ripbi scan` starts with the fields used by the reports it can read, then
-follows the model expressions those fields depend on. An object is reported
-unused when no path from those report bindings reaches it.
+Suppose a chart shows `[Sales per Order]`, a measure that uses `[Sales Amount]`.
+Both are in use, even if nobody placed `[Sales Amount]` on a visual. ripbi
+starts with the fields it can see in the reports and follows their references
+through the model. If the chart is removed and nothing else reaches either
+measure, both can appear as findings.
 
-For example, if a visual uses measure `[B]` and `[B]` uses `[A]`, both measures
-are live. If nothing in the reports reaches `[B]`, both can be reported unused,
-even though `[B]` refers to `[A]`. The finding describes the model and reports
-that ripbi analyzed; it is a starting point for review, not a deletion command.
-
-This page summarizes the rules. [Graph and liveness rules](graph.md) is the full
-specification.
+The result depends on the reports, workbooks, and query logs you included.
+Use it to decide what to investigate before editing the model.
 
 ## What keeps an object alive
 
-The starting points, called *roots*:
+ripbi calls the starting points of a scan *roots*. They include the following sources.
 
-- **Report bindings:** every field a visual, filter, slicer, sort, conditional
-  format, drillthrough page, or bookmark uses — in the desktop layout and the
-  phone layout alike.
-- **Row-level security roles:** their filters and the tables and columns they
-  grant or revoke. Roles are never findings themselves.
-- **`ripbi_keep` annotations:** an object the model marks as used by something
-  ripbi cannot see. See [Keeping objects on purpose](scan/keep.md).
-- **Logged queries:** objects that DAX or MDX queries in a workspace-monitoring
-  log name. See [Logged queries](scan/queries.md).
+- Fields used by visuals, filters, slicers, sorts, conditional formatting,
+  drillthrough pages, and bookmarks. The desktop and phone layouts both count.
+- Security roles, including filters and permissions on tables and columns.
+  The roles themselves are kept.
+- Objects you mark with [`ripbi_keep`](scan/keep.md), for example a measure
+  consumed by an external application.
+- Objects named in [logged DAX or MDX queries](scan/queries.md).
 
-From the roots, liveness spreads along these paths:
+From each starting point, ripbi follows the dependencies it finds.
 
-- **DAX references.** A live measure, calculated column, calculation item, KPI,
-  or function keeps everything its DAX names alive. When a bare `[Name]` could
-  mean several objects, all of them stay alive.
-- **Tables and their members.** A live column, measure, or hierarchy keeps its
-  table alive. The reverse does not hold: a live table does *not* keep its
-  ordinary columns alive, which is why unused columns in used tables are the most
-  common finding. A live table does keep its partitions and engine-computed
-  columns (calculated-table and calculation-group columns).
-- **Sort-by, group-by, and hierarchy levels.** A live column keeps its sort-by and
-  group-by columns; a live hierarchy keeps its level columns.
-- **Relationships.** A relationship is live when either of its tables is. An
-  active relationship keeps both key columns alive. An inactive one is live only
-  when live DAX switches it on with `USERELATIONSHIP`. A relationship never keeps
-  a table alive, so a table that nothing but a relationship touches is unused.
-- **Power Query.** A query that reads another query or a parameter, or merges
-  another table, keeps it alive — removing it would break refresh. A column named
-  in Power Query is *not* kept alive: the query can keep producing the column
-  while the model stops loading it. Such findings can show a
-  `Power Query also names it` note (with `--power-query`).
-- **Report measures and bookmarks** are ordinary objects: an unused report measure
-  is a finding, and so is a bookmark that only points at deleted pages.
+| In the model | What the scan keeps |
+|---|---|
+| DAX | A used measure, calculated column, calculation item, KPI, or function keeps the objects its expression uses. If a bare `[Name]` has several possible matches, ripbi keeps all of them. |
+| Tables | A used measure, column, or hierarchy keeps its table. A table keeps its partitions and engine-computed columns. Each ordinary column needs a use of its own. |
+| Sorting, grouping, and hierarchies | A used column keeps its sort-by and group-by columns. A used hierarchy keeps its level columns. |
+| Relationships | An active relationship touching a used table keeps both key columns. A used DAX expression can activate an inactive relationship with `USERELATIONSHIP`. ripbi also keeps bridge tables that carry a filter between two used tables. |
+| Power Query | A used query keeps the parameters, other queries, and merge-source tables it needs for refresh. An ordinary column can still be unused even if Power Query produces it. Pass `--power-query` to see which column findings Power Query also names. |
+| Report measures and bookmarks | The scan can identify an unused report measure or a bookmark that points only at deleted pages. |
 
-Where a rule could go either way, it keeps the object alive. A false "used" only
-costs a missed cleanup; a false "unused" would suggest deleting something that
-is needed.
+The full [graph and liveness rules](graph.md) describe how these decisions interact.
 
 ## Reading a finding
 
-Each finding says why nothing keeps it alive:
-
-| Annotation | Meaning |
+| Annotation | How to interpret it |
 |---|---|
-| `← nothing references it` | No object refers to it at all. |
-| `← only used by X (also unused)` | Every object that refers to it is itself unused, so the whole chain can go. |
-| `← used by X` | The user is live, but its use cannot keep this object alive — for example a key column of an inactive relationship. |
+| `← nothing references it` | ripbi found no reference to the object in the inputs it checked. |
+| `← only used by X (also unused)` | The objects that refer to this one also appear unused. Review them together. |
+| `← used by X` | ripbi found a reference from a used object, but that kind of reference does not keep the finding alive. For example, a key column alone does not establish that its table is used. |
 
-[Human output](scan/human-output.md) describes every annotation and section.
+See the [guide to scan output](scan/human-output.md) for all sections and annotations.
 
 ## Two other verdicts
 
-- **Auto date/time.** The hidden `LocalDateTable_*` tables that Power BI creates
-  for date columns are always technically reachable, so the scan asks a separate
-  question: does any report use them? Each table gets one verdict: in use, unused
-  by reports, or dead.
-- **Broken bindings.** The scan also reports the opposite problem: report fields
-  and DAX expressions that name something the model no longer has. It flags these
-  only when sure, because a false "broken" is as misleading as a false "unused".
+- **Auto date/time.** Power BI creates hidden `LocalDateTable_*` tables for
+  date columns. ripbi checks whether a report uses the table or one of its
+  fields, such as a date hierarchy. It lists the table as in use, unused by
+  reports, or dead.
+- **Broken references.** A visual or DAX expression can name an object that
+  no longer exists. Use `--broken` to check for these findings.
 
 ## What the scan cannot see
 
-Findings cover only the reports and logs you give the scan. Thin reports in other
-workspaces, Analyze in Excel, XMLA clients, and other datasets' DAX are invisible
-unless you include their reports, mark what they use with `ripbi_keep`, or pass a
-query log. A model with no connected reports is refused, because without roots
-every object would come back unused. See
-[known boundaries](scan/boundaries.md#known-boundaries) before deleting anything,
-and use [`ripbi deps`](deps.md) to see what a finding relies on and what relies on
-it.
+An Excel workbook outside the project or a thin report in another workspace
+might use the measure you are reviewing. Include the relevant workbook or
+report, add a query log that covers the consumer, or mark the object with
+`ripbi_keep` when you know it must stay. The same applies to XMLA clients
+and DAX run from another dataset.
+
+A model scan needs a connected report. By default it returns an error when
+it cannot find one. See the [scan boundaries](scan/boundaries.md#known-boundaries)
+for more coverage details, or use [`ripbi deps`](deps.md) to trace an individual
+finding.

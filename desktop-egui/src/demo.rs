@@ -110,51 +110,40 @@ impl Demo<'_> {
     }
 
     fn click_label(&mut self, label: &str) {
-        let target = self.harness.get_by_label_contains(label).rect().center();
+        let target = self.harness.get_by_label(label).rect().center();
         self.glide(target);
         self.click(true);
     }
 
-    /// Clicks the topmost element labelled `label`.
-    fn click_first(&mut self, label: &str) {
-        let target = self.first(label).center();
-        self.glide(target);
-        self.click(true);
-    }
-
-    /// Opens the tree row labelled `label` with its disclosure arrow, which
-    /// sits left of the row's kind dot.
-    fn expand(&mut self, label: &str) {
-        let row = self.first(label);
-        self.glide(pos2(row.left() - 30.0, row.center().y));
-        self.click(true);
-    }
-
-    fn first(&self, label: &str) -> egui::Rect {
-        self.harness
-            .query_all_by_label(label)
-            .map(|node| node.rect())
-            // The tree, not the detail panel on its right.
-            .filter(|rect| rect.left() < SIZE.x * 0.7)
-            .min_by(|a, b| a.top().total_cmp(&b.top()))
-            .unwrap_or_else(|| panic!("nothing labelled {label:?}"))
-    }
-
-    /// Records frames until the inventory, built on a worker, appears.
-    fn wait_for_inventory(&mut self) {
-        let started = Instant::now();
-        while self
+    fn click_control(&mut self, role: Role, label: &str) {
+        let target = self
             .harness
-            .query_all_by_label_contains("Model → reports")
-            .next()
-            .is_none()
-        {
-            assert!(
-                started.elapsed() < Duration::from_secs(60),
-                "inventory timed out"
-            );
-            std::thread::sleep(Duration::from_millis(80));
-            self.shoot(8, None);
+            .get_by_role_and_label(role, label)
+            .rect()
+            .center();
+        self.glide(target);
+        self.click(true);
+    }
+
+    fn pick_table(&mut self, endpoint: &str, table: &str) {
+        self.click_control(Role::ComboBox, endpoint);
+        let target = self
+            .harness
+            .get_by_role(Role::ListBox)
+            .get_by_label(table)
+            .rect()
+            .center();
+        self.glide(target);
+        self.click(true);
+    }
+
+    /// Wait off-camera so worker speed doesn't change the playback time.
+    fn wait_for(&mut self, label: &str) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.harness.query_all_by_label(label).next().is_none() {
+            assert!(Instant::now() < deadline, "timed out waiting for {label}");
+            std::thread::sleep(Duration::from_millis(5));
+            self.harness.step();
         }
     }
 
@@ -162,19 +151,6 @@ impl Demo<'_> {
         for ch in text.chars() {
             self.harness.event(Event::Text(ch.to_string()));
             self.shoot(9, None);
-        }
-    }
-
-    /// Records the spinner until the analysis worker reports back.
-    fn wait_for_analysis(&mut self) {
-        let started = Instant::now();
-        while self.harness.state().job.is_some() {
-            assert!(
-                started.elapsed() < Duration::from_secs(60),
-                "analysis timed out"
-            );
-            std::thread::sleep(Duration::from_millis(80));
-            self.shoot(8, None);
         }
     }
 
@@ -193,51 +169,40 @@ fn demo() {
         PathBuf::from,
     );
     let mut demo = Demo::new();
-    // System (dark here), so one click on the toggle shows the light theme.
-    demo.harness.ctx.set_theme(egui::ThemePreference::System);
-    demo.hold(1.6);
+    demo.hold(1.3);
+    demo.click_label("Tenant");
+    demo.wait_for("Sign in with Microsoft");
+    demo.hold(1.5);
+    demo.click_label("Local files");
 
     // Pick the model. The real button opens a file dialog, so only the click
     // is shown and the model is set as the dialog would.
-    let choose = demo.harness.get_by_label("Choose .pbip…").rect().center();
+    let choose = demo
+        .harness
+        .get_by_label(if cfg!(target_os = "macos") {
+            "Open model…"
+        } else {
+            "Open model file…"
+        })
+        .rect()
+        .center();
     demo.glide(choose);
     demo.click(false);
     demo.harness
         .state_mut()
         .set_model(root.join("samples").join("AdventureWorks Sales.pbip"));
+    demo.wait_for("1 report will be checked");
+    demo.hold(1.7);
+
+    demo.click_control(Role::Button, "Analyze model");
+    demo.wait_for("Last scan checked 1 report");
+    demo.hold(2.0);
+
+    demo.click_label("Find an object or table");
+    demo.type_text("sales");
     demo.hold(0.8);
 
-    demo.click_label("Analyze model");
-    demo.wait_for_analysis();
-    demo.hold(2.4);
-
-    // Narrow to measures, then search.
-    // The type list has no accessible name; it sits right of the search box.
-    let search = demo.harness.get_by_role(Role::TextInput).rect();
-    let kinds = egui::Rect::from_min_size(
-        pos2(search.right() + 8.0, search.top()),
-        vec2(120.0, search.height()),
-    );
-    demo.glide(kinds.center());
-    demo.click(true);
-    demo.hold(0.5);
-    let measure = demo
-        .harness
-        .query_all_by_label("measure")
-        .map(|node| node.rect())
-        .filter(|rect| rect.top() > kinds.bottom())
-        .min_by(|a, b| a.top().total_cmp(&b.top()))
-        .expect("the type list offers measures");
-    demo.glide(measure.center());
-    demo.click(true);
-    demo.hold(0.6);
-
-    demo.glide(search.center());
-    demo.click(true);
-    demo.type_text("sales");
-    demo.hold(1.0);
-
-    // Select a row beside its text: labels take their own clicks.
+    // Select the object to open its inspector.
     let finding = {
         let analysis = demo.harness.state().analysis.as_ref().expect("analysis");
         analysis
@@ -249,45 +214,38 @@ fn demo() {
             .id
             .clone()
     };
-    let row = demo.harness.get_by_label(&finding).rect();
-    demo.glide(pos2(row.right() + 24.0, row.center().y));
-    demo.click(true);
+    demo.click_label(&finding);
+    demo.wait_for("Object details");
     demo.hold(2.6);
 
-    // Browse the inventory: find a measure, then follow it out
-    // to the visuals it reaches.
-    demo.click_label("Inventory");
-    demo.wait_for_inventory();
-    demo.hold(1.2);
-    // Filter to the cost objects: matching groups open on their own.
-    let filter = demo.harness.get_by_role(Role::TextInput).rect().center();
-    demo.glide(filter);
-    demo.click(true);
-    demo.type_text("cost");
+    demo.click_control(Role::Button, "Scan coverage");
+    demo.wait_for("AdventureWorks Sales.Report · 1 page · 17 visuals");
+    demo.hold(2.2);
+
+    demo.click_control(Role::Button, "Filter paths");
+    demo.pick_table("From", "Date");
+    demo.pick_table("To", "Sales");
+    demo.wait_for("'Date'[DateKey] (1) → 'Sales'[OrderDateKey] (*) · single · active");
+    demo.hold(1.3);
+
+    demo.click_label("Include inactive relationships");
+    let ship_date = "'Date'[DateKey] (1) → 'Sales'[ShipDateKey] (*) · single · inactive";
+    demo.wait_for(ship_date);
     demo.hold(1.0);
-    demo.expand("Cost");
-    demo.hold(0.6);
-    demo.click_first("Cost");
-    demo.hold(2.2);
+    demo.click_control(Role::Button, ship_date);
+    demo.wait_for("'Date Role'[By Ship Date]");
+    demo.hold(2.8);
+    demo.click_label("List");
+    demo.hold(1.7);
 
-    // Jump from a visual to Reports → model, and drill into what it binds.
-    demo.click_first("donutChart");
-    demo.hold(1.4);
-    demo.expand("Cost");
-    demo.hold(2.2);
-
-    // The measure's lineage, then hide the tree to widen the graph.
-    let lineage = demo.harness.get_by_label("Show lineage  →").rect().center();
-    demo.glide(lineage);
-    demo.click(true);
-    demo.hold(2.4);
-    demo.click_first("Objects");
-    demo.hold(2.6);
-
-    // Switch to the light theme with the header's toggle.
-    demo.glide(pos2(SIZE.x - 17.0, 17.0));
-    demo.click(true);
-    demo.hold(2.4);
+    demo.click_label("Graph");
+    demo.click_control(Role::ComboBox, "Long paths (3+ hops)");
+    let route = "Category → Sales Order · 3 hops";
+    demo.wait_for(route);
+    demo.hold(1.5);
+    demo.click_label(route);
+    demo.wait_for("'Category'[Category] (1) → 'Product'[Category] (*) · single · active");
+    demo.hold(3.0);
 
     let out = std::env::var_os("RIPBI_DEMO_OUT")
         .map_or_else(|| root.join("docs/media/ripbi-desktop.gif"), PathBuf::from);

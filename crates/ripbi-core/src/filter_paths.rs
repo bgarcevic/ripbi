@@ -1,14 +1,26 @@
-//! Directed relationship paths between two model tables. Reports and DAX
-//! liveness do not participate in this query.
+//! Directed relationship paths between two model tables. The path query uses
+//! model topology. An independent index explains which DAX expressions
+//! directly activate an individual relationship.
 
-use std::{collections::BTreeMap, fmt};
+mod long;
+
+pub use long::{LongPaths, MIN_LONG_PATH_HOPS};
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    sync::Arc,
+};
+
+use serde::Serialize;
 
 use crate::identity::Quoted;
-use crate::model::{Cardinality, CrossFilter};
-use crate::{ModelIndex, NameKey, TabularDatabase};
+use crate::model::{Cardinality, CrossFilter, DaxExpressionKind, RelationshipColumns};
+use crate::report::ReportMeasure;
+use crate::{ModelIndex, NameKey, ObjectId, TabularDatabase};
 
 /// A column at one end of a filter step, with its cardinality.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
     /// Table name, in model casing.
     pub table: String,
@@ -25,7 +37,7 @@ impl fmt::Display for Endpoint {
 }
 
 /// One relationship oriented in the direction the query traversed it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FilterStep {
     /// Relationship name when supplied by the model.
     pub relationship: Option<String>,
@@ -37,6 +49,16 @@ pub struct FilterStep {
     pub cross_filter: CrossFilter,
     /// Whether this relationship is active by default.
     pub active: bool,
+}
+
+/// A measure or calculation item whose value expression directly calls
+/// USERELATIONSHIP for a relationship's two columns.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ActivationOwner {
+    /// Identity of the model measure, calculation item, or report-local measure.
+    pub object: ObjectId,
+    /// Source report for a report-local measure. Its name is unique only in that report.
+    pub report: Option<Arc<str>>,
 }
 
 impl fmt::Display for FilterStep {
@@ -61,6 +83,7 @@ pub struct FilterGraph {
     tables: BTreeMap<NameKey, usize>,
     outgoing: Vec<Vec<Edge>>,
     incoming: Vec<Vec<(usize, bool)>>,
+    activations: HashMap<RelationshipColumns, Vec<ActivationOwner>>,
 }
 
 #[derive(Debug)]
@@ -78,6 +101,7 @@ impl FilterGraph {
             tables: BTreeMap::new(),
             outgoing: (0..model.tables.len()).map(|_| Vec::new()).collect(),
             incoming: vec![Vec::new(); model.tables.len()],
+            activations: HashMap::new(),
         };
         for (i, table) in model.tables.iter().enumerate() {
             graph.tables.entry(NameKey::new(&table.name)).or_insert(i);
@@ -104,6 +128,10 @@ impl FilterGraph {
             if from == to || direction == CrossFilter::Unknown {
                 continue;
             }
+            graph
+                .activations
+                .entry(RelationshipColumns::declared(rel))
+                .or_default();
             let mut add = |table: usize, next: usize, source, target| {
                 graph.incoming[next].push((table, rel.is_active));
                 graph.outgoing[table].push(Edge {
@@ -136,7 +164,60 @@ impl FilterGraph {
                 key(&a.step).cmp(&key(&b.step))
             });
         }
+        for expression in model.dax_expressions() {
+            if matches!(
+                expression.kind,
+                DaxExpressionKind::Measure | DaxExpressionKind::CalculationItem
+            ) {
+                graph.index_activations(expression.text, || ActivationOwner {
+                    object: expression.owner.to_object_id(),
+                    report: None,
+                });
+            }
+        }
         graph
+    }
+
+    fn index_activations(&mut self, text: &str, owner: impl Fn() -> ActivationOwner) {
+        for columns in crate::dax::refs::activation_calls(text) {
+            if let Some(owners) = self.activations.get_mut(&columns) {
+                let owner = owner();
+                if let Err(i) = owners.binary_search(&owner) {
+                    owners.insert(i, owner);
+                }
+            }
+        }
+    }
+
+    /// Includes direct calls in the measures of a report checked against this model.
+    pub fn include_report_measures(&mut self, report: &str, measures: &[ReportMeasure]) {
+        let report = Arc::<str>::from(report);
+        for measure in measures {
+            self.index_activations(&measure.expression, || ActivationOwner {
+                object: ObjectId::ReportMeasure {
+                    measure: measure.name.clone(),
+                },
+                report: Some(Arc::clone(&report)),
+            });
+        }
+    }
+
+    /// Direct USERELATIONSHIP callers from the model and any included reports,
+    /// in deterministic identity order. Reversing the path gives the same callers.
+    #[must_use]
+    pub fn activation_owners(&self, step: &FilterStep) -> &[ActivationOwner] {
+        let columns = RelationshipColumns::new(
+            &step.source.table,
+            &step.source.column,
+            &step.target.table,
+            &step.target.column,
+        );
+        self.activations.get(&columns).map_or(&[], Vec::as_slice)
+    }
+
+    /// Table names available for either operand, in case-insensitive name order.
+    pub fn tables(&self) -> impl Iterator<Item = &str> {
+        self.tables.keys().map(NameKey::as_str)
     }
 
     /// Resolves two distinct model tables, case-insensitively.
@@ -264,10 +345,14 @@ mod tests {
     }
 
     fn graph(relationships: Vec<Relationship>) -> FilterGraph {
+        graph_with_tables(&["A", "B", "C", "D"], relationships)
+    }
+
+    fn graph_with_tables(tables: &[&str], relationships: Vec<Relationship>) -> FilterGraph {
         let model = TabularDatabase {
-            tables: ["A", "B", "C", "D"]
-                .into_iter()
-                .map(|name| Table {
+            tables: tables
+                .iter()
+                .map(|&name| Table {
                     name: name.into(),
                     columns: vec![Column {
                         name: "Key".into(),
@@ -280,6 +365,147 @@ mod tests {
             ..Default::default()
         };
         FilterGraph::build(&model)
+    }
+
+    #[test]
+    fn long_paths_include_all_slices_of_a_six_hop_chain_and_parallel_variants() {
+        let tables = [
+            "Region",
+            "Country",
+            "Territory",
+            "District",
+            "Store",
+            "Sales Order",
+            "Sales",
+        ];
+        let mut edges: Vec<_> = tables.windows(2).map(|p| relation(p[0], p[1])).collect();
+        edges[5].name = Some("Primary".into());
+        edges.push(Relationship {
+            name: Some("Alternate".into()),
+            is_active: false,
+            ..edges[5].clone()
+        });
+        let graph = graph_with_tables(&tables, edges);
+        let mut cursor = graph.long_paths(false);
+        let page: Vec<_> = cursor.by_ref().take(2).map(|p| p.len()).collect();
+        assert_eq!(page, [6, 5]);
+        assert_eq!(
+            cursor.map(|p| p.len()).collect::<Vec<_>>(),
+            [5, 4, 4, 4, 3, 3, 3, 3]
+        );
+
+        let routes: Vec<_> = graph.long_paths(true).collect();
+        assert_eq!(routes.len(), 14);
+        assert!(routes.windows(2).all(|p| p[0].len() >= p[1].len()));
+        assert_eq!(routes[0][5].relationship.as_deref(), Some("Primary"));
+        assert_eq!(routes[1][5].relationship.as_deref(), Some("Alternate"));
+        assert_eq!(
+            routes
+                .iter()
+                .filter(|r| r.iter().any(|e| !e.active))
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn long_paths_match_every_pair_in_a_cyclic_multigraph() {
+        let tables = ["A", "B", "C", "D", "E", "F", "G"];
+        let mut edges = vec![
+            relation("A", "B"),
+            relation("B", "C"),
+            relation("C", "D"),
+            relation("D", "A"),
+            relation("A", "C"),
+            relation("D", "E"),
+            relation("E", "F"),
+            relation("B", "G"),
+        ];
+        edges[1].filtering.cross_filter = CrossFilter::Both;
+        for i in [0, 2] {
+            edges.push(Relationship {
+                name: Some(format!("alternate{i}")),
+                is_active: false,
+                ..edges[i].clone()
+            });
+        }
+        let graph = graph_with_tables(&tables, edges);
+        for inactive in [false, true] {
+            let mut routes: Vec<_> = graph.long_paths(inactive).collect();
+            assert!(routes.windows(2).all(|p| p[0].len() >= p[1].len()));
+            assert_eq!(routes, graph.long_paths(inactive).collect::<Vec<_>>());
+            for source in tables {
+                for target in tables.iter().filter(|&&name| name != source) {
+                    let query = graph.query(source, target, inactive).unwrap();
+                    for path in query
+                        .paths()
+                        .filter(|path| path.len() >= MIN_LONG_PATH_HOPS)
+                    {
+                        let found = routes
+                            .iter()
+                            .position(|p| *p == path)
+                            .expect("missing route");
+                        routes.swap_remove(found);
+                    }
+                }
+            }
+            assert!(routes.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_long_path_search_can_pause_before_its_first_result_and_resume() {
+        let tables = ["A", "B", "C", "D", "E"];
+        let graph = graph_with_tables(
+            &tables,
+            tables.windows(2).map(|p| relation(p[0], p[1])).collect(),
+        );
+        let mut cursor = graph.long_paths(false);
+        let mut polls = 0;
+        assert!(
+            cursor
+                .next_while(|| {
+                    polls += 1;
+                    polls < 3
+                })
+                .is_none()
+        );
+        assert_eq!(polls, 3);
+        assert_eq!(
+            cursor.collect::<Vec<_>>(),
+            graph.long_paths(false).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_star_has_no_long_paths_even_when_filters_travel_both_ways() {
+        let tables = ["A", "B", "C", "D", "E"];
+        let edges = tables[1..]
+            .iter()
+            .map(|name| {
+                let mut edge = relation("A", name);
+                edge.filtering.cross_filter = CrossFilter::Both;
+                edge
+            })
+            .collect();
+        let graph = graph_with_tables(&tables, edges);
+        assert!(graph.long_paths(true).next().is_none());
+    }
+
+    #[test]
+    fn a_loose_cyclic_bound_still_yields_every_attainable_length() {
+        let tables = ["Hub", "A", "B", "C", "A2", "B2", "C2"];
+        let mut edges = Vec::new();
+        for (middle, end) in [("A", "A2"), ("B", "B2"), ("C", "C2")] {
+            for mut edge in [relation("Hub", middle), relation(middle, end)] {
+                edge.filtering.cross_filter = CrossFilter::Both;
+                edges.push(edge);
+            }
+        }
+        let graph = graph_with_tables(&tables, edges);
+        let lengths: Vec<_> = graph.long_paths(false).map(|p| p.len()).collect();
+        assert_eq!(&lengths[..6], &[4; 6]);
+        assert_eq!(&lengths[6..], &[3; 12]);
     }
 
     #[test]

@@ -6,9 +6,17 @@ mod brand;
 #[cfg(test)]
 mod demo;
 mod fetching;
+mod filter_paths;
 mod inventory;
 mod lineage;
+mod navigation;
+#[cfg(test)]
+mod results_tests;
 mod search;
+mod setup;
+mod startup;
+mod tenant;
+mod tenant_browser;
 mod update;
 
 use std::collections::BTreeMap;
@@ -45,7 +53,7 @@ fn main() -> eframe::Result {
             .with_title("ripbi")
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([900.0, 560.0])
-            .with_icon(brand::icon(64))
+            .with_icon(brand::window_icon())
             // Matches StartupWMClass in assets/ripbi.desktop on Linux.
             .with_app_id("ripbi"),
         ..Default::default()
@@ -64,10 +72,12 @@ fn main() -> eframe::Result {
             {
                 cc.egui_ctx.set_theme(theme);
             }
-            Ok(Box::new(App {
+            let mut app = App {
                 updates: update::spawn(cc.egui_ctx.clone()),
                 ..App::default()
-            }))
+            };
+            startup::open_model(&mut app, &cc.egui_ctx, std::env::args_os().skip(1));
+            Ok(Box::new(app))
         }),
     )
 }
@@ -85,6 +95,8 @@ fn legible_light(style: &mut egui::Style) {
     visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(40);
     visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(30);
     visuals.weak_text_color = Some(Color32::from_gray(100));
+    visuals.selection.bg_fill = Color32::from_rgb(0xe4, 0xf2, 0xe7);
+    visuals.selection.stroke.color = Color32::from_rgb(0x11, 0x65, 0x3b);
     visuals.disabled_alpha = 0.7;
 }
 
@@ -102,7 +114,8 @@ fn theme_toggle(ui: &mut egui::Ui) {
         Light => (Dark, "Light theme. Click for dark."),
         Dark => (System, "Dark theme. Click to follow the system."),
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change theme"));
     let color = if response.hovered() {
         ui.visuals().strong_text_color()
     } else {
@@ -142,6 +155,8 @@ fn legible_dark(style: &mut egui::Style) {
     visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(190);
     visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(210);
     visuals.weak_text_color = Some(Color32::from_gray(150));
+    visuals.selection.bg_fill = Color32::from_rgb(0x29, 0x3f, 0x30);
+    visuals.selection.stroke.color = Color32::from_rgb(0xa1, 0xe5, 0xab);
     visuals.disabled_alpha = 0.7;
 }
 
@@ -155,6 +170,7 @@ enum Tab {
     Inventory,
     Search,
     Lineage,
+    FilterPaths,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -166,6 +182,7 @@ enum Source {
 
 /// A fetch in flight, and the question it is waiting on.
 struct FetchJob {
+    preview_only: bool,
     events: Receiver<Event>,
     answers: Sender<Answer>,
     status: String,
@@ -191,13 +208,22 @@ struct App {
     theme: egui::ThemePreference,
     source: Source,
     form: fetching::Form,
+    tenant: tenant::Tenant,
     fetch: Option<FetchJob>,
     /// The last forecast, then the fetch's closing notes.
     fetch_log: Vec<(Tone, String)>,
     model: Option<PathBuf>,
     reports: Vec<PathBuf>,
+    setup_preview: Option<setup::Preview>,
+    editing_inputs: bool,
     job: Option<Receiver<Result<Analysis, String>>>,
     analysis: Option<Analysis>,
+    paths: filter_paths::View,
+    // Applied once, when the launch scan completes.
+    pending_filter_path: Option<startup::FilterPathPreset>,
+    // Local models can be explored before a report-backed scan.
+    model_paths: Option<ripbi_app::filter_paths::LoadedGraph>,
+    path_job: Option<Receiver<Result<ripbi_app::filter_paths::LoadedGraph, String>>>,
     error: Option<String>,
     notice: Option<String>,
     tab: Tab,
@@ -215,7 +241,6 @@ struct App {
     staged: Option<update::Staged>,
 }
 
-/// Storage key for the theme preference, the one setting kept across runs.
 const THEME: &str = "theme";
 
 impl eframe::App for App {
@@ -229,7 +254,8 @@ impl eframe::App for App {
         false
     }
 
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_sign_in(ctx);
         self.poll_fetch();
         if let Some(lineage) = &mut self.lineage {
             lineage.poll();
@@ -245,6 +271,24 @@ impl eframe::App for App {
             self.staged = Some(staged);
             self.updates = None;
         }
+        if let Some(job) = &self.path_job {
+            match job.try_recv() {
+                Ok(Ok(loaded)) => {
+                    self.model_paths = Some(loaded);
+                    self.paths = filter_paths::View::default();
+                    self.path_job = None;
+                }
+                Ok(Err(error)) => {
+                    self.error = Some(error);
+                    self.path_job = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.error = Some("Model loader stopped unexpectedly.".into());
+                    self.path_job = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         let Some(job) = &self.job else { return };
         match job.try_recv() {
             Ok(Ok(analysis)) => {
@@ -254,11 +298,13 @@ impl eframe::App for App {
             Ok(Err(error)) => {
                 self.error = Some(error);
                 self.job = None;
+                self.pending_filter_path = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.error = Some("Analysis worker stopped unexpectedly.".into());
                 self.job = None;
+                self.pending_filter_path = None;
             }
         }
     }
@@ -267,35 +313,36 @@ impl eframe::App for App {
         self.theme = ui.options(|options| options.theme_preference);
         self.accept_dropped_files(ui.ctx());
 
-        egui::Panel::top("header").show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let (logo, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
-                brand::paint(ui.painter(), logo);
-                ui.heading(RichText::new("ripbi").strong());
-                ui.label(RichText::new("DESKTOP").small().weak());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    // Dark, light or follow the system; remembered across runs.
-                    theme_toggle(ui);
-                    ui.separator();
-                    ui.label(
-                        RichText::new("✔ Read-only analysis · Your model stays on your machine")
-                            .weak(),
-                    );
+        egui::Panel::top("header")
+            .frame(
+                egui::Frame::side_top_panel(ui.style())
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
+            )
+            .show(ui, |ui| self.header(ui));
+
+        if let Some(analysis) = &self.analysis
+            && !self.editing_inputs
+        {
+            egui::Panel::left("workspace-navigation")
+                .resizable(false)
+                .exact_size(176.0)
+                .frame(
+                    egui::Frame::side_top_panel(ui.style())
+                        .inner_margin(egui::Margin::symmetric(8, 12)),
+                )
+                .show(ui, |ui| {
+                    navigation::show(ui, &mut self.tab, &analysis.output)
                 });
-            });
-            ui.add_space(6.0);
-        });
+        }
 
-        egui::Panel::left("inputs")
-            .resizable(true)
-            .default_size(320.0)
-            .min_size(260.0)
-            .show(ui, |ui| {
-                ScrollArea::vertical().show(ui, |ui| self.inputs(ui));
+        let frame = egui::Frame::central_panel(ui.style())
+            .inner_margin(egui::Margin::symmetric(18, 14))
+            .fill(if ui.visuals().dark_mode {
+                Color32::from_rgb(27, 30, 29)
+            } else {
+                Color32::from_rgb(250, 251, 250)
             });
-
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             if let Some(error) = &self.error
                 && banner(ui, Tone::Bad, error)
             {
@@ -306,15 +353,25 @@ impl eframe::App for App {
             {
                 self.notice = None;
             }
-            if !self.fetch_log.is_empty() {
-                fetch_log(ui, &self.fetch_log);
-            }
-            if self.analysis.is_some() {
+            if self.analysis.is_some() && !self.editing_inputs {
                 self.results(ui);
             } else if let Some(fetch) = &self.fetch {
-                waiting(ui, &fetch.status);
+                if fetch.preview_only {
+                    self.landing(ui);
+                } else {
+                    waiting(ui, &fetch.status);
+                }
+            } else if self.job.is_some() {
+                waiting(
+                    ui,
+                    "Discovering connected reports and tracing dependencies…",
+                );
+            } else if self.path_job.is_some() {
+                waiting(ui, "Reading model relationships…");
+            } else if self.source == Source::Local && self.model.is_some() {
+                self.model_workspace(ui);
             } else {
-                welcome(ui, self.job.is_some(), self.source);
+                self.landing(ui);
             }
         });
 
@@ -324,8 +381,82 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let changed = self.reports_changed();
+        let running = self.job.is_some();
+        let mut rerun = false;
+        let mut export = false;
+        ui.horizontal(|ui| {
+            let (logo, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+            brand::paint(ui.painter(), logo);
+            response.on_hover_text("Read-only model analysis");
+            ui.label(RichText::new("ripbi").size(18.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                theme_toggle(ui);
+                let Some(analysis) = &self.analysis else {
+                    return;
+                };
+                ui.separator();
+                export = ui
+                    .button(if changed || running {
+                        "Export last scan"
+                    } else {
+                        "Export JSON ↓"
+                    })
+                    .on_hover_text("Save the displayed scan results as JSON")
+                    .clicked();
+                let edit = if self.editing_inputs {
+                    "Back to results"
+                } else {
+                    "Edit inputs"
+                };
+                if ui
+                    .add_enabled(!self.busy(), egui::Button::new(edit))
+                    .clicked()
+                {
+                    self.editing_inputs = !self.editing_inputs;
+                    if self.editing_inputs {
+                        self.setup_preview = None;
+                    }
+                    if self.model.is_some() {
+                        self.source = Source::Local;
+                    }
+                }
+                if self.source == Source::Local && !self.editing_inputs && !changed && !running {
+                    rerun = ui.button("Analyze again").clicked();
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.separator();
+                    let model = Path::new(&analysis.output.target);
+                    let name = model_display_name(model);
+                    let reserve = 78.0; // Chevron and the section name.
+                    ui.scope(|ui| {
+                        ui.set_max_width((ui.available_width() - reserve).max(0.0));
+                        ui.add(egui::Label::new(RichText::new(name).weak()).truncate())
+                            .on_hover_text(&analysis.output.target);
+                    });
+                    ui.weak("›");
+                    ui.strong(if self.editing_inputs {
+                        "Setup"
+                    } else {
+                        self.tab.section()
+                    });
+                });
+            });
+        });
+        if export {
+            self.export();
+        }
+        if rerun {
+            self.start(ui.ctx());
+        }
+    }
+
     fn busy(&self) -> bool {
-        self.job.is_some() || self.fetch.is_some()
+        self.job.is_some()
+            || self.fetch.is_some()
+            || self.path_job.is_some()
+            || self.tenant.signing_in()
     }
 
     /// A small card in the bottom-left corner once an update is downloaded
@@ -366,61 +497,133 @@ impl App {
         }
     }
 
-    fn inputs(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        ui.add_enabled_ui(!self.busy(), |ui| {
+    fn source_picker(&mut self, ui: &mut egui::Ui) {
+        ui.add_enabled_ui(self.fetch.is_none() && !self.tenant.signing_in(), |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.source, Source::Local, "📁 Local files");
-                ui.selectable_value(&mut self.source, Source::Tenant, "☁ Tenant");
+                ui.selectable_value(&mut self.source, Source::Local, "Local files");
+                ui.selectable_value(&mut self.source, Source::Tenant, "Tenant");
             });
         });
-        ui.add_space(8.0);
-        match self.source {
-            Source::Local => self.local_inputs(ui),
-            Source::Tenant => self.tenant_inputs(ui),
+    }
+
+    fn landing(&mut self, ui: &mut egui::Ui) {
+        let top = (ui.available_height() * 0.06).min(36.0);
+        ui.add_space(top);
+        ui.vertical_centered(|ui| {
+            let size = egui::vec2(ui.available_width().min(620.0), ui.available_height());
+            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                self.source_picker(ui);
+                ui.add_space(12.0);
+                ScrollArea::vertical()
+                    .id_salt((
+                        "source-form",
+                        self.source == Source::Local,
+                        self.model.is_some(),
+                    ))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.source {
+                        Source::Tenant => self.tenant_inputs(ui),
+                        Source::Local if self.model.is_some() => self.setup_form(ui),
+                        Source::Local => self.local_landing(ui),
+                    });
+            });
+        });
+    }
+
+    fn local_landing(&mut self, ui: &mut egui::Ui) {
+        ui.heading(RichText::new("Open a semantic model").size(30.0).strong());
+        ui.label("Find unused objects and trace relationships in your Power BI model.");
+        ui.add_space(16.0);
+        let hovered = ui.input(|input| !input.raw.hovered_files.is_empty());
+        let border = if hovered {
+            egui::Stroke::new(2.0, hue(ui, Tone::Good))
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke
+        };
+        egui::Frame::group(ui.style())
+            .fill(ui.visuals().panel_fill)
+            .stroke(border)
+            .corner_radius(10)
+            .inner_margin(22)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.open_local_model(ui, hovered);
+            });
+    }
+
+    fn open_local_model(&mut self, ui: &mut egui::Ui, hovered: bool) {
+        ui.heading(if hovered {
+            "Release to open the model"
+        } else {
+            "Drop a model file or folder here"
+        });
+        ui.add_space(4.0);
+        ui.weak("PBIP, PBIX, PBIT, BIM, ABF or a TMDL folder");
+        ui.add_space(16.0);
+        self.model_picker(ui, false);
+    }
+
+    fn model_picker(&mut self, ui: &mut egui::Ui, changing: bool) {
+        let dialog = rfd::FileDialog::new()
+            .set_title("Select a model file or folder")
+            .add_filter(
+                "Power BI models and projects",
+                &["pbip", "pbix", "pbit", "bim", "abf"],
+            );
+        #[cfg(target_os = "macos")]
+        let chosen = {
+            let label = if changing {
+                "Change model…"
+            } else {
+                "Open model…"
+            };
+            let button = egui::Button::new(label)
+                .min_size(egui::vec2(0.0, if changing { 22.0 } else { 34.0 }));
+            ui.add(button)
+                .clicked()
+                .then(|| dialog.pick_file_or_folder())
+                .flatten()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let chosen = ui
+            .horizontal_wrapped(|ui| {
+                let (file, folder) = if changing {
+                    ("Change model file…", "Change model folder…")
+                } else {
+                    ("Open model file…", "Open model folder…")
+                };
+                if ui.button(file).clicked() {
+                    dialog.pick_file()
+                } else if ui.button(folder).clicked() {
+                    rfd::FileDialog::new()
+                        .set_title("Select a model folder")
+                        .pick_folder()
+                } else {
+                    None
+                }
+            })
+            .inner;
+        if let Some(path) = chosen
+            && self.model.as_ref() != Some(&path)
+        {
+            self.set_model(path);
         }
     }
 
-    fn local_inputs(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("01  SEMANTIC MODEL").small().strong());
-        ui.add_space(4.0);
-        match &self.model {
-            Some(model) => path_label(ui, model),
-            None => {
-                ui.label(
-                    RichText::new("Select a .SemanticModel / TMDL folder or a .pbip project.")
-                        .weak(),
-                );
-            }
-        }
-        ui.add_enabled_ui(!self.busy(), |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("📁 Model folder…").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .set_title("Select a semantic model")
-                        .pick_folder()
-                {
-                    self.set_model(path);
-                }
-                if ui.button("Choose .pbip…").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .set_title("Select a semantic model")
-                        .add_filter("Power BI project", &["pbip"])
-                        .pick_file()
-                {
-                    self.set_model(path);
-                }
-            });
-        });
-
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(8.0);
-        ui.label(RichText::new("02  REPORTS").small().strong());
-        ui.add_space(4.0);
+    fn report_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(!self.busy() && self.model.is_some(), |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("+ .pbip projects…").clicked()
+            #[cfg(target_os = "macos")]
+            if ui.button("Add reports or folders…").clicked()
+                && let Some(paths) = rfd::FileDialog::new()
+                    .set_title("Select report projects or folders")
+                    .add_filter("Power BI projects", &["pbip"])
+                    .pick_files_or_folders()
+            {
+                self.add_reports(paths);
+            }
+            #[cfg(not(target_os = "macos"))]
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Add report projects…").clicked()
                     && let Some(paths) = rfd::FileDialog::new()
                         .set_title("Select reports")
                         .add_filter("Power BI project", &["pbip"])
@@ -428,7 +631,7 @@ impl App {
                 {
                     self.add_reports(paths);
                 }
-                if ui.button("📁 Report / search folder…").clicked()
+                if ui.button("Add report or search folders…").clicked()
                     && let Some(paths) = rfd::FileDialog::new()
                         .set_title("Select report or search folders")
                         .pick_folders()
@@ -452,180 +655,76 @@ impl App {
             if let Some(i) = remove {
                 self.reports.remove(i);
             }
-            if self.reports.is_empty() {
-                ui.label(
-                    RichText::new(
-                        "Optional. Reports beside the model are found automatically. \
-                         For reports elsewhere, add their .pbip projects or a folder to \
-                         search for reports bound to this model.",
-                    )
-                    .weak(),
-                );
-            }
         });
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("Tip: drop folders or .pbip files onto the window.")
-                .small()
-                .weak(),
-        );
-
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(8.0);
-        let ready = self.model.is_some() && !self.busy();
-        ui.horizontal(|ui| {
-            let button = egui::Button::new(RichText::new("Analyze model  →").strong())
-                .min_size(egui::vec2(140.0, 30.0));
-            if ui.add_enabled(ready, button).clicked() {
-                self.start(ui.ctx());
-            }
-            if self.busy() {
-                ui.spinner();
-                ui.label("Analyzing…");
-            }
-        });
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(
-                "Only reports bound to this model are included. Objects used by \
-                 reports outside the searched folders may appear unused.",
-            )
-            .small()
-            .weak(),
-        );
     }
 
-    fn tenant_inputs(&mut self, ui: &mut egui::Ui) {
-        let busy = self.busy();
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.label(RichText::new("01  WHICH MODEL").small().strong());
-            ui.add_space(4.0);
-            ui.label(RichText::new("Paste a link to the model or one of its reports:").weak());
-            ui.add(
-                TextEdit::singleline(&mut self.form.link)
-                    .hint_text("https://app.powerbi.com/groups/…")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(4.0);
-            ui.label(RichText::new("…or name them (leave blank to pick from a list):").weak());
-            egui::Grid::new("fetch-names")
-                .num_columns(2)
-                .spacing([8.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label("Workspace");
-                    ui.add(
-                        TextEdit::singleline(&mut self.form.workspace)
-                            .hint_text("name or id")
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.end_row();
-                    ui.label("Model");
-                    ui.add(
-                        TextEdit::singleline(&mut self.form.model)
-                            .hint_text("name or id")
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.end_row();
-                });
-
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.label(RichText::new("02  WHERE TO PUT IT").small().strong());
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("The project is written to a folder named after the model in:")
-                    .weak(),
-            );
-            match &self.form.parent {
-                Some(parent) => path_label(ui, parent),
-                None => {
-                    ui.label(RichText::new("No folder chosen").weak());
-                }
-            }
-            if ui.button("📁 Choose folder…").clicked()
-                && let Some(path) = rfd::FileDialog::new().set_title("Fetch into").pick_folder()
-            {
-                self.form.parent = Some(path);
-            }
-            ui.checkbox(&mut self.form.force, "Replace a folder fetch did not write");
-
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.label(RichText::new("03  SIGN-IN").small().strong());
-            ui.add_space(4.0);
-            ComboBox::from_id_salt("auth")
-                .selected_text(auth_label(self.form.auth))
-                .width(ui.available_width())
-                .show_ui(ui, |ui| {
-                    for mode in [AuthMode::Auto, AuthMode::Az, AuthMode::Env, AuthMode::Sp] {
-                        ui.selectable_value(&mut self.form.auth, mode, auth_label(mode));
-                    }
-                });
-            ui.label(RichText::new(auth_hint(self.form.auth)).small().weak());
-            ui.checkbox(
-                &mut self.form.verify,
-                "Cross-check against each workspace's items",
-            );
-        });
-
-        ui.add_space(16.0);
-        ui.separator();
-        ui.add_space(8.0);
-        let ready = !busy && self.form.parent.is_some();
-        ui.horizontal(|ui| {
-            let button = egui::Button::new(RichText::new("Fetch & analyze  →").strong())
-                .min_size(egui::vec2(140.0, 30.0));
-            if ui.add_enabled(ready, button).clicked() {
-                self.start_fetch(ui.ctx(), false);
-            }
-            if ui
-                .add_enabled(ready, egui::Button::new("Forecast only"))
-                .on_hover_text("Check which reports you can read; download nothing")
-                .clicked()
-            {
-                self.start_fetch(ui.ctx(), true);
-            }
-        });
-        if let Some(fetch) = &self.fetch {
-            ui.add_space(4.0);
-            // The status wraps in what the spinner leaves: an unwrapped row
-            // would widen the resizable panel to fit, and it keeps that width.
-            ui.horizontal_top(|ui| {
-                ui.spinner();
-                ui.add(egui::Label::new(fetch.status.as_str()).wrap());
-            });
+    fn model_workspace(&mut self, ui: &mut egui::Ui) {
+        if self.model_paths.is_none() {
+            self.landing(ui);
+            return;
         }
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(
-                "Downloads the model and every downstream report you can read. \
-                 Reports you cannot read are listed first: objects only they use \
-                 would show as unused.",
-            )
-            .small()
-            .weak(),
-        );
+        let mut analyze = false;
+        let mut back = false;
+        ui.horizontal(|ui| {
+            back = ui.button("Back to setup").clicked();
+            analyze = ui.button("Analyze model").clicked();
+        });
+        if back {
+            self.model_paths = None;
+            return;
+        }
+        if analyze {
+            self.start(ui.ctx());
+        }
+        if let Some(loaded) = &self.model_paths {
+            ui.add_space(12.0);
+            ui.separator();
+            ui.heading("Filter paths");
+            if !loaded.skips.is_empty() {
+                ui.collapsing(
+                    format!("{} model parsing notices", loaded.skips.len()),
+                    |ui| {
+                        for skip in &loaded.skips {
+                            ui.label(&skip.detail);
+                        }
+                    },
+                );
+            }
+            self.paths.ui(ui, &loaded.graph);
+        }
     }
 
     fn start_fetch(&mut self, ctx: &egui::Context, dry_run: bool) {
         let (events_tx, events) = channel();
         let (answers, answers_rx) = channel();
         let form = self.form.clone();
+        let reviewed = if dry_run {
+            self.tenant.preview = None;
+            None
+        } else {
+            let Some(preview) = self
+                .tenant
+                .preview
+                .as_ref()
+                .filter(|preview| preview.matches(&form))
+            else {
+                return;
+            };
+            Some(preview.clone())
+        };
+        self.tenant.error = None;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            fetching::run(&form, dry_run, &events_tx, &answers_rx, &ctx);
+            fetching::run(&form, reviewed.as_deref(), &events_tx, &answers_rx, &ctx);
         });
         self.fetch = Some(FetchJob {
+            preview_only: dry_run,
             events,
             answers,
             status: "Starting…".into(),
             prompt: None,
         });
-        self.fetch_log.clear();
-        self.analysis = None;
+
         self.error = None;
         self.notice = None;
     }
@@ -635,7 +734,7 @@ impl App {
         loop {
             match fetch.events.try_recv() {
                 Ok(Event::Status(status)) => fetch.status = status,
-                Ok(Event::Forecast(lines)) => self.fetch_log = lines,
+                Ok(Event::Forecast(preview)) => self.tenant.preview = Some(preview),
                 Ok(Event::Pick {
                     title,
                     prompt,
@@ -659,7 +758,7 @@ impl App {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
                     self.fetch = None;
-                    self.error = Some("Fetch worker stopped unexpectedly.".into());
+                    self.tenant.error = Some("Fetch worker stopped unexpectedly.".into());
                     return;
                 }
             }
@@ -670,23 +769,26 @@ impl App {
         let fetched = match done {
             Ok(fetched) => fetched,
             Err(error) => {
-                self.error = Some(error);
+                self.tenant.error = Some(error);
                 return;
             }
         };
-        self.fetch_log.extend(fetched.summary);
         let Some(analysis) = fetched.analysis else {
-            self.notice = Some("Forecast only: nothing was downloaded.".into());
             return;
         };
-        if let Some(model) = fetched.model {
-            self.model = Some(model);
-            self.reports.clear();
+        self.fetch_log.clear();
+        if let Some(preview) = self.tenant.preview.take() {
+            self.fetch_log
+                .extend(preview.notes.into_iter().map(|note| (Tone::Plain, note)));
         }
-        self.notice = Some(format!(
-            "Fetched into {}. Switch to Local files to re-analyze it later.",
-            fetched.root.display()
-        ));
+        self.fetch_log.extend(fetched.summary);
+        self.model = fetched.model;
+        self.reports.clear();
+        let mut notice = format!("Fetched into {}.", fetched.root.display());
+        if self.model.is_some() {
+            notice.push_str(" To review its reports or analyze again, choose Edit inputs.");
+        }
+        self.notice = Some(notice);
         self.show(analysis);
     }
 
@@ -766,9 +868,14 @@ impl App {
     }
 
     fn set_model(&mut self, path: PathBuf) {
+        self.setup_preview = None;
         self.model = Some(path);
+        self.pending_filter_path = None;
         self.reports.clear();
+        self.editing_inputs = false;
         self.analysis = None;
+        self.model_paths = None;
+        self.paths = filter_paths::View::default();
         self.error = None;
         self.notice = None;
     }
@@ -782,11 +889,42 @@ impl App {
             .collect();
         self.lineage = Some(lineage::Lineage::new(analysis.deps.clone(), unused));
         self.search = Some(search::Search::new(&analysis.deps));
+        self.model_paths = None;
+        self.setup_preview = None;
+        self.paths = filter_paths::View::default();
         self.analysis = Some(analysis);
-        self.tab = Tab::Unused;
+        self.editing_inputs = false;
+        self.tab = if let Some(preset) = self.pending_filter_path.take() {
+            self.paths
+                .set_preset(preset.source, preset.target, preset.include_inactive);
+            Tab::FilterPaths
+        } else {
+            Tab::Unused
+        };
         self.query.clear();
         self.kind = None;
         self.selected = None;
+    }
+
+    /// Compare the selected inputs with the successful scan's inputs. The
+    /// resolved report list also includes reports discovered automatically.
+    fn reports_changed(&self) -> bool {
+        let Some(analysis) = &self.analysis else {
+            return false;
+        };
+        if self
+            .setup_preview
+            .as_ref()
+            .is_some_and(|p| p.scope_changed(&self.reports, analysis))
+        {
+            return true;
+        }
+        let scanned = &analysis.deps.reports;
+        if scanned == &self.reports {
+            return false;
+        }
+        scanned.len() != self.reports.len()
+            || self.reports.iter().any(|path| !scanned.contains(path))
     }
 
     fn add_reports(&mut self, paths: Vec<PathBuf>) {
@@ -864,58 +1002,85 @@ impl App {
             return;
         };
         let r = &analysis.output;
-        let s = r;
-        let mut export = false;
+        let changed = self.reports_changed();
+        let running = self.job.is_some();
 
+        let count = match self.tab {
+            Tab::Unused => Some(r.findings.len()),
+            Tab::Broken => Some(r.broken.len() + r.broken_artifacts.len()),
+            Tab::Dates => Some(r.auto_date_time.len()),
+            _ => None,
+        };
         ui.horizontal(|ui| {
-            ui.label(RichText::new("●").color(hue(ui, Tone::Good)));
-            ui.label(RichText::new("Analysis complete").strong());
-            ui.label(RichText::new(file_name(Path::new(&r.target))).weak());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                export = ui.button("Export JSON ↓").clicked();
+            let heading = ui.heading(RichText::new(self.tab.title()).size(23.0).strong());
+            ui.ctx().accesskit_node_builder(heading.id, |node| {
+                node.set_role(egui::accesskit::Role::Heading);
+                node.set_label(self.tab.title());
+                node.set_level(1);
             });
+            if let Some(count) = count {
+                egui::Frame::new()
+                    .fill(ui.visuals().faint_bg_color)
+                    .corner_radius(10)
+                    .inner_margin(egui::Margin::symmetric(7, 2))
+                    .show(ui, |ui| ui.strong(count.to_string()));
+            }
         });
-        ui.add_space(8.0);
-
+        let mut details = (self.tab != Tab::Coverage).then(|| {
+            egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id(("scan-details", &r.target)),
+                false,
+            )
+        });
+        let incomplete = r
+            .skips
+            .iter()
+            .any(|skip| skip.kind == "incomplete_report_set");
+        checked_reports(ui, &r.reports, incomplete, details.as_mut());
+        let mut rerun = false;
+        if running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Analyzing… Showing the last scan.");
+            });
+        } else if changed {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    hue(ui, Tone::Warn),
+                    "Reports changed. Analyze again to update these results.",
+                );
+                rerun = ui.button("Analyze again").clicked();
+            });
+        }
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for f in &r.findings {
             *counts.entry(f.kind).or_default() += 1;
         }
-        // The graph and the tree want the height; their tabs keep only the header and tabs.
-        if !matches!(self.tab, Tab::Lineage | Tab::Inventory | Tab::Search) {
-            summary(ui, analysis, &counts);
+        if incomplete {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(hue(ui, Tone::Warn), "Some downstream reports could not be checked. Objects they use may appear unused.");
+                if self.tab != Tab::Coverage && ui.link("View coverage").clicked() {
+                    self.tab = Tab::Coverage;
+                }
+            });
         }
-
-        ui.horizontal(|ui| {
-            for (tab, text) in [
-                (
-                    Tab::Unused,
-                    format!("Unused objects ({})", r.findings.len()),
-                ),
-                (
-                    Tab::Broken,
-                    format!(
-                        "Broken references ({})",
-                        s.broken.len() + s.broken_artifacts.len()
-                    ),
-                ),
-                (
-                    Tab::Dates,
-                    format!("Date tables ({})", r.auto_date_time.len()),
-                ),
-                (
-                    Tab::Coverage,
-                    format!("Coverage & notices ({})", r.skips.len()),
-                ),
-                (Tab::Inventory, "Inventory".to_owned()),
-                (Tab::Search, "Search".to_owned()),
-                (Tab::Lineage, "Lineage".to_owned()),
-            ] {
-                ui.selectable_value(&mut self.tab, tab, text);
-            }
-        });
-        ui.separator();
-
+        if let Some(mut details) = details.filter(|_| self.tab != Tab::Coverage) {
+            details.show_body_unindented(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("scan-details-scroll")
+                    .max_height(ui.available_height() * 0.45)
+                    .show(ui, |ui| {
+                        report_list(ui, &r.reports);
+                        ui.add_space(8.0);
+                        summary(ui, analysis, &counts);
+                        if !self.fetch_log.is_empty() {
+                            fetch_log(ui, &self.fetch_log);
+                        }
+                    });
+            });
+        }
+        ui.add_space(9.0);
         let kinds: Vec<&str> = counts.keys().copied().collect();
         let mut trace = None;
         match self.tab {
@@ -931,7 +1096,7 @@ impl App {
             }
             Tab::Broken => broken_tab(ui, analysis),
             Tab::Dates => dates_tab(ui, analysis),
-            Tab::Coverage => coverage_tab(ui, analysis),
+            Tab::Coverage => coverage_tab(ui, analysis, &counts, &self.fetch_log),
             Tab::Inventory => {
                 if let Some(lineage) = &mut self.lineage
                     && lineage.inventory_ui(ui)
@@ -939,6 +1104,7 @@ impl App {
                     self.tab = Tab::Lineage;
                 }
             }
+            Tab::FilterPaths => self.paths.ui(ui, &analysis.filter_graph),
             Tab::Search => {
                 if let Some(search) = &mut self.search {
                     trace = search.ui(ui);
@@ -955,8 +1121,8 @@ impl App {
             self.tab = Tab::Lineage;
         }
 
-        if export {
-            self.export();
+        if rerun {
+            self.start(ui.ctx());
         }
     }
 }
@@ -969,22 +1135,53 @@ fn unused_tab(
     kind: &mut Option<String>,
     selected: &mut Option<usize>,
 ) -> Option<String> {
+    if unused.is_empty() {
+        *selected = None;
+        ui.label("No unused objects found in this scan.");
+        return None;
+    }
     let mut trace = None;
-    ui.horizontal(|ui| {
-        ui.add(
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = 32.0;
+        let picker_width = 148.0;
+        let search_width =
+            (ui.available_width() - picker_width - ui.spacing().item_spacing.x).clamp(144.0, 365.0);
+        let search = ui.add(
             TextEdit::singleline(query)
-                .hint_text("Search objects or tables…")
-                .desired_width(280.0),
+                .hint_text("Find an object or table")
+                .desired_width(search_width)
+                .min_size(egui::vec2(0.0, 32.0))
+                .align(egui::Align2::LEFT_CENTER)
+                .margin(egui::Margin {
+                    left: 30,
+                    right: 8,
+                    top: 3,
+                    bottom: 3,
+                }),
         );
-        ComboBox::from_id_salt("kind")
+        ui.ctx()
+            .accesskit_node_builder(search.id, |node| node.set_label("Find an object or table"));
+        let lens = search.rect.left_center() + egui::vec2(13.0, -1.0);
+        let stroke = egui::Stroke::new(1.4, ui.visuals().weak_text_color());
+        ui.painter().circle_stroke(lens, 4.5, stroke);
+        ui.painter().line_segment(
+            [lens + egui::vec2(3.2, 3.2), lens + egui::vec2(7.0, 7.0)],
+            stroke,
+        );
+        let picker = ComboBox::from_id_salt("finding-object-type")
+            .width(picker_width)
             .selected_text(kind.as_deref().map_or("All object types".into(), label))
             .show_ui(ui, |ui| {
                 ui.selectable_value(kind, None, "All object types");
                 for k in kinds {
                     ui.selectable_value(kind, Some((*k).to_owned()), label(k));
                 }
-            });
+            })
+            .response;
+        ui.ctx()
+            .accesskit_node_builder(picker.id, |node| node.set_label("Object type"));
     });
+    ui.add_space(4.0);
     let needle = query.to_lowercase();
     let rows: Vec<usize> = unused
         .iter()
@@ -999,74 +1196,132 @@ fn unused_tab(
         })
         .map(|(i, _)| i)
         .collect();
-    ui.label(
-        RichText::new(format!(
-            "{} matching objects · select one to inspect it, double-click for its lineage",
-            rows.len()
-        ))
-        .weak(),
-    );
+    if kind.is_some() || !needle.is_empty() {
+        ui.weak(match rows.len() {
+            0 => "No matching objects".to_owned(),
+            1 => "1 matching object".to_owned(),
+            n => format!("{n} matching objects"),
+        });
+    }
 
-    egui::Panel::right("finding-detail")
-        .resizable(true)
-        .default_size(360.0)
-        .min_size(240.0)
-        .show(ui, |ui| {
-            ScrollArea::vertical().show(ui, |ui| match selected.and_then(|i| unused.get(i)) {
-                Some(f) => {
-                    if finding_detail(ui, f) {
-                        trace = Some(f.id.clone());
+    if selected.is_some_and(|index| rows.binary_search(&index).is_err()) {
+        *selected = None;
+    }
+    if let Some(index) = *selected {
+        let finding = &unused[index];
+        // Put details below when a side panel would squeeze the table.
+        let panel = if ui.available_width() >= 800.0 {
+            egui::Panel::right("finding-detail")
+                .default_size(300.0)
+                .min_size(240.0)
+                .max_size(ui.available_width() - 500.0)
+        } else {
+            egui::Panel::bottom("finding-detail-below")
+                .default_size(170.0)
+                .min_size(72.0)
+                .max_size(ui.available_height() * 0.5)
+        };
+        panel.resizable(true).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Object details");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Close details").clicked() {
+                        *selected = None;
                     }
-                }
-                None => {
-                    ui.label(RichText::new("Select an object to see what references it.").weak());
+                });
+            });
+            ui.separator();
+            ScrollArea::vertical().id_salt(index).show(ui, |ui| {
+                if finding_detail(ui, finding) {
+                    trace = Some(finding.id.clone());
                 }
             });
         });
+    }
 
-    let row_height = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+    let row_height = ui.text_style_height(&egui::TextStyle::Body) + 12.0;
+    let table_rect = ui.available_rect_before_wrap();
+    let table_width = table_rect.width();
+    let rule = egui::Stroke::new(
+        1.0,
+        ui.visuals()
+            .widgets
+            .noninteractive
+            .bg_stroke
+            .color
+            .gamma_multiply(0.45),
+    );
+    let header_painter = ui.painter().with_clip_rect(table_rect);
     TableBuilder::new(ui)
-        .striped(true)
-        .sense(Sense::click())
+        .striped(false)
+        // The object button is the keyboard stop for its entire clickable row.
+        .sense(Sense::click() - Sense::FOCUSABLE)
         .cell_layout(Layout::left_to_right(Align::Center))
-        .column(Column::auto().at_least(110.0))
-        .column(Column::remainder().at_least(160.0).clip(true))
-        .column(Column::auto().at_least(120.0).clip(true))
-        .column(Column::auto().at_least(50.0))
+        .column(Column::remainder().at_least(90.0).clip(true))
+        .column(Column::exact((table_width * 0.24).clamp(72.0, 200.0)))
+        .column(Column::exact((table_width * 0.18).clamp(64.0, 140.0)))
+        .column(Column::exact(38.0))
         .header(row_height, |mut header| {
-            for title in ["Type", "Object", "Table", "Refs"] {
+            for title in ["Object", "Table", "Type", "Refs"] {
                 header.col(|ui| {
-                    ui.strong(title);
+                    ui.label(RichText::new(title).strong().size(12.0));
                 });
             }
+            let rect = header.response().rect;
+            header_painter.hline(rect.x_range(), rect.bottom(), rule);
         })
-        .body(|body| {
+        .body(|mut body| {
+            body.ui_mut().shrink_clip_rect(table_rect);
+            let painter = body.ui_mut().painter().clone();
             body.rows(row_height, rows.len(), |mut row| {
                 let index = rows[row.index()];
                 let f = &unused[index];
-                row.set_selected(*selected == Some(index));
+                let is_selected = *selected == Some(index);
+                row.set_selected(is_selected);
+                let mut pick = |response: egui::Response| {
+                    if response.clicked() {
+                        *selected = Some(index);
+                    }
+                    if response.double_clicked() {
+                        trace = Some(f.id.clone());
+                    }
+                };
                 row.col(|ui| {
-                    ui.label(
-                        RichText::new(label(f.kind))
-                            .small()
-                            .color(hue(ui, Tone::Warn)),
+                    let object = ui.add(
+                        egui::Button::selectable(is_selected, &f.id)
+                            .frame(false)
+                            .truncate(),
+                    );
+                    if object.has_focus() {
+                        ui.painter().rect_stroke(
+                            object.rect,
+                            3,
+                            ui.visuals().selection.stroke,
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    pick(object);
+                });
+                row.col(|ui| {
+                    ui.add(
+                        egui::Label::new(f.table.as_ref().map_or("—", |t| t.as_str()))
+                            .selectable(false)
+                            .truncate(),
                     );
                 });
                 row.col(|ui| {
-                    ui.label(&f.id);
+                    ui.add(
+                        egui::Label::new(RichText::new(label(f.kind)).weak())
+                            .selectable(false)
+                            .truncate(),
+                    );
                 });
                 row.col(|ui| {
-                    ui.label(f.table.as_ref().map_or("—", |t| t.as_str()));
+                    ui.add(egui::Label::new(f.used_by.len().to_string()).selectable(false));
                 });
-                row.col(|ui| {
-                    ui.label(f.used_by.len().to_string());
-                });
-                if row.response().clicked() {
-                    *selected = Some(index);
-                }
-                if row.response().double_clicked() {
-                    trace = Some(f.id.clone());
-                }
+                let response = row.response();
+                painter.hline(response.rect.x_range(), response.rect.bottom(), rule);
+                pick(response);
             });
         });
     trace
@@ -1074,11 +1329,7 @@ fn unused_tab(
 
 /// True when "Show lineage" was clicked.
 fn finding_detail(ui: &mut egui::Ui, f: &Finding) -> bool {
-    ui.label(
-        RichText::new(label(f.kind))
-            .small()
-            .color(hue(ui, Tone::Warn)),
-    );
+    ui.label(RichText::new(label(f.kind)).small().weak());
     ui.label(RichText::new(&f.id).strong().size(16.0));
     if let Some(table) = &f.table {
         ui.label(RichText::new(format!("in {table}")).weak());
@@ -1190,43 +1441,154 @@ fn dates_tab(ui: &mut egui::Ui, analysis: &Analysis) {
     });
 }
 
-fn coverage_tab(ui: &mut egui::Ui, analysis: &Analysis) {
-    let r = &analysis.output;
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        ui.label(RichText::new(format!("Connected reports ({})", r.reports.len())).strong());
-        for p in &r.reports {
-            ui.monospace(p);
+fn checked_reports(
+    ui: &mut egui::Ui,
+    reports: &[String],
+    incomplete: bool,
+    details: Option<&mut egui::collapsing_header::CollapsingState>,
+) {
+    let count = reports.len();
+    let noun = if count == 1 { "report" } else { "reports" };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if count > 0 && !incomplete {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+            let center = rect.center();
+            let stroke = egui::Stroke::new(1.3, ui.visuals().selection.stroke.color);
+            ui.painter().circle_stroke(center, 5.8, stroke);
+            ui.painter().line(
+                vec![
+                    center + egui::vec2(-3.0, 0.0),
+                    center + egui::vec2(-0.7, 2.2),
+                    center + egui::vec2(3.2, -2.0),
+                ],
+                stroke,
+            );
         }
-        ui.add_space(8.0);
-        ui.label(RichText::new(format!("Parser notices ({})", r.skips.len())).strong());
-        if r.skips.is_empty() {
-            ui.label(RichText::new("No parser skips reported.").weak());
+        ui.weak(format!("Last scan checked {count} {noun}"));
+        for path in reports.iter().take(2) {
+            ui.weak("·");
+            ui.label(file_name(Path::new(path))).on_hover_text(path);
         }
-        for n in &r.skips {
-            card(ui, |ui| {
-                ui.monospace(&n.path);
-                ui.label(RichText::new(&n.detail).weak());
-            });
+        if count > 2 {
+            ui.weak(format!("and {} more", count - 2));
         }
-        ui.add_space(8.0);
-        egui::CollapsingHeader::new(RichText::new("Discovery & configuration log").strong())
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.add(
-                    TextEdit::multiline(
-                        &mut analysis
-                            .log
-                            .join(
-                                "
-",
-                            )
-                            .as_str(),
-                    )
-                    .code_editor()
-                    .desired_width(f32::INFINITY),
-                );
-            });
+        let Some(details) = details else { return };
+        let disclosure = if details.is_open() {
+            "▾ Scan details"
+        } else {
+            "▸ Scan details"
+        };
+        let button = ui.add(egui::Button::selectable(details.is_open(), disclosure));
+        ui.ctx().accesskit_node_builder(button.id, |node| {
+            node.set_label("Scan details");
+            node.set_expanded(details.is_open());
+        });
+        if button.clicked() {
+            details.toggle(ui);
+        }
     });
+}
+
+fn report_list(ui: &mut egui::Ui, reports: &[String]) {
+    ui.strong(format!("Reports checked ({})", reports.len()));
+    for path in reports {
+        ui.add(egui::Label::new(RichText::new(path).monospace()).wrap());
+    }
+}
+
+fn coverage_heading(ui: &mut egui::Ui, title: &str) {
+    let response = ui.label(RichText::new(title).size(16.0).strong());
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_label(title);
+        node.set_level(2);
+    });
+}
+
+fn coverage_tab(
+    ui: &mut egui::Ui,
+    analysis: &Analysis,
+    counts: &BTreeMap<&str, usize>,
+    fetch_notes: &[(Tone, String)],
+) {
+    let r = &analysis.output;
+    ScrollArea::vertical()
+        .id_salt("scan-coverage")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            summary(ui, analysis, counts);
+            coverage_heading(ui, &format!("Reports checked ({})", r.reports.len()));
+            for report in &analysis.report_coverage {
+                coverage_report(ui, report);
+                ui.add_space(4.0);
+            }
+            ui.add_space(8.0);
+            coverage_heading(ui, &format!("Parser notices ({})", r.skips.len()));
+            if r.skips.is_empty() {
+                ui.label(RichText::new("No parser skips reported.").weak());
+            }
+            for n in &r.skips {
+                card(ui, |ui| {
+                    ui.monospace(&n.path);
+                    ui.label(RichText::new(&n.detail).weak());
+                });
+            }
+            ui.add_space(8.0);
+            if !fetch_notes.is_empty() {
+                coverage_heading(ui, "Tenant fetch log");
+                fetch_log(ui, fetch_notes);
+            }
+            coverage_heading(ui, "Discovery & configuration log");
+            for line in &analysis.log {
+                ui.add(egui::Label::new(RichText::new(line).monospace().small()).wrap());
+            }
+        });
+}
+
+fn coverage_report(ui: &mut egui::Ui, report: &analysis::ReportCoverage) {
+    let name = file_name(&report.path);
+    let title = if report.stub {
+        format!("{name} · Stub report (no bindings)")
+    } else if report.pages.is_empty() {
+        format!("{name} · No report layout pages")
+    } else {
+        let pages = count_label(report.pages.len(), "page");
+        let visuals = count_label(report.pages.iter().map(|p| p.visuals.len()).sum(), "visual");
+        format!("{name} · {pages} · {visuals}")
+    };
+    ui.strong(title);
+    ui.add(
+        egui::Label::new(
+            RichText::new(report.path.display().to_string())
+                .small()
+                .weak(),
+        )
+        .wrap(),
+    );
+    for (index, page) in report.pages.iter().enumerate() {
+        let title = format!(
+            "{} · {}",
+            page.name,
+            count_label(page.visuals.len(), "visual")
+        );
+        if page.visuals.is_empty() {
+            ui.weak(title);
+        } else {
+            egui::CollapsingHeader::new(title)
+                .id_salt((&report.path, index))
+                .show(ui, |ui| {
+                    for visual in &page.visuals {
+                        ui.label(visual);
+                    }
+                });
+        }
+    }
+}
+
+fn count_label(count: usize, noun: &str) -> String {
+    let suffix = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{suffix}")
 }
 
 fn waiting(ui: &mut egui::Ui, status: &str) {
@@ -1251,46 +1613,27 @@ fn fetch_log(ui: &mut egui::Ui, lines: &[(Tone, String)]) {
     ui.add_space(8.0);
 }
 
-fn auth_label(mode: AuthMode) -> &'static str {
+fn auth_label(mode: Option<AuthMode>) -> &'static str {
     match mode {
-        AuthMode::Auto => "Automatic",
-        AuthMode::Az => "Azure CLI (az login)",
-        AuthMode::Env => "Token from environment",
-        AuthMode::Sp => "Service principal",
+        None => "Microsoft browser sign-in",
+        Some(AuthMode::Auto) => "Automatic",
+        Some(AuthMode::Az) => "Azure CLI (az login)",
+        Some(AuthMode::Env) => "Token from environment",
+        Some(AuthMode::Sp) => "Service principal",
     }
 }
 
-fn auth_hint(mode: AuthMode) -> &'static str {
+fn auth_hint(mode: Option<AuthMode>) -> &'static str {
     match mode {
-        AuthMode::Auto => {
+        None => "Uses the account you choose in your browser.",
+        Some(AuthMode::Auto) => {
             "RIPBI_FABRIC_TOKEN if set, else a service principal from AZURE_* variables, \
              else your `az login`."
         }
-        AuthMode::Az => "Uses the account you signed in with `az login`.",
-        AuthMode::Env => "Reads RIPBI_FABRIC_TOKEN (and RIPBI_POWERBI_TOKEN, if set).",
-        AuthMode::Sp => "Reads AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET.",
+        Some(AuthMode::Az) => "Uses the account you signed in with `az login`.",
+        Some(AuthMode::Env) => "Reads RIPBI_FABRIC_TOKEN (and RIPBI_POWERBI_TOKEN, if set).",
+        Some(AuthMode::Sp) => "Reads AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET.",
     }
-}
-
-fn welcome(ui: &mut egui::Ui, busy: bool, source: Source) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(ui.available_height() * 0.25);
-        if busy {
-            ui.spinner();
-            ui.add_space(8.0);
-            ui.label("Discovering connected reports and tracing dependencies…");
-            return;
-        }
-        ui.label(RichText::new("A LEANER MODEL STARTS HERE").small().weak());
-        ui.label(RichText::new("Make room for what matters.").size(28.0).strong());
-        ui.add_space(6.0);
-        ui.label(match source {
-            Source::Local => "Pick a semantic model, then analyze to find unused objects. Reports beside it are found automatically.",
-            Source::Tenant => "Point at a model in your Fabric or Power BI tenant. ripbi downloads it with every report you can read, then analyzes it.",
-        });
-        ui.add_space(20.0);
-        ui.label(RichText::new("See what is really used  ·  Bring every report  ·  Find your next cleanup").weak());
-    });
 }
 
 /// A labelled bar. Light mode's tones are dark for legible text, so there
@@ -1366,6 +1709,30 @@ fn path_label(ui: &mut egui::Ui, path: &Path) {
     });
 }
 
+/// Keep internal dots in model names and hide the Power BI format suffix.
+fn model_display_name(path: &Path) -> &str {
+    let name = path
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or_default();
+    if let Some((stem, ext)) = name.rsplit_once('.')
+        && [
+            "SemanticModel",
+            "pbip",
+            "pbix",
+            "pbit",
+            "bim",
+            "abf",
+            "vpax",
+        ]
+        .iter()
+        .any(|known| ext.eq_ignore_ascii_case(known))
+    {
+        return stem;
+    }
+    name
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -1377,7 +1744,7 @@ fn label(value: &str) -> String {
     value.replace('_', " ")
 }
 
-/// The metric cards and charts above the tabs.
+/// Model-wide metrics and charts for the last completed scan.
 fn summary(ui: &mut egui::Ui, analysis: &Analysis, counts: &BTreeMap<&str, usize>) {
     let r = &analysis.output;
     let s = r;
@@ -1475,9 +1842,169 @@ mod tests {
 
     use super::*;
 
-    /// A long fetch status wraps instead of widening the inputs panel.
     #[test]
-    fn fetch_status_keeps_the_inputs_panel_width() {
+    fn landing_switches_sources_and_opens_the_selected_model() {
+        let size = egui::vec2(900.0, 560.0);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_context_setup(|ctx| {
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .build_eframe(|_| App::default());
+        let visible = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let labels: &[&str] = if cfg!(target_os = "macos") {
+            &["Open model…"]
+        } else {
+            &["Open model file…", "Open model folder…"]
+        };
+        for &label in labels {
+            assert!(visible.contains_rect(harness.get_by_label(label).rect()));
+        }
+        assert!(harness.query_all_by_label("Analyze model").next().is_none());
+        harness.get_by_label("Tenant").focus();
+        harness.key_press(egui::Key::Enter);
+        harness.run_ok();
+        harness.get_by_label("Browse workspaces");
+        assert!(harness.query_all_by_label(labels[0]).next().is_none());
+        harness.get_by_label("Local files").click();
+        harness.run_ok();
+        harness.get_by_label(labels[0]);
+        let project =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
+        harness.state_mut().set_model(project);
+        harness.run_ok();
+        harness.get_by_label("Analyze model");
+        harness.get_by_label("Explore filter paths");
+    }
+
+    #[test]
+    fn narrow_findings_workspace_opens_details_below_and_closes_them_on_filter() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../samples/AdventureWorks Sales.SemanticModel");
+        let findings = analysis::run(&model, &[]).unwrap().output.findings;
+        let id = &findings[0].id;
+        let mut traced = None;
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(570.0, 400.0))
+            .with_step_dt(1.0 / 60.0)
+            .with_max_steps(60)
+            .with_context_setup(|ctx| {
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    if let Some(target) = unused_tab(
+                        ui,
+                        &findings,
+                        &[],
+                        &mut app.query,
+                        &mut app.kind,
+                        &mut app.selected,
+                    ) {
+                        traced = Some(target);
+                    }
+                },
+                App::default(),
+            );
+        harness.get_by_label(id).focus();
+        harness.run_ok();
+        harness.key_press(egui::Key::Enter);
+        harness.run_ok();
+        assert_eq!(harness.state().selected, Some(0));
+        assert!(
+            harness.get_by_label("Close details").rect().top()
+                > harness.get_by_label("Object").rect().bottom()
+        );
+        let search = harness.get_by_role(egui::accesskit::Role::TextInput);
+        search.focus();
+        search.type_text("no-such-object");
+        harness.run_ok();
+        assert!(harness.state().selected.is_none());
+        assert!(harness.query_all_by_label("Close details").next().is_none());
+
+        harness.state_mut().query.clear();
+        harness.set_size(egui::vec2(900.0, 560.0));
+        harness.run_ok();
+        // The first click opens a right-hand inspector before the second
+        // click at the original position should open the object's lineage.
+        let button = harness.get_by_label(id);
+        button.click();
+        button.click();
+        harness.run_ok();
+        drop(harness);
+        assert_eq!(traced.as_ref(), Some(id));
+    }
+
+    #[test]
+    fn report_edits_track_the_last_successful_scan() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+        let model = samples.join("AdventureWorks Sales.SemanticModel");
+        let report = samples.join("AdventureWorks Sales.Report");
+        let mut app = App::default();
+        app.set_model(model.clone());
+        app.show(analysis::run(&model, &[]).unwrap());
+        let checked = app.analysis.as_ref().unwrap().output.reports.clone();
+        assert_eq!(checked.len(), 1);
+        assert!(
+            !app.reports_changed(),
+            "automatic discovery is already applied"
+        );
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 560.0))
+            .with_context_setup(|ctx| {
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .build_eframe(|_| app);
+        let rerun = |harness: &mut Harness<'_, App>| {
+            let ctx = harness.ctx.clone();
+            harness.state_mut().start(&ctx);
+            let started = std::time::Instant::now();
+            while harness.state().job.is_some() {
+                assert!(started.elapsed() < std::time::Duration::from_secs(15));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                harness.step();
+            }
+        };
+        harness
+            .state_mut()
+            .add_reports(vec![samples.join("missing.Report")]);
+        assert!(harness.state().reports_changed());
+        rerun(&mut harness);
+        assert!(harness.state().error.is_some());
+        assert!(harness.state().reports_changed());
+        assert_eq!(
+            harness.state().analysis.as_ref().unwrap().output.reports,
+            checked
+        );
+
+        harness.state_mut().reports.clear();
+        assert!(
+            !harness.state().reports_changed(),
+            "reverted to the scanned selection"
+        );
+        harness.state_mut().add_reports(vec![report, samples]);
+        rerun(&mut harness);
+        assert!(harness.state().error.is_none());
+        assert!(!harness.state().reports_changed());
+        harness.state_mut().reports.swap(0, 1);
+        assert!(
+            !harness.state().reports_changed(),
+            "input order does not affect the scope"
+        );
+        harness.state_mut().reports.pop();
+        assert!(harness.state().reports_changed());
+    }
+
+    /// Progress occupies the workspace once a tenant fetch starts.
+    #[test]
+    fn fetch_status_fits_the_workspace_without_a_second_input_panel() {
         let status = "Signed in with az login (tenant 00000000-0000-0000-0000-000000000000); \
                       resolving every downstream report of the model";
         let (_events_tx, events) = channel();
@@ -1485,6 +2012,7 @@ mod tests {
         let app = App {
             source: Source::Tenant,
             fetch: Some(FetchJob {
+                preview_only: false,
                 events,
                 answers,
                 status: status.into(),
@@ -1506,13 +2034,11 @@ mod tests {
         for _ in 0..5 {
             harness.step();
         }
-        // The central pane's waiting screen shows it too; take the panel's.
-        let right = harness
-            .get_all_by_label(status)
-            .map(|node| node.rect())
-            .min_by(|a, b| a.left().total_cmp(&b.left()))
-            .expect("the status shows")
-            .right();
-        assert!(right < 340.0, "status reaches x = {right}");
+        let rect = harness.get_by_label(status).rect();
+        assert!(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 740.0))
+                .contains_rect(rect)
+        );
+        assert!(harness.query_all_by_label("Local files").next().is_none());
     }
 }

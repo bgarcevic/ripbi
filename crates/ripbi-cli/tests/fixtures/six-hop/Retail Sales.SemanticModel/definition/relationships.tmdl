@@ -1,0 +1,28 @@
+relationship e6df877f-52b3-5956-b57c-e466d3db1d55
+	fromColumn: 'Country'.RegionKey
+	toColumn: 'Region'.RegionKey
+
+relationship b2677b73-7cb0-5b95-a5e6-2997e536f3f1
+	fromColumn: 'Territory'.CountryKey
+	toColumn: 'Country'.CountryKey
+
+relationship e9afa177-f516-5d78-b632-f86fc01d24b4
+	fromColumn: 'District'.TerritoryKey
+	toColumn: 'Territory'.TerritoryKey
+
+relationship daf8cef2-b21b-571b-91fc-cb19bdc99c4f
+	fromColumn: 'Store'.DistrictKey
+	toColumn: 'District'.DistrictKey
+
+relationship c926d9a2-44a6-5a53-b280-6b5e700cf533
+	fromColumn: 'Sales Order'.StoreKey
+	toColumn: 'Store'.StoreKey
+
+relationship dd62186a-2629-5a24-b91c-1ddfb04b3b9f
+	fromColumn: 'Sales'.OrderKey
+	toColumn: 'Sales Order'.OrderKey
+
+relationship ae8e96fc-c3fd-4a46-9410-ad808854ca79
+	isActive: false
+	fromColumn: 'Sales'.OriginalOrderKey
+	toColumn: 'Sales Order'.OrderKey

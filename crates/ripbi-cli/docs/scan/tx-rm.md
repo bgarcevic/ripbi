@@ -1,15 +1,25 @@
 # Removing with tomix
 
-`--emit tx-rm` prints the findings as JSON Lines for
-[tomix](https://github.com/bgarcevic/tomix-cli)'s batch removal, `tx rm --from`. `tx`
-removes the whole list as **one change**: it resolves every line before anything changes,
-judges the dependency guards against the whole set, and saves and validates once. Preview
-first, then save:
+Once you have reviewed the findings and checked which reports and workbooks
+use the model, export the removal list. Replace `./Model.SemanticModel` with
+your own semantic model folder.
 
-```console
-$ ripbi scan --emit tx-rm | tx rm --from - ./Model.SemanticModel
-$ ripbi scan --emit tx-rm | tx rm --from - ./Model.SemanticModel --save
+```sh
+ripbi scan --model ./Model.SemanticModel --emit tx-rm > removals.jsonl
+tx rm --from removals.jsonl ./Model.SemanticModel
 ```
+
+The first command writes a list and exits `1` when it finds unused objects.
+The second command asks [tomix](https://github.com/bgarcevic/tomix-cli) to
+preview that list. Check the preview and any additional changes it identifies.
+To apply the same reviewed list, run:
+
+```sh
+tx rm --from removals.jsonl ./Model.SemanticModel --save
+```
+
+tomix resolves the full list and checks its dependencies before applying it as one
+change. The file contains comments and one JSON object per proposed removal.
 
 ```text
 # ripbi unused objects in Mini.SemanticModel

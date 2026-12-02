@@ -1,11 +1,16 @@
 # Source formats — detection, grammar, and drift policy
 
-What each ingestion format's parser accepts, how it maps into the ASTs, and —
-most importantly — the policy for everything it does *not* model. Read this
-before changing anything under `src/ingest/`.
+Start with the artifact you have. Each model reader produces a
+`TabularDatabase`. Each report or other consumer produces a `ReportModel`.
+The analysis can then follow a field reference the same way across file formats.
 
-TMDL and TMSL model sources normalize to `TabularDatabase`. PBIR folders and
-PBIR or legacy Layout members inside ZIP archives normalize to `ReportModel`.
+| What are you opening? | Where to look |
+|---|---|
+| A PBIX, PBIT, ABF backup, or `model.bim` | [How inputs are detected](#detection), [ABF metadata](#abf-backups-pbix-datamodel-and-abf), and [how TMSL and archives map to model objects](#tmsl-and-archive-mapping) |
+| A semantic model folder | [TMDL grammar](#tmdl-grammar-subset) |
+| A report folder | [PBIR files and the fields they contribute](#pbir-reports) |
+| Another kind of consumer | [Fabric apps](#fabric-apps), [Excel workbooks](#excel-workbooks), or [paginated reports](#paginated-reports) |
+| A file that parses with warnings | [How the reader handles unrecognized content](#drift-policy-two-tiers-of-skipping) |
 
 ## Detection
 
@@ -41,9 +46,9 @@ liveness.
 
 ## ABF backups (PBIX `DataModel` and `.abf`)
 
-A backup is decoded for its metadata only; VertiPaq row data and storage
-statistics are never interpreted. The container comes in three framings,
-detected from its first 102 bytes:
+The reader extracts model metadata and uses storage catalog entries and logged
+file sizes for size estimates. VertiPaq row values stay in the backup. The
+first 102 bytes identify one of three container formats.
 
 - `STREAM_STORAGE` — the UTF-16 signature `STREAM_STORAGE_SIGNATURE_)!@#$%^&*(`;
   already decoded.
@@ -205,31 +210,26 @@ unexpected is a skip notice; a run never fails because of drift.
 
 ## PBIR reports
 
-PBIR is not one grammar but a folder of one-object-per-file JSON documents,
-each carrying a `$schema` URL whose version drifts across Power BI releases
-(preview format; real exports run ahead of the published schemas at
-`microsoft/json-schemas`). There is therefore no fixed grammar: parsing is
-per-file *key policies* — keys the AST models are parsed, keys deliberately
-unmodeled are silent, anything else is `UnknownProperty` drift (see the
-`Keys` tables in `src/ingest/pbir.rs`). Files are read in a fixed order
-(`report.json` → `definition.pbir` → `reportExtensions.json` → pages in
-folder-name order → bookmarks in file-name order, then the phone layout's
-pages in folder-name order) so notices are
-deterministic.
+PBIR stores a report as a folder of JSON files. To investigate a missing
+binding, start with the row for its file in the table below. Each file has
+a `$schema` URL, and Power BI exports can use newer keys than the published
+schemas. In `src/ingest/pbir.rs`, the `Keys` tables identify which keys to
+parse and which known metadata to skip silently. An unexpected property produces
+an `UnknownProperty` notice.
 
-**Detection.** `ingest::report(path)` accepts a `.Report` item folder (its
-`definition/` is located automatically) or a `definition/` folder itself (any
-directory directly containing a `report.json`). When the report ships a phone
-layout — a `definition.mobile/` folder beside `definition/` containing a
-`pages/` folder (issue #49) — its pages are parsed like the desktop tree's and
-land in `ReportModel::mobile_pages`; the layout is optional and anchor-less,
-so any absence is silent. A report is parsed
-*standalone* — the semantic model it references need not sit beside it,
-because several reports can share one model. The reference is read from
-`definition.pbir` beside `definition/` (`byPath.path` or
-`byConnection.connectionString`; the schema demands exactly one); any absence
-or drift yields `DatasetReference::Unresolved` — a pairing is never
-fabricated. Display name from `.platform`, as on the model side.
+**Opening a report.** Pass the `.Report` folder or the `definition/` folder
+that directly contains `report.json`. The reader can open a report on its
+own. It reads the dataset reference from `definition.pbir` beside
+`definition/`. The schema requires either `byPath.path` or
+`byConnection.connectionString`. A missing or unreadable reference stays
+`DatasetReference::Unresolved`. The display name comes from `.platform`.
+
+**Reading order.** The reader checks `report.json`, `definition.pbir`, and
+`reportExtensions.json`, then visits pages in folder-name order and bookmarks
+in file-name order. If `definition.mobile/pages/` exists beside the desktop
+layout, it reads those folders in name order into `ReportModel::mobile_pages`.
+A report can omit the phone layout. This order also makes skip notices
+repeatable between runs.
 
 **What each file contributes.**
 
@@ -485,9 +485,9 @@ Cultures (folder never read; keys listed for stray uses): `cultureInfo`,
 
 Partitions: `mode`. Roles: `modelPermission`. KPIs: `statusGraphic`.
 Hierarchies/levels: `ordinal`. Relationships: `joinOnDateBehavior`, `hideArrows`,
-`securityFilteringBehavior`, `reliability`. A relationship's `crossFilteringBehavior`,
-`fromCardinality`, and `toCardinality` are read only to tell whether it filters both
-ways, which decides bridge tables (see `graph.md`).
+`securityFilteringBehavior`, `reliability`. The reader retains `crossFilteringBehavior`, `fromCardinality`, and
+`toCardinality`. These properties determine which way a filter can travel
+and help the scan recognize bridge tables. See [Graph and liveness rules](graph.md).
 
 Refresh policies (TMDL `refreshPolicy`, a table-level object) are modeled for
 their two expression properties only: `sourceExpression` (the

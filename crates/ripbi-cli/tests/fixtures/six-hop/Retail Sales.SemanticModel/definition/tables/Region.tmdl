@@ -1,0 +1,9 @@
+table 'Region'
+
+	column RegionKey
+		dataType: int64
+		sourceColumn: RegionKey
+
+	partition 'Region' = m
+		mode: import
+		source = #table(type table [RegionKey = Int64.Type], {{1}})

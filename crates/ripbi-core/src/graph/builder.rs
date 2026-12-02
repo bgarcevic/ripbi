@@ -23,8 +23,8 @@ use crate::dax::{self, RawRef, unescape_name};
 use crate::identity::{BookmarkKey, NameKey, ObjectId, fold_name};
 use crate::model::index::{ModelIndex, Resolved, UnqualifiedMatches};
 use crate::model::{
-    ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, Relationship, Table, TabularDatabase,
-    Variation,
+    ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, Relationship, RelationshipColumns,
+    Table, TabularDatabase, Variation,
 };
 use crate::report::{BindingKind, Bookmark, FieldTarget, Page, ReportModel};
 
@@ -1599,31 +1599,16 @@ fn userelationship_targets(db: &TabularDatabase, a: &RawRef, b: &RawRef) -> Vec<
     else {
         return Vec::new();
     };
-    let (from, to) = (
-        (
-            fold_name(unescape_name(ft).as_ref()),
-            fold_name(unescape_name(fc).as_ref()),
-        ),
-        (
-            fold_name(unescape_name(tt).as_ref()),
-            fold_name(unescape_name(tc).as_ref()),
-        ),
+    let columns = RelationshipColumns::new(
+        &unescape_name(ft),
+        &unescape_name(fc),
+        &unescape_name(tt),
+        &unescape_name(tc),
     );
     db.relationships
         .iter()
-        .filter(|rel| {
-            let (a_side, b_side) = (
-                (fold_name(&rel.from_table), fold_name(&rel.from_column)),
-                (fold_name(&rel.to_table), fold_name(&rel.to_column)),
-            );
-            (a_side == from && b_side == to) || (a_side == to && b_side == from)
-        })
-        .map(|rel| ObjectId::Relationship {
-            from_table: NameKey::new(&rel.from_table),
-            from_column: NameKey::new(&rel.from_column),
-            to_table: NameKey::new(&rel.to_table),
-            to_column: NameKey::new(&rel.to_column),
-        })
+        .filter(|rel| RelationshipColumns::declared(rel) == columns)
+        .map(relationship_node_id)
         .collect()
 }
 

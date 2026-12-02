@@ -108,6 +108,10 @@ pub trait Observer {
     /// The scan entered `stage`.
     fn stage(&mut self, _stage: Stage) {}
 
+    /// A report was read. Consumers can inspect its pages and report-local
+    /// measures while the normalized input is available to the scan.
+    fn report_read(&mut self, _path: &Path, _report: &ReportModel) {}
+
     /// Pairing is done and the scan will run against `target`.
     ///
     /// # Errors
@@ -369,6 +373,35 @@ fn baseline(compare: &CompareRequest, observer: &mut dyn Observer) -> Result<Bas
     Ok(baseline)
 }
 
+impl ScanRequest {
+    fn target_input<'a>(&'a self, config: Option<&'a Config>) -> TargetInput<'a> {
+        TargetInput {
+            model: self.model.as_deref(),
+            path: self.path.as_deref(),
+            config_target: config.and_then(|config| config.target.as_deref()),
+            app_mappings: config.map_or(&[], |config| config.apps.as_slice()),
+            extras: if self.reports.is_empty() {
+                config.map_or(&[], |config| config.reports.as_slice())
+            } else {
+                &self.reports
+            },
+            no_input: self.no_input,
+            quiet: self.quiet,
+            cwd: &self.cwd,
+        }
+    }
+}
+
+/// Resolves the report list using the same inputs and configuration as a scan.
+///
+/// # Errors
+/// Returns the scan's configuration or target-discovery error.
+pub fn preview_reports(request: &ScanRequest) -> Result<Vec<PathBuf>, ScanError> {
+    let config = config::find_in(&request.cwd)?;
+    let target = request.target_input(config.as_ref().map(|loaded| &loaded.config));
+    Ok(analysis_inputs(target, &mut ())?.reports)
+}
+
 /// One scan. With `probe`, this is the silent "before" pass of
 /// `--compare-root` (issue #141): every finding the scan detects is written
 /// to `probe`, and `None` comes back. A model with no connected reports is
@@ -384,33 +417,9 @@ fn analyze(
 ) -> Result<Option<Scan>, ScanError> {
     let cwd = request.cwd.as_path();
 
-    // Report roots: `reports` replace the config's `reports`; a plain
-    // folder among them becomes a search root in model mode, or when an
-    // explicit PATH names a semantic model (issue #67).
-    let extras: Vec<PathBuf> = if request.reports.is_empty() {
-        config
-            .as_ref()
-            .map(|config| config.reports.clone())
-            .unwrap_or_default()
-    } else {
-        request.reports.clone()
-    };
-
-    // Target: the shared ladder — `--model`, else PATH/config `target`, else
-    // derivation from the `--report` anchors, else folder discovery.
-    let resolved = analysis_inputs(
-        TargetInput {
-            model: request.model.as_deref(),
-            path: request.path.as_deref(),
-            config_target: config.as_ref().and_then(|config| config.target.as_deref()),
-            app_mappings: config.as_ref().map_or(&[], |config| config.apps.as_slice()),
-            extras: &extras,
-            no_input: request.no_input,
-            quiet: request.quiet,
-            cwd,
-        },
-        observer,
-    )?;
+    let input = request.target_input(config.as_ref());
+    let extras = input.extras;
+    let resolved = analysis_inputs(input, observer)?;
     observer.stage(Stage::Model);
     let target = resolved.anchor.path();
     let model_scan = resolved.walk.as_ref();
@@ -483,6 +492,7 @@ fn analyze(
             ScanError::new(format!("cannot ingest report {}: {error}", path.display()))
         })?;
         skips.extend(ingested.skips.iter().map(skip_notice_out));
+        observer.report_read(path, &ingested.value);
         if ingested.value.stub {
             observer.note(Note::info(format!(
                 "{} is a ripbi stub (no bindings)",

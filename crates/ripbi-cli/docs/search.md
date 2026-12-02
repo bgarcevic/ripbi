@@ -1,8 +1,8 @@
 # `ripbi search`: find text in DAX and Power Query
 
-Use `search` to find every expression that mentions something: a function, a
-column, a server name, a `TODO`. These examples run from the root of a clone of
-this repository and use the committed AdventureWorks model:
+Use `ripbi search` to find a function call, column name, or comment across a
+model’s DAX and Power Query expressions. For example, from the repository
+root, you can find measures that use `DIVIDE` in the AdventureWorks sample.
 
 ```sh
 ripbi search DIVIDE --model "samples/AdventureWorks Sales.SemanticModel"
@@ -10,7 +10,8 @@ ripbi search "'Sales'[Sales Amount]" --model "samples/AdventureWorks Sales.Seman
 ripbi search --regex "Table\.\w+" --model "samples/AdventureWorks Sales.SemanticModel" --m
 ```
 
-The first one prints:
+The first search finds four matching lines. For example, `1:1` means the match
+starts at the first character of the first line of the formula.
 
 ```
 'Sales'[Profit %]  measure
@@ -40,9 +41,10 @@ written, so comments and string literals match too.
 ripbi search PATTERN [flags]
 ```
 
-`PATTERN` is required. The model is found the way `deps` finds it: `--model`,
-else the `ripbi.toml` `target`, else the model `--report` paths bind, else
-discovery in the current directory. A model with no reports is fine.
+Pass a word or phrase to search for. ripbi looks for the model you name with
+`--model`, then the configured `target`, then the model connected to any
+`--report` inputs. If those are absent it discovers a project in the current
+directory. You can search a model without providing a report.
 
 ## What is searched
 
@@ -146,9 +148,11 @@ version 1; existing ones keep their meaning.
 | `0` | The search ran, with or without matches |
 | `2` | Usage error (empty pattern, invalid regular expression, unknown `--type`), discovery error, or ingestion error |
 
-`search` is informational, like `deps` and `report`: finding nothing is a
-result, not a failure. To gate a pipeline on a match, test the output:
+A successful search exits `0` whether it finds matches or not. To fail a
+shell check when a project contains a matching expression, capture the
+results first. This also preserves a search error, such as a missing model.
 
 ```sh
-test -z "$(ripbi search TODO --plain)"
+matches=$(ripbi search TODO --plain) || exit 2
+test -z "$matches"
 ```

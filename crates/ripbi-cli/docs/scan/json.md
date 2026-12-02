@@ -2,7 +2,16 @@
 
 <!-- Maintainers: render.rs implements this contract; change both together. -->
 
-Pretty-printed JSON, stable field order, additive schema:
+Use `ripbi scan --json` when a script needs the findings and the evidence
+behind them. To save JSON while keeping the usual terminal output, use
+`ripbi scan --json-file findings.json`.
+
+Start with `target` and `reports` to confirm what was scanned. Read
+`summary.unused` for the unused count and `unused` for the individual
+objects. Check `skips.count` and `skips.notices` before treating a result as complete.
+
+The example below illustrates schema version 1. Its field order is stable,
+and later releases can add fields.
 
 ```json
 {

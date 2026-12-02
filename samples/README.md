@@ -1,33 +1,43 @@
 # Samples
 
-Microsoft Power BI Desktop sample projects (PBIP format) used as fixtures for
-developing and manually testing `ripbi`.
+To try ripbi on a model with a connected report, run this from the repository root.
 
-`Revenue Opportunities.pbix` is Microsoft's public
-`2026 Power BI Samples Revamp/Revenue Opportunities.pbix`, copied unmodified. Its
-model exists only as the compressed `DataModel`, so the archive parity tests
-compare it with the `Revenue Opportunities` PBIP conversion.
+```sh
+ripbi scan "samples/AdventureWorks Sales.pbip" --summary
+```
 
-`Revenue Opportunities Features.pbix` and its PBIP are that sample after adding,
-in Power BI Desktop, the model features the public samples lack: a calculation
-group with selection expressions, two roles (a row filter and a hidden table),
-a DAX user-defined function (compatibility level 1702), a KPI, a dynamic format
-string, a detail-rows expression, and an M parameter. Desktop saved the PBIX
-and the PBIP from the same session, so the parity test compares them field for
-field.
+The `.pbip` file points to a Power BI project. The adjacent `.SemanticModel` and
+`.Report` folders contain the definitions ripbi reads. The sample scan reports
+56 unused objects, so exit code `1` is expected. See the
+[installation and quickstart guide](https://bgarcevic.github.io/ripbi/installation.html)
+for a walkthrough.
 
-`AdventureWorks Sales.pbit` was exported with Power BI Desktop from Microsoft's
-public `2026 Power BI Samples Revamp/AdventureWorks Sales.pbix`. It is paired
-with the AdventureWorks PBIP conversion in the archive parity tests. The PBIT
-contains the model schema and report definition, without the PBIX data model.
+## Why some samples include several formats
 
-These files are **not** part of ripbi's source code and are not covered by the
-Apache-2.0/MIT dual license at the repository root. They are copied or exported
-from <https://github.com/microsoft/powerbi-desktop-samples> and redistributed
-here under the MIT license reproduced below, as that license requires.
+- **Revenue Opportunities.** `Revenue Opportunities.pbix` is Microsoft's
+  unmodified public `2026 Power BI Samples Revamp/Revenue Opportunities.pbix`.
+  Its model is stored in the compressed `DataModel`. Tests compare the model
+  read from that archive with the PBIP conversion.
+- **Revenue Opportunities Features.** This variant adds a calculation group
+  with selection expressions, two roles (a row filter and a hidden table),
+  a DAX user-defined function at compatibility level 1702, a KPI, a dynamic
+  format string, a detail-rows expression, and an M parameter. The PBIX and
+  PBIP were saved from the same Power BI Desktop session so tests can
+  compare them field by field.
+- **AdventureWorks Sales.** `AdventureWorks Sales.pbit` was exported from
+  Microsoft's public `2026 Power BI Samples Revamp/AdventureWorks Sales.pbix`.
+  It contains the model schema and report definition without the PBIX data
+  model. Tests compare it with the AdventureWorks PBIP conversion.
 
-Local Power BI Desktop artifacts (`*/.pbi/` directories) are regenerated when a
-project is opened and are intentionally not committed.
+Power BI Desktop regenerates local `.pbi/` folders when it opens a project.
+The repository stores the sample definitions without those generated files.
+
+## Source and license
+
+The samples were copied or exported from
+[Microsoft's Power BI Desktop samples](https://github.com/microsoft/powerbi-desktop-samples).
+Their redistribution is covered by the Microsoft MIT license reproduced below.
+ripbi's root Apache-2.0/MIT license applies to ripbi's source code.
 
 ---
 

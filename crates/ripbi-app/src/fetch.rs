@@ -491,7 +491,11 @@ fn matches_name(id: &str, name: &str, wanted: &str) -> bool {
     }
 }
 
-fn find_workspace(service: &Service, wanted: &str) -> Result<Workspace, ScanError> {
+/// Resolves a workspace name or ID with the same matching rules as a fetch.
+///
+/// # Errors
+/// Returns a sign-in or service error, or an error for an unknown or ambiguous name.
+pub fn find_workspace(service: &Service, wanted: &str) -> Result<Workspace, ScanError> {
     let mut matches: Vec<Workspace> = service
         .workspaces()
         .map_err(service_error)?

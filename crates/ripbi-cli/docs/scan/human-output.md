@@ -20,43 +20,44 @@ Columns (28)
   check thin reports, Excel and XMLA clients before removing; ripbi can't see them
 ```
 
-The output reads in three tiers, most important last, because the last line is the
-one a terminal leaves in view:
+Start with the model name and report count. If a report you expected is
+missing, rerun with `--verbose` to see the paths and pairing decisions.
 
-- **Header and notes** (stderr). The model's name and its report count, then one
-  indented line per note: `!` for a note that changes how to read the result (stale or
-  partial stats, a by-name pairing, a failed comparison base), `·` for background (a
-  query log in use, reports bound to other models, a ripbi stub). Full paths and notes
-  that only confirm the expected case (complete stats coverage) wait for `--verbose`.
-- **Findings and sections** (stdout), described below.
-- **The verdict** (stdout), last: `✓ No unused objects` or `✗ 56 unused objects`, then
-  how many objects reachability reached, out of the total, from how many report
-  binding roots. Roots are report bindings — the desktop tree and the phone layout
-  (`definition.mobile/`, issue #49) alike; RLS roles also seed reachability without
-  counting here. On a terminal the scan's wall time closes the line. Indented under it:
-  the `Unused storage:` total ([Storage sizes](storage.md)); a line for objects
-  `[scan].ignore` suppressed; one for findings the type selection hid
-  (`(2 unused hidden by type filters)`); and one for auto date/time machinery members
-  covered by the section's table verdicts, so `No unused objects` from a filtered or
-  machinery-heavy model never reads as a clean one by accident.
-- **The consumer hint** (stderr), under a verdict with findings only: ripbi sees the
-  ingested reports, not thin reports in other workspaces, Analyze in Excel, or XMLA
-  clients, so a finding is a candidate until those are checked. With a query log it
-  names the consumers outside the log's window instead; with an Excel workbook among
-  the reports it says `other Excel workbooks`, since the ones passed are read. A clean scan has nothing to
-  remove and prints no hint; `[scan].external_consumers = "none"` in
-  [`ripbi.toml`](../config.md) drops it for a model nothing else reads.
-- Findings are grouped by object type (measures, columns, hierarchies, tables,
-  partitions, relationships, calculation items, expressions, functions, report
-  measures, bookmarks — fixed order, empty groups omitted), sorted by object identity. The type
-  flags restrict the groups to the selected kinds; empty groups are still never printed.
-- Chain annotations, one per referencing object:
-  - `← nothing references it` — a true orphan, deletable outright;
-  - `← only used by 'X' — <where> (also unused)` — the sole (or all-identical case:
-    every) consumer is itself unused, so the whole chain can go;
-  - `← used by 'X' — <where>` — the consumer is live but its use could not keep this
-    object alive (a key column held only by an active relationship endpoint, or the
-    table of an inactive relationship nothing activates).
+- **Header and notes** appear on stderr. A `!` marks something that affects
+  interpretation, such as a match by dataset name or partial size data. A
+  `·` marks background information such as a query log in use.
+- **Findings** appear on stdout. In the example, `Customer[City]` still has a
+  reference. Its only consumer is the unused Geography hierarchy, which is why
+  the column appears here too.
+- **Verdict** appears at the end of stdout. The example found 56 unused
+  objects. The reports supplied 51 starting references (“roots”), and the
+  analysis could reach 74 of the 130 objects. Both desktop and mobile
+  layouts contribute references. Row-level security roles also keep objects
+  in use without adding to this report-root count. On an interactive
+  terminal, the verdict includes elapsed time.
+- **Below the verdict**, look for [unused storage](storage.md), counts hidden
+  by ignores or type filters, and auto date/time members accounted for in
+  their own section.
+- **Before removing an object**, account for consumers the scan could not
+  read, such as an Excel workbook, a thin report in another workspace, or an
+  XMLA client. With findings, ripbi prints a reminder on stderr. It adjusts
+  the reminder for workbooks you have supplied and for the date range of
+  a query log. If you have verified that the scanned inputs cover all
+  consumers, [`external_consumers = "none"`](../config.md) hides the reminder.
+
+## Read the arrows under a finding
+
+The scan groups findings by object type and omits empty groups. By default,
+each group is sorted by object name. A type filter narrows the groups.
+
+| Arrow | How to read it |
+|---|---|
+| `← nothing references it` | ripbi found no reference in the inputs it checked. |
+| `← only used by 'X' — <where> (also unused)` | Follow the reference to `X`. Its consumers are unused too. Review these objects together. |
+| `← used by 'X' — <where>` | The object has a reference, but that reference alone doesn't establish use. For example, an active relationship can name a key column on an otherwise unused table. |
+
+## Other findings and annotations
+
 - The `⭘ Power Query also names it (…)` annotation appears, behind `--power-query`,
   on Data columns named by M expressions. With the flag, the last finding above
   reads:

@@ -31,9 +31,10 @@ pub enum Command {
     #[command(after_help = DEPS_EXAMPLES)]
     Deps(DepsArgs),
 
-    /// Trace relationship paths that let one table filter another.
+    /// Trace filter paths between two tables or browse a model's longest routes.
     #[command(
-        after_help = "Examples:\n  ripbi filter-paths --from Date --to Sales\n  ripbi filter-paths --from Date --to Sales --model Sales.SemanticModel --include-inactive --json"
+        override_usage = "ripbi filter-paths (--from <TABLE> --to <TABLE> | --long) [OPTIONS]",
+        after_help = "Examples:\n  ripbi filter-paths --from Date --to Sales\n  ripbi filter-paths --long --model Sales.SemanticModel\n  ripbi filter-paths --long --limit 10 --offset 10 --include-inactive --json"
     )]
     FilterPaths(FilterPathsArgs),
 
@@ -217,16 +218,26 @@ Examples:
 
 /// Arguments for the model's directed filter-path query.
 #[derive(Args, Debug)]
+#[command(group(clap::ArgGroup::new("filter_mode").required(true).args(["from", "long"])))]
 pub struct FilterPathsArgs {
     /// Model or .pbip project to inspect. Defaults to project discovery.
     #[arg(long, value_name = "PATH")]
     pub model: Option<PathBuf>,
     /// Table supplying the filter.
-    #[arg(long, value_name = "TABLE")]
-    pub from: String,
+    #[arg(long, value_name = "TABLE", requires = "to")]
+    pub from: Option<String>,
     /// Table receiving the filter.
-    #[arg(long, value_name = "TABLE")]
-    pub to: String,
+    #[arg(long, value_name = "TABLE", requires = "from")]
+    pub to: Option<String>,
+    /// List paths of three or more hops across the model, longest first.
+    #[arg(long, conflicts_with_all = ["from", "to"])]
+    pub long: bool,
+    /// Paths per page with --long (default 10).
+    #[arg(long, value_name = "COUNT", requires = "long", conflicts_with_all = ["from", "to"])]
+    pub limit: Option<std::num::NonZeroUsize>,
+    /// Skip this many ranked paths with --long (default 0).
+    #[arg(long, value_name = "COUNT", requires = "long", conflicts_with_all = ["from", "to"])]
+    pub offset: Option<usize>,
     /// Include potential paths through inactive relationships.
     #[arg(long)]
     pub include_inactive: bool,

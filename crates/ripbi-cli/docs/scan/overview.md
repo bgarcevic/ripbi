@@ -1,38 +1,31 @@
 # `ripbi scan`: find unused objects
 
-Find model objects that none of the connected reports reach. These examples
-run from the root of a clone of this repository; replace the sample path with
-your own PBIP project:
+Run `scan` to find measures, columns, and other objects that your reports do
+not use. From the repository root, try the sample project:
 
 ```sh
 ripbi scan "samples/AdventureWorks Sales.pbip"
-ripbi scan "samples/AdventureWorks Sales.pbip" --summary
-ripbi scan --model "samples/AdventureWorks Sales.SemanticModel" --report samples/
 ```
 
-The first line of output counts objects, reachable objects, report bindings,
-and unused objects. Findings below it name objects to investigate; a finding
-does not prove deletion is safe when other consumers use the model. Exit `1`
-means findings were reported, `0` means none were reported, and `2` means the
-scan could not complete. See [what counts as unused](https://bgarcevic.github.io/ripbi/unused.html)
-before cleanup.
+Check the model name and report count at the top. Under each finding, an
+arrow explains why the object appears. The final line gives the verdict.
+A finding means the scan found no use in the inputs it checked. Before removing
+an object, account for other consumers such as thin reports and Excel workbooks.
+See [What counts as unused](https://bgarcevic.github.io/ripbi/unused.html).
 
-This page covers inputs, streams, and exit codes. The rest of the scan
-reference is split by topic:
-
-| Page | What it covers |
+| If you want to… | Use |
 |---|---|
-| [Flags](flags.md) | Every `scan` flag in one table |
-| [Human output](human-output.md) | The default output: findings, chain annotations, broken bindings, auto date/time |
-| [`--summary` and `--plain`](text-formats.md) | Counts only, and one tab-separated record per finding |
-| [JSON output](json.md) | The `--json` schema, field by field |
-| [SARIF, Markdown, and Azure DevOps](ci-formats.md) | CI outputs: code-scanning annotations, job summaries, pipeline warnings |
-| [Validation and known boundaries](boundaries.md) | How findings were checked, and what scan cannot see |
+| Start with counts on a large model | [`--summary`](text-formats.md) |
+| Understand a finding or an arrow | [Read the human output](human-output.md) |
+| See which inputs and filters are available | [Scan flags](flags.md) |
+| Read results in a script | [Tab-separated records](text-formats.md) or [JSON](json.md) |
+| Show findings in a pull request or pipeline | [SARIF, Markdown, and Azure DevOps](ci-formats.md) |
+| Check what the scan could have missed | [Validation and known boundaries](boundaries.md) |
 
-Task-oriented pages: [comparing against another checkout](compare.md),
-[keeping objects on purpose](keep.md), [logged queries](queries.md),
-[storage sizes](storage.md), [removing with tomix](tx-rm.md), and the
-[`ripbi.toml`](../config.md) settings.
+For a cleanup, you can [compare two checkouts](compare.md), [mark objects to
+keep](keep.md), [include logged queries](queries.md), [rank findings by storage
+size](storage.md), or [preview removal with tomix](tx-rm.md). Save settings
+you use repeatedly in [`ripbi.toml`](../config.md).
 
 <!-- Maintainers: render.rs implements this contract; change both together. -->
 
@@ -43,46 +36,42 @@ ripbi scan [PATH] [flags]
 ripbi scan --model PATH [--report PATH]... [flags]
 ```
 
-`PATH` is a `.pbip` file, a project folder, a `.SemanticModel` item folder, or a
-`.Report` item folder. A `.Report` pairs with its model by stem sibling
-(`X.Report` beside `X.SemanticModel`), sole model sibling, its `definition.pbir`
-path — or, when the reference is a `byConnection`, by dataset name, pairing only
-when exactly one sibling model's stem or display name carries it. The same tiers
-rescue a model-less project: `X.pbip` (or its project folder) with only `X.Report`
-beside it pairs with the model that report's reference names. Without PATH
-(and without `target` in `ripbi.toml`), scan discovers projects in the current
-directory: one candidate is announced and scanned,
-several prompt with a picker (on a TTY stdin only — otherwise the scan fails
-listing them; on a terminal you type to filter and choose with the arrow keys, with
-piped input it is a numbered list), none is an error. When PATH (or the `ripbi.toml` `target`) names a
-semantic model itself, plain `--report` folders are search folders exactly as with
-`--model`; any other target accepts report items only.
+Choose the input that matches what you have.
 
-`--model PATH` names the semantic model explicitly: a `.SemanticModel` folder, its
-`definition/` folder, any folder directly containing `model.tmdl`, or the project's
-`.pbip`. It disables
-current-directory discovery and the `ripbi.toml` `target`, and reinterprets every
-`--report` (or config `reports`) value that is not itself a report item as a **search
-folder**: the folder is walked recursively for report items bound to the model. With no
-report values at all, the model's parent folder is searched. A PATH that names a
-semantic model gets the same search-folder walk for plain `--report` values, but keeps
-its convention sibling pairing and does not gain a default search root. Reports pair
-with the model
-by their `definition.pbir` path first, then by the PBIP stem convention (`X.Report`
-beside `X.SemanticModel`), then by the dataset name in a `byConnection` `initial
-catalog`. A scan with no connected reports refuses with exit `2` and per-category
-counts — unless `--allow-no-reports` turns the refusal into a skip: a
-`Skipped …: no connected reports (…)` notice on stderr and exit `0`, with no stdout
-output. A report written by `ripbi stub-report` binds nothing, so scan prints
-`· X.Report is a ripbi stub (no bindings)` for it, and a model whose only
-reports are stubs gets the same refusal or skip (issue #130).
+| Starting point | Example | What gets checked |
+|---|---|---|
+| One project | `ripbi scan "samples/AdventureWorks Sales.pbip"` | The project's semantic model and paired reports. A project folder also works. |
+| A model and a directory of reports | `ripbi scan --model Sales.SemanticModel --report reports/` | Reports in that directory and its subdirectories that connect to the selected model. |
+| A model and specific reports | `ripbi scan --model Sales.SemanticModel --report Sales.Report --report Budget.Report` | Each report item you named. |
+| Reports whose model you want ripbi to find | `ripbi scan --report Sales.Report` | Exactly the named reports. They must all point to the same model. |
+| A single file | `ripbi scan Sales.pbix` | The embedded report and model when both are present. See [supported inputs](https://bgarcevic.github.io/ripbi/inputs.html) for thin reports, backups and other formats. |
 
-With `--report` alone — no PATH, no `--model`, no config `target` — the model is
-derived from the named reports' pairing (the same tiers as a `.Report` PATH, so a
-`byConnection` report binds to the one sibling model its dataset name matches). Every
-anchor must land on the same model, and the scan covers exactly the named reports — no
-search-folder walk. A `--report` value that is a `.pbip` expands to its project's
-reports.
+With no input, ripbi uses the [configuration](../config.md) or searches the current
+directory. It names the project it selects. If there are several candidates, an
+interactive terminal offers a picker. In a script, specify a path to resolve the
+ambiguity.
+
+**Starting from a report.** For a `.Report` folder, ripbi looks for a model folder
+with the same stem (`Sales.Report` beside `Sales.SemanticModel`), then a sole
+model sibling, then the path in `definition.pbir`. For a `byConnection`
+reference it looks for exactly one sibling model whose folder stem or display
+name matches the dataset name. A project containing only a report can find its
+model in the same way. Passing a `.pbip` to `--report` adds its project's reports.
+
+**Starting from a model.** `--model` accepts a semantic model folder, its
+`definition/` folder, a folder containing `model.tmdl`, the project's `.pbip`,
+or a supported model file. With no `--report` or configured reports, it searches
+the model's parent directory. When walking directories, ripbi checks a report's
+written model path first, then the sibling naming convention, then the dataset
+name in its connection. A positional path naming the semantic model also accepts
+search directories, but keeps its conventionally paired reports and adds no
+default search directory. Other positional targets accept individual report items.
+
+**When no reports connect.** The scan normally exits `2` and explains what it
+found. A stub report made by `ripbi stub-report` supplies no field bindings.
+If the only reports are stubs, the same rule applies. For a pipeline that
+visits every model, `--allow-no-reports` skips these models with a notice on
+stderr and exits `0`.
 
 ## Streams
 
@@ -162,21 +151,15 @@ Sales.SemanticModel · 3 reports
 
 | Code | Meaning |
 |---|---|
-| `0` | Clean: nothing unused, no broken finding gates the run, and no auto date/time table unused by reports or dead (objects suppressed by `[scan].ignore` count as handled; an *in use* auto date/time table is informational) |
-| `1` | Unused objects found, auto date/time machinery no report binds — or, under `--broken`, broken visual bindings or DAX artifacts found |
-| `2` | Error: usage, bad PATH, model-only input, a `--model` search with no connected reports (unless `--allow-no-reports` skips it), unsupported archive, ingestion failure, ambiguous discovery off-TTY — or any skip notice under `--strict` |
+| `0` | No selected findings require action, or a model with no connected reports was skipped with `--allow-no-reports`. |
+| `1` | The scan found unused objects or unused auto date/time tables. With `--broken`, broken bindings and DAX artifacts can also produce this result. |
+| `2` | The scan could not complete, or `--strict` found a parser skip notice. Check stderr for the cause. |
 
-Under `--compare-root`, findings that already existed in the other checkout are not
-reported, so they cannot fail the run either (see
-[Comparing against another checkout](compare.md)).
-
-The exit code describes what was *reported*: findings hidden by type selection, and an
-Auto date/time section hidden because `--type table` was not selected, cannot fail the
-run. Broken visual bindings and DAX artifacts (issues #60/#84) are advisory kinds: they are
-*reported* by default, but they gate the exit code only when `--broken` selects them —
-an unused-only gate must not start failing because one visual is broken, and a
-`--broken` gate must not fail on unused findings. `--strict` and `-q/--quiet` are
-unaffected.
+Selection affects the verdict. For example, `--broken` alone checks for breakage,
+while `--type measure` checks for unused measures. A default scan can display a
+broken visual as advice without failing for that visual. Ignored or filtered
+findings do not change the exit code. With [`--compare-root`](compare.md),
+only new findings count.
 
 ## Paginated reports
 

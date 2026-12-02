@@ -1,16 +1,16 @@
 # ripbi-core — CONTEXT
 
-Pure library crate: format ingestion, DAX/M lexing, and dependency-graph analysis.
-No I/O to stdout/stderr, no `std::process::exit` — everything returns
-`Result<T, ripbi_core::Error>`. `#![forbid(unsafe_code)]`.
+Start here to change how ripbi reads a report or decides that a model object is
+used. Parsers produce a common model and report representation. The DAX and M
+lexers identify references, and the graph follows those references from the
+known consumers. The [routing table](#routing) points to the guide for each step.
 
-Keep it portable: core is the only crate a browser (wasm) build could reuse, so
-it stays free of network calls, processes, threads it depends on, and
-OS-specific code. Its I/O is reading the inputs it is handed (plus the ABF
-reader's temp file); new file access goes through those entry points. The
-XPress9 C codec and `rusqlite` are the known blockers today — gating them is
-the first step if a browser build is ever wanted. Orchestration that needs the
-OS belongs in `ripbi-app`, which is native only.
+Core returns typed results and errors. Keep terminal output, process exits,
+network access, and OS-dependent orchestration in the front ends or app
+layer. Core reads the input files it is given and uses a temporary file for
+ABF decoding. It has no dependency on threads and forbids unsafe code.
+The XPress9 C codec and SQLite are the current obstacles to a WebAssembly
+build. Native orchestration belongs in `ripbi-app`.
 
 ## Responsibilities
 
@@ -31,24 +31,25 @@ OS belongs in `ripbi-app`, which is native only.
   PBIR report `ripbi stub-report` writes (issue #130) — one empty page, no
   bindings, marked with the `ripbi.stub` `report.json` annotation. Contents only;
   the CLI writes them. Pinned by `tests/fixtures/stub/`.
-- **Ingestion** (`src/ingest/`): detect and parse the source formats —
-  `.pbix`/`.pbit` (unzip in-memory, `DataModelSchema` or the ABF `DataModel` +
-  `Report/Layout` or PBIR), `.abf` backups (`src/ingest/abf/`: XPress9 container
-  → backup log → `metadata.sqlitedb` → AST; metadata only — the storage catalog
-  and logged file sizes become display-only `StorageStats` on tables, columns, and
-  relationships in `abf/metadata/storage.rs`, issue #122; `ingest::storage_source` + `TabularDatabase::attach_storage` copy them by identity onto a PBIP/TMDL model, issue #129; `ingest/vpax.rs` reads a VertiPaq Analyzer `.vpax` as another such source, issue #108), `.pbip` folders
-  (`.Report/` PBIR, or a root `report.json` Layout for PBIR-Legacy, + `.SemanticModel/` TMDL), standalone TMDL folders, and TMSL
-  `model.bim`, plus Fabric app folders (`fabric.yaml`; `ingest/app.rs` lexes the
-  app's JS/TS string literals into `ReportModel::code`, which the graph resolves as
-  soft roots), plus Excel workbooks (`.xlsx`/`.xlsm`, issue #172; `ingest/xlsx.rs`
-  reads PivotTables, slicers, timelines, and CUBE formula literals over OLAP
-  connections as pages/visuals binding `FieldTarget::Mdx` unique names, and DAX
-  query tables into `ReportModel::queries`; binary `.xls`/`.xlsb` are refused). Paginated definitions (`.rdl`) add report-scoped datasets, fields, parameters,
-  source connections and expression sites through `ingest/rdl.rs`. All
-  normalize into `TabularDatabase` + `ReportModel`. Source positions
-  are not on the AST: `ingest::source_locations` is a separate pass that maps each TMDL
-  declaration to its file and header line (issue #142; empty for single-file formats). The XPress9
-  codec lives in `crates/ripbi-xpress9`, the only crate allowed `unsafe` (FFI).
+- **Ingestion** (`src/ingest/`). Model readers take TMDL folders, TMSL
+  (`model.bim`), embedded PBIX/PBIT models, and ABF backups. Report readers
+  accept PBIR, legacy Layout, RDL, Fabric apps and Excel workbooks. A PBIP
+  project points to its model and reports. All readers supply
+  `TabularDatabase` or `ReportModel` to the analysis layer.
+  - ABF decoding reads the backup log and extracts `metadata.sqlitedb`.
+    `abf/metadata/storage.rs` attributes file sizes to model objects.
+    `ingest::storage_source` and `TabularDatabase::attach_storage` attach
+    statistics by identity to another model. `ingest/vpax.rs` also reads VPAX
+    statistics. Native XPress9 decoding lives in the separate FFI crate.
+  - Fabric app readers extract JS/TS string literals into `ReportModel::code`.
+    Excel readers turn PivotTables, slicers, timelines, and CUBE formula cells
+    into report sites with MDX field names. Workbook queries go into
+    `ReportModel::queries`. Binary Excel workbooks are unsupported.
+    RDL readers collect datasets, fields, parameters, connections, and expression
+    sites. Each reader is described in the [formats guide](docs/formats.md).
+  - `ingest::source_locations` is a separate pass. It finds TMDL declaration
+    files and header lines for diagnostics. Single-file formats return an
+    empty map. The AST stays independent of source locations.
 - **DAX lexing** (`src/dax/`): tokenize DAX expressions to extract object references
   (fields, bare table uses, function calls) and resolve them against the model as data.
   Zero-copy `&str` tokens; a conservative port of SQLBI Whiteboard's lexer.
@@ -69,16 +70,15 @@ OS belongs in `ripbi-app`, which is native only.
   it cannot break refresh); tables and shared expressions named in M do keep alive,
   because deleting them deletes a query another expression reads (issue #39). Same
   zero-copy, total-lexer, conservatism-first design as the DAX side.
-- **Filter paths** (`src/filter_paths.rs`): `FilterGraph` indexes model relationships by the direction of filter propagation. Each two-table query streams simple paths with endpoint cardinalities and active state.
-- **Graph** (`src/graph/`): build a DAG with `petgraph`, BFS reachability from report
-  roots (visuals, filters, slicers — and objects the model keeps with a `ripbi_keep`
-  annotation, `DependencyGraph::kept`, issue #151) to isolate dead objects, plus the provenance-based
-  auto-date/time verdict (`DependencyGraph::auto_date_time_tables`) read off the same
-  graph, the broken-binding records (`DependencyGraph::broken_bindings`) and
-  DAX-owner findings (`DependencyGraph::broken_artifacts`, `graph/broken.rs`) — written
-  references that resolve to nothing, or bindings onto broken artifacts (issues #60/#84).
-  The precision bar inverts the conservatism rule:
-  liveness may over-keep, breakage must under-claim.
+- **Filter paths** (`src/filter_paths.rs`): `FilterGraph` indexes model relationships by the direction of filter propagation. Each two-table query streams simple paths with endpoint cardinalities and active state. `long_paths` streams all simple paths with at least three relationships across the model, longest first. `activation_owners` lists measures and calculation items whose value expressions call `USERELATIONSHIP` on those exact columns. `include_report_measures` adds checked report-local callers with their source report.
+- **Graph** (`src/graph/`). `DependencyGraph` uses petgraph to connect objects
+  to their dependencies. Reachability starts from known consumers and handles
+  cycles. `DependencyGraph::kept` records explicit `ripbi_keep` declarations.
+  `auto_date_time_tables` distinguishes generated date tables bound by a report
+  from those retained by the model alone. To investigate a missing field, check
+  `broken_bindings` for report sites and `broken_artifacts` for DAX owners
+  (`graph/broken.rs`). When a reference is ambiguous, keep plausible targets.
+  Report breakage only when the evidence identifies a missing reference.
 - **Query-log usage** (`src/usage.rs`): reads a workspace-monitoring export
   (`SemanticModelLogs` / Log Analytics `PowerBIDatasetsWorkspace` — CSV, a JSON row
   array, a Kusto v1/v2 or Log Analytics query API response, optionally gzipped or

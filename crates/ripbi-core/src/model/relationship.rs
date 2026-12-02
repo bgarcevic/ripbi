@@ -1,7 +1,37 @@
 //! Cardinality and cross-filter settings shared by relationship ingestion and analysis.
 
+use serde::Serialize;
+
+use crate::identity::fold_name;
+
+/// USERELATIONSHIP identifies a relationship by both qualified columns in
+/// either order, independent of the model's declared filter direction.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RelationshipColumns([(String, String); 2]);
+
+impl RelationshipColumns {
+    pub(crate) fn new(t1: &str, c1: &str, t2: &str, c2: &str) -> Self {
+        let mut endpoints = [
+            (fold_name(t1), fold_name(c1)),
+            (fold_name(t2), fold_name(c2)),
+        ];
+        endpoints.sort_unstable();
+        Self(endpoints)
+    }
+
+    pub(crate) fn declared(rel: &super::Relationship) -> Self {
+        Self::new(
+            &rel.from_table,
+            &rel.from_column,
+            &rel.to_table,
+            &rel.to_column,
+        )
+    }
+}
+
 /// Number of matching rows allowed at one end of a relationship.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Cardinality {
     /// Each key occurs at most once.
     One,
@@ -32,7 +62,8 @@ impl Cardinality {
 }
 
 /// How a relationship propagates ordinary query filters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CrossFilter {
     /// TOM's to table filters its from table.
     Single,

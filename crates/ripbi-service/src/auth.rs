@@ -73,6 +73,11 @@ pub trait TokenSource {
     /// A raw access token (no `Bearer ` prefix) for `audience`.
     fn token(&self, audience: Audience, transport: &dyn Transport) -> Result<Secret>;
 
+    /// Whether the source caches and renews its own tokens across API requests.
+    fn manages_token_cache(&self) -> bool {
+        false
+    }
+
     /// A short description for the "Signed in via …" line.
     fn describe(&self) -> String;
 }
@@ -81,11 +86,27 @@ pub trait TokenSource {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AzureCli;
 
+pub(crate) fn azure_cli_program() -> &'static str {
+    // Finder-launched applications may have only the system directories on PATH.
+    #[cfg(target_os = "macos")]
+    {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if !std::env::split_paths(&path).any(|dir| dir.join("az").is_file()) {
+            for program in ["/opt/homebrew/bin/az", "/usr/local/bin/az"] {
+                if std::path::Path::new(program).is_file() {
+                    return program;
+                }
+            }
+        }
+    }
+    if cfg!(windows) { "az.cmd" } else { "az" }
+}
+
 impl TokenSource for AzureCli {
     fn token(&self, audience: Audience, _transport: &dyn Transport) -> Result<Secret> {
         // `az` is a batch file on Windows, which `Command` only runs when the
         // extension is spelled out.
-        let program = if cfg!(windows) { "az.cmd" } else { "az" };
+        let program = azure_cli_program();
         let mut command = Command::new(program);
         // A GUI host has no console; without this, Windows opens one for az.
         #[cfg(windows)]

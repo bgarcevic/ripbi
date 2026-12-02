@@ -512,3 +512,124 @@ fn filter_paths_uses_the_model_without_reports_in_all_three_output_modes() {
         .code(2)
         .stderr(predicate::str::contains("unknown table 'Missing'"));
 }
+
+#[test]
+fn filter_paths_long_pages_every_route_by_hop_count() {
+    use serde_json::{Value, json};
+
+    let names = [
+        "Region",
+        "Country",
+        "Territory",
+        "District",
+        "Store",
+        "Sales Order",
+        "Sales",
+    ];
+    let tables: Vec<_> = names
+        .iter()
+        .map(|name| {
+            json!({
+                "name": name, "columns": [
+                    {"name": "Key", "dataType": "int64"},
+                    {"name": "OriginalKey", "dataType": "int64"}
+                ]
+            })
+        })
+        .collect();
+    let mut joins: Vec<_> = names
+        .windows(2)
+        .map(|pair| {
+            json!({
+                "name": format!("{} to {}", pair[0], pair[1]),
+                "fromTable": pair[1], "fromColumn": "Key",
+                "toTable": pair[0], "toColumn": "Key"
+            })
+        })
+        .collect();
+    joins.push(json!({
+        "name":"Original order", "isActive":false,
+        "fromTable":"Sales","fromColumn":"OriginalKey",
+        "toTable":"Sales Order","toColumn":"Key"
+    }));
+    let temp = tempfile::tempdir().unwrap();
+    let model = temp.path().join("model.bim");
+    let database = json!({"model":{"tables":tables,"relationships":joins}});
+    std::fs::write(&model, database.to_string()).unwrap();
+
+    let run = |mode: &[&str]| {
+        ripbi()
+            .args(["filter-paths", "--model"])
+            .arg(&model)
+            .args(mode)
+            .assert()
+    };
+    let json_page = |flags: &[&str]| -> Value {
+        let mut args = vec!["--long", "--json"];
+        args.extend_from_slice(flags);
+        let output = run(&args).success();
+        serde_json::from_slice(&output.get_output().stdout).unwrap()
+    };
+    let active = json_page(&[]);
+    let paths = active["paths"].as_array().unwrap();
+    let lengths: Vec<_> = paths.iter().map(|p| p.as_array().unwrap().len()).collect();
+    assert_eq!(lengths, [6, 5, 5, 4, 4, 4, 3, 3, 3, 3]);
+    assert_eq!(active["schema_version"], 1);
+    assert_eq!(active["min_hops"], 3);
+    assert_eq!(active["limit"], 10);
+    assert_eq!(active["has_more"], false);
+    let first = json_page(&["--limit", "3"]);
+    assert_eq!(first["has_more"], true);
+    assert_eq!(first["offset"], 0);
+    assert_eq!(first["paths"].as_array().unwrap(), &paths[..3]);
+    let second = json_page(&["--offset", "3", "--limit", "7"]);
+    assert_eq!(second["has_more"], false);
+    assert_eq!(second["paths"].as_array().unwrap(), &paths[3..]);
+
+    let alternatives = json_page(&["--include-inactive"]);
+    assert_eq!(alternatives["has_more"], true);
+    assert_eq!(alternatives["include_inactive"], true);
+    assert_eq!(alternatives["paths"][1][5]["active"], false);
+    assert_eq!(
+        alternatives["paths"][1][5]["target"]["column"],
+        "OriginalKey"
+    );
+    assert_eq!(json_page(&["--offset", "99"])["paths"], json!([]));
+    run(&["--long", "--limit", "2", "--no-color"])
+        .success()
+        .stdout(predicate::str::contains("6 hops  'Region' → 'Country'"))
+        .stdout(predicate::str::contains("Continue with --offset 2."));
+    let plain = run(&["--long", "--offset", "1", "--limit", "1", "--plain"]).success();
+    let lines = std::str::from_utf8(&plain.get_output().stdout).unwrap();
+    assert_eq!(lines.lines().count(), 5);
+    assert!(lines.starts_with("2\t1\t"));
+    run(&["--long", "--quiet"]).success().stdout("").stderr("");
+    for invalid in [
+        &["--long", "--from", "Region"][..],
+        &["--long", "--to", "Sales"],
+        &["--from", "Region"],
+        &["--to", "Sales"],
+        &["--from", "Region", "--to", "Sales", "--limit", "1"],
+        &["--from", "Region", "--to", "Sales", "--offset", "1"],
+        &["--long", "--limit", "0"],
+        &["--long", "--offset", "-1"],
+    ] {
+        run(invalid).code(2);
+    }
+}
+
+#[test]
+fn six_hop_walkthrough_loads_two_pages_from_the_fixture_directory() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/six-hop");
+    for (offset, footer) in [
+        ("0", "Showing paths 1–5. Continue with --offset 5."),
+        ("5", "Showing paths 6–10."),
+    ] {
+        ripbi()
+            .current_dir(&fixture)
+            .args(["filter-paths", "--long", "--limit", "5", "--offset", offset])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(footer));
+    }
+}

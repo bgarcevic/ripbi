@@ -1,0 +1,13 @@
+table 'Territory'
+
+	column CountryKey
+		dataType: int64
+		sourceColumn: CountryKey
+
+	column TerritoryKey
+		dataType: int64
+		sourceColumn: TerritoryKey
+
+	partition 'Territory' = m
+		mode: import
+		source = #table(type table [CountryKey = Int64.Type, TerritoryKey = Int64.Type], {{1, 1}})

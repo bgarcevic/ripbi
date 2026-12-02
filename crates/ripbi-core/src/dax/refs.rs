@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use super::lexer::{Token, TokenKind, tokenize};
 use crate::identity::{FieldRef, NameKey};
+use crate::model::RelationshipColumns;
 
 /// One object reference found in an expression, exactly as written.
 ///
@@ -71,6 +72,62 @@ pub enum RawRef<'a> {
 #[must_use]
 pub fn references(text: &str) -> Vec<RawRef<'_>> {
     extract(&tokenize(text))
+}
+
+/// Exact pairs from direct USERELATIONSHIP calls, including nested calls.
+/// Check the punctuation as well as both operands: a reference in the next
+/// function is never evidence that this relationship was selected.
+pub(crate) fn activation_calls(text: &str) -> Vec<RelationshipColumns> {
+    const CALL: &[u8] = b"USERELATIONSHIP";
+    if !text
+        .as_bytes()
+        .windows(CALL.len())
+        .any(|name| name.eq_ignore_ascii_case(CALL))
+    {
+        return Vec::new();
+    }
+    let mut tokens = tokenize(text);
+    tokens.retain(|t| t.kind != TokenKind::Comment);
+    tokens.windows(8).filter_map(activation_pair).collect()
+}
+
+fn activation_pair(tokens: &[Token<'_>]) -> Option<RelationshipColumns> {
+    let [
+        name,
+        open,
+        first_table,
+        first_column,
+        separator,
+        last_table,
+        last_column,
+        close,
+    ] = tokens
+    else {
+        return None;
+    };
+    if name.kind != TokenKind::Identifier
+        || !name.text.eq_ignore_ascii_case("USERELATIONSHIP")
+        || open.kind != TokenKind::OpenParen
+        || close.kind != TokenKind::CloseParen
+        || !matches!(separator.kind, TokenKind::Comma | TokenKind::Semicolon)
+        || first_column.kind != TokenKind::BracketName
+        || last_column.kind != TokenKind::BracketName
+    {
+        return None;
+    }
+    fn table<'a>(token: &Token<'a>) -> Option<Cow<'a, str>> {
+        match token.kind {
+            TokenKind::QuotedTable => Some(unescape_name(quoted_inner(token.text))),
+            TokenKind::Identifier if !is_keyword(token.text) => Some(Cow::Borrowed(token.text)),
+            _ => None,
+        }
+    }
+    Some(RelationshipColumns::new(
+        &table(first_table)?,
+        quoted_inner(first_column.text),
+        &table(last_table)?,
+        quoted_inner(last_column.text),
+    ))
 }
 
 /// The content of every string literal in a DAX expression, escapes resolved —

@@ -1,11 +1,17 @@
 ### Downloads
 
-- **CLI:** the `ripbi-<version>-<target>.zip` / `.tar.gz` archives contain `ripbi` and `rib`.
-- **Desktop (experimental):** `ripbi-desktop-<version>-<target>` holds the graphical app, built on this release's analysis engine.
-  - Windows x64: `.zip` with `ripbi-desktop.exe`. It is unsigned, so SmartScreen may warn about an unknown publisher.
-  - macOS (Apple silicon): `.zip` with `ripbi.app`. It is not notarized: the first time, right-click it and choose Open, or allow it under System Settings → Privacy & Security.
-  - Linux x64: `.tar.gz` with `ripbi-desktop`, plus `ripbi.desktop` and `ripbi.png` for a launcher entry.
+For the **CLI**, choose the `ripbi-<version>-<target>` archive for your
+platform. It contains both command names, `ripbi` and `rib`.
 
-  The desktop app updates itself: it downloads and verifies a newer release in the background, then offers "Restart to update". `ripbi update` updates only the CLI.
+For the **desktop app** (experimental), choose the archive whose name starts
+with `ripbi-desktop-`, then extract it.
 
-`sha256sums.txt` covers every archive.
+| Platform | What to open |
+| --- | --- |
+| Windows x64 | Run `ripbi-desktop.exe` from the ZIP. The executable is unsigned, so SmartScreen may show an unknown-publisher warning. |
+| macOS on Apple silicon | Open `ripbi.app` from the ZIP. The app is unnotarized. For the first launch, you may need to right-click and choose **Open**, or allow it in **System Settings → Privacy & Security**. |
+| Linux x64 | Run `ripbi-desktop` from the tarball. For a launcher entry, use the included `ripbi.desktop` and `ripbi.png`. |
+
+Use `sha256sums.txt` to verify any archive. For future releases, run
+`ripbi update` for the CLI. The desktop app downloads and verifies its own
+update, then offers **Restart to update**.

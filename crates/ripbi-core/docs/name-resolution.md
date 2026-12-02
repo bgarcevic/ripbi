@@ -1,34 +1,30 @@
 # Name resolution
 
-How a name written in DAX or a report binding becomes a model object. The rules here are
-Analysis Services semantics plus one project rule; they are not obvious from the code.
+A name like `[Amount]` can refer to a measure or a column. This matters when
+a scan decides which objects a report still needs. The analyzer keeps the
+spelling it found so a user can recognize the reference, then looks up the
+possible target objects in `ModelIndex`.
 
 ## Analysis Services naming rules
 
-**Names are case-insensitive**, compared under the invariant culture. `'Sales'[Amount]`
-and `'SALES'[amount]` are the same object.
+| Name | Scope |
+|---|---|
+| Measure | Unique across the model. A bare name is enough for lookup. |
+| Column | Unique within a table. Two tables can each have an `Amount` column. |
+| Hierarchy | Unique within a table. Lookup requires the table that owns it. |
 
-**Non-ASCII names are normal**, not an edge case — Danish models are a primary target, so
-`MÅNED` and `måned` must fold together. Folding goes through one function so the rule has
-a single definition and swapping the algorithm stays a one-line change. Never fold inline
-at a call site.
-
-**Measure names are unique model-wide.** The engine enforces it, which is why a measure
-resolves from its bare name with no table.
-
-**Column names are unique only within their table**, and hierarchy names only within
-theirs. A hierarchy therefore has no unqualified form and no cross-table fallback.
+Object names are case-insensitive. `'Sales'[Amount]` and `'SALES'[amount]`
+identify the same object. Use `NameKey` and the shared `fold_name` function
+for comparisons, including names with non-ASCII letters such as `MÅNED` and
+`måned`. Keep the model's original spelling for display.
 
 ## The conservatism rule
 
-Marking one object used too many is harmless. Marking one too few tells a user to delete
-live code. Every ambiguous case below resolves in favour of keeping objects alive, and any
-future resolution rule must do the same.
-
-An unresolvable name is **data, not an error** — a stale expression, a typo, or a table
-someone deleted by hand. Resolution returns nothing and lets the graph layer decide.
-Duplicate names are invalid in a real model but do occur in hand-edited files; the first
-occurrence wins and nothing panics.
+If two candidates are plausible, keep both. A missed candidate can cause the
+scan to flag an object that a report uses. A name with no match may come from
+a typo, a stale expression, or a deleted object. The resolver returns an empty
+result for the graph to interpret. If a hand-edited file contains a duplicate
+name where the engine requires uniqueness, lookup uses the first occurrence.
 
 ## Unqualified `[Name]` is genuinely ambiguous
 
@@ -46,11 +42,12 @@ The graph layer must not use it — it drops a candidate by design.
 
 ## Qualified `Table[Name]` falls through to a global measure
 
-The named table's columns are tried first. If none matches, a measure of that name
-anywhere in the model does. This looks wrong and is deliberate: because measure names are
-model-global, a reference carrying a stale or mistaken table prefix — `'Dato'[Total Sales]`
-for a measure that lives on `Sales`, or a prefix naming a table that no longer exists —
-still keeps that measure alive.
+The binder first tries a column on the named table. If it finds no matching
+column, it looks for a model-wide measure, even when the table prefix is
+stale. For example, after a measure moves to `Sales`, a reference written as
+`'Date'[Total Sales]` still keeps the measure alive.
 
-Column-before-measure priority matters and is pinned by a test: reversing it would resolve
-`'Dato'[Antal]` to the `Sales` measure and leave the `Dato` column unreferenced.
+When both candidates exist, the column wins. Given `'Date'[Count]` and a
+measure named `[Count]` on a different table, the qualified reference keeps
+the `Date` column alive. The graph can add further targets for hierarchies or
+calculation items. See [the edge catalog](graph.md#the-edge-catalog).

@@ -1,0 +1,13 @@
+table 'Sales Order'
+
+	column StoreKey
+		dataType: int64
+		sourceColumn: StoreKey
+
+	column OrderKey
+		dataType: int64
+		sourceColumn: OrderKey
+
+	partition 'Sales Order' = m
+		mode: import
+		source = #table(type table [StoreKey = Int64.Type, OrderKey = Int64.Type], {{1, 1}})
