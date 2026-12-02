@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field. It carries both endpoint cardinalities and the declared cross-filter
   setting. Call `filtering.direction()` for the effective direction.
 
+### Fixed
+
+- TMDL scans now ignore Finder’s `.DS_Store` files in `definition/`, `tables/`,
+  and `roles/`, eliminating unexpected-file notices for these files.
+
 ## [0.14.1] - 2026-12-01
 
 ### Fixed
