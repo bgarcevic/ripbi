@@ -69,7 +69,7 @@ OS belongs in `ripbi-app`, which is native only.
   it cannot break refresh); tables and shared expressions named in M do keep alive,
   because deleting them deletes a query another expression reads (issue #39). Same
   zero-copy, total-lexer, conservatism-first design as the DAX side.
-- **Filter paths** (`src/filter_paths.rs`): `FilterGraph` indexes model relationships by the direction of filter propagation. Each two-table query streams simple paths with endpoint cardinalities and active state.
+- **Filter paths** (`src/filter_paths.rs`): `FilterGraph` indexes model relationships by the direction of filter propagation. Each two-table query streams simple paths with endpoint cardinalities and active state. `FilterGraph::long_paths` enumerates routes of three or more hops across the model in descending hop count.
 - **Graph** (`src/graph/`): build a DAG with `petgraph`, BFS reachability from report
   roots (visuals, filters, slicers — and objects the model keeps with a `ripbi_keep`
   annotation, `DependencyGraph::kept`, issue #151) to isolate dead objects, plus the provenance-based

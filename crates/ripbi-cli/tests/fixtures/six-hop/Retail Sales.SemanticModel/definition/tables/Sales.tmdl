@@ -1,0 +1,19 @@
+table 'Sales'
+
+	measure 'Total sales' = SUM('Sales'[Amount])
+
+	column OrderKey
+		dataType: int64
+		sourceColumn: OrderKey
+
+	column OriginalOrderKey
+		dataType: int64
+		sourceColumn: OriginalOrderKey
+
+	column Amount
+		dataType: int64
+		sourceColumn: Amount
+
+	partition 'Sales' = m
+		mode: import
+		source = #table(type table [OrderKey = Int64.Type, OriginalOrderKey = Int64.Type, Amount = Int64.Type], {{1, 1, 100}})

@@ -119,17 +119,23 @@ Install the mdBook version pinned in `.github/workflows/pages.yml` — mdBook
 with "Unable to parse RenderContext". The Pages workflow builds the book on
 every PR that touches docs, and a broken internal link fails that build.
 
-The terminal recordings in `docs/media/` (used by the README and the user
-guide) are animated SVGs generated from real runs against the samples. When a
-change alters a recorded command's output, regenerate them:
+The README and user guide use recordings of real CLI runs. This command
+refreshes the animated SVGs in `docs/media/`.
 
 ```sh
 python scripts/record_demos.py
 ```
 
-It builds a release binary, replays each demo in a throwaway git repository,
-and rewrites the SVGs; the output is byte-stable, so an unchanged recording
-produces no diff.
+The script builds a release binary and replays each demo in a throwaway git
+repository. An unchanged recording produces no diff.
+
+To refresh the filter-path paging GIF, use Python with Pillow installed.
+The recorder runs both pages against the synthetic six-hop fixture.
+
+```sh
+cargo build -p ripbi --bin ripbi
+python scripts/record_filter_paths.py --binary target/debug/ripbi
+```
 
 ## Contribution norms
 

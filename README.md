@@ -211,7 +211,9 @@ ripbi filter-paths --model "samples/AdventureWorks Sales.SemanticModel" --from D
 ```
 
 In this sample, Date filters Sales by order date. The option also shows the
-inactive due-date and ship-date relationships. [Command guide](https://bgarcevic.github.io/ripbi/filter-paths.html)
+inactive due-date and ship-date relationships. To browse routes across the
+whole model, use `ripbi filter-paths --long`. Results start with the longest
+route and show the offset for the next page. [Command guide](https://bgarcevic.github.io/ripbi/filter-paths.html)
 
 ## Where is this used in the code?
 

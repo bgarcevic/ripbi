@@ -1,0 +1,13 @@
+table 'Store'
+
+	column DistrictKey
+		dataType: int64
+		sourceColumn: DistrictKey
+
+	column StoreKey
+		dataType: int64
+		sourceColumn: StoreKey
+
+	partition 'Store' = m
+		mode: import
+		source = #table(type table [DistrictKey = Int64.Type, StoreKey = Int64.Type], {{1, 1}})

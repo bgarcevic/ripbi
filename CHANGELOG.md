@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browse filter paths of three or more hops with `ripbi filter-paths --long`.
+  Routes appear longest first. Use `--limit` to set the page size and the
+  `--offset` shown in the results to load the next page.
 - Trace table-to-table filter paths with `ripbi filter-paths --from TABLE --to TABLE`.
   Each step shows the columns, cardinalities, cross-filter direction, and active
   state. Use `--include-inactive` to see paths that require activation.

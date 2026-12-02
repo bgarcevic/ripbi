@@ -3,7 +3,7 @@
 use std::{io, time::Instant};
 
 use ripbi_app::ScanError;
-use ripbi_app::filter_paths::{self, PathQuery};
+use ripbi_app::filter_paths::{self, FilterStep, LONG_PATH_PAGE_SIZE, LongPathPage, PathQuery};
 use ripbi_core::NameKey;
 
 use crate::Streams;
@@ -57,8 +57,6 @@ fn inspect(
             verbose: None,
         },
     )?;
-    // Paths stream to stdout. Stop drawing on the terminal before the first row.
-    progress.finish(streams.err)?;
     if !args.quiet {
         let model = loaded.model.as_path();
         let item = model
@@ -68,9 +66,39 @@ fn inspect(
         writeln!(streams.err, "{}", palette.bold(&report_name(item)))?;
         write_skip_notices(streams.err, &loaded.skips)?;
     }
+    if args.long {
+        if args.quiet {
+            return Ok(());
+        }
+        progress.detail("ranking paths");
+        let page = filter_paths::long_path_page(
+            &loaded.graph,
+            args.include_inactive,
+            args.offset.unwrap_or_default(),
+            args.limit.map_or(LONG_PATH_PAGE_SIZE, |limit| limit.get()),
+        );
+        progress.finish(streams.err)?;
+        if args.json {
+            filter_paths::write_long_paths_json(streams.out, &page)?;
+        } else if args.plain {
+            for (index, path) in page.paths.iter().enumerate() {
+                plain_path(streams.out, page.offset + index + 1, path)?;
+            }
+        } else {
+            writeln!(streams.err)?;
+            let palette_out = Palette::detect(streams.stdout_is_tty, args.no_color);
+            ranked_human(streams.out, &page, &palette_out, started)?;
+        }
+        return Ok(());
+    }
+
+    progress.finish(streams.err)?;
+    let (Some(from), Some(to)) = (&args.from, &args.to) else {
+        return Err(ScanError::new("Specify --from and --to, or use --long."));
+    };
     let query = loaded
         .graph
-        .query(&args.from, &args.to, args.include_inactive)
+        .query(from, to, args.include_inactive)
         .map_err(|err| ScanError::new(err.to_string()))?;
     if args.quiet {
         return Ok(());
@@ -78,7 +106,9 @@ fn inspect(
     if args.json {
         filter_paths::write_json(streams.out, &query)?;
     } else if args.plain {
-        plain(streams.out, &query)?;
+        for (index, path) in query.paths().enumerate() {
+            plain_path(streams.out, index + 1, &path)?;
+        }
     } else {
         writeln!(streams.err)?;
         let palette_out = Palette::detect(streams.stdout_is_tty, args.no_color);
@@ -153,22 +183,78 @@ fn human(
     writeln!(out)
 }
 
-fn plain(out: &mut dyn io::Write, query: &PathQuery<'_>) -> io::Result<()> {
-    for (i, path) in query.paths().enumerate() {
-        for (j, step) in path.iter().enumerate() {
-            writeln!(
+fn ranked_human(
+    out: &mut dyn io::Write,
+    page: &LongPathPage<'_>,
+    palette: &Palette,
+    started: Option<Instant>,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}  {}\n",
+        palette.bold("Long filter paths"),
+        palette.dim("3+ hops · longest first")
+    )?;
+    for (i, path) in page.paths.iter().enumerate() {
+        let Some(first) = path.first() else { continue };
+        let rank = page.offset + i + 1;
+        write!(
+            out,
+            "  {}  {} hops  {}",
+            palette.bold(&rank.to_string()),
+            path.len(),
+            NameKey::new(&first.source.table).quoted(),
+        )?;
+        for step in path {
+            write!(out, " → {}", NameKey::new(&step.target.table).quoted())?;
+        }
+        for step in path.iter().filter(|step| !step.active) {
+            write!(
                 out,
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                i + 1,
-                j + 1,
+                "  {} {} → {}",
+                palette.accent("inactive"),
                 step.source,
-                step.source.cardinality.symbol(),
-                step.target,
-                step.target.cardinality.symbol(),
-                step.cross_filter.label(),
-                if step.active { "active" } else { "inactive" }
+                step.target
             )?;
         }
+        writeln!(out)?;
+    }
+    if page.paths.is_empty() {
+        if page.offset == 0 {
+            write!(out, "No filter paths of three or more hops.")?;
+        } else {
+            write!(out, "No more paths after offset {}.", page.offset)?;
+        }
+    } else {
+        let last = page.offset + page.paths.len();
+        if page.paths.len() == 1 {
+            write!(out, "\nShowing path {last}.")?;
+        } else {
+            write!(out, "\nShowing paths {}–{last}.", page.offset + 1)?;
+        }
+        if page.has_more {
+            write!(out, " Continue with --offset {last}.")?;
+        }
+    }
+    if let Some(started) = started {
+        write!(out, "  {}", palette.dim(&format_elapsed(started.elapsed())))?;
+    }
+    writeln!(out)
+}
+
+fn plain_path(out: &mut dyn io::Write, rank: usize, path: &[&FilterStep]) -> io::Result<()> {
+    for (j, step) in path.iter().enumerate() {
+        writeln!(
+            out,
+            "{rank}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            j + 1,
+            step.source,
+            step.source.cardinality.symbol(),
+            step.target,
+            step.target.cardinality.symbol(),
+            step.cross_filter.label(),
+            if step.active { "active" } else { "inactive" }
+        )?;
     }
     Ok(())
 }
