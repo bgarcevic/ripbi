@@ -3389,7 +3389,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-app"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "regex",
  "ripbi-core",
@@ -3402,7 +3402,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-core"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "flate2",
  "petgraph",
@@ -3418,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-desktop-egui"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "color_quant",
  "eframe",
@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-service"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "base64 0.23.1",
  "oauth2",
@@ -3459,7 +3459,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-xpress9"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "cc",
 ]
