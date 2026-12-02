@@ -1,11 +1,23 @@
 # SARIF, Markdown, and Azure DevOps
 
+Choose the output to match where you want reviewers to see findings.
+
+| Destination | Flag |
+|---|---|
+| Code scanning alerts with a source location | `--sarif-file findings.sarif` |
+| A readable job summary or pull request comment | `--markdown-file summary.md` |
+| Warnings and errors in the Azure Pipelines run | `--azure-devops` |
+
+You can write several files during one scan. The rest of the page describes
+what each integration receives and how to publish it.
+
 ## SARIF
 
 `--sarif` writes a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
-log to stdout: one run, tool `ripbi`, and one result per reported finding. Code scanning
-turns it into pull request annotations and alerts that can be dismissed. Skip notices stay
-on stderr, as in the text modes, and the exit code is unchanged.
+log to stdout. It contains one run for the tool `ripbi` and one result per
+reported finding. Upload the log to code scanning to turn those results into
+alerts and pull request annotations. Skip notices go to stderr. Choosing
+SARIF leaves the scan's exit code unchanged.
 
 ### Rules
 
@@ -26,10 +38,10 @@ are a contract: they are never renamed.
 | `RIPBI-UNUSED-FUNCTION` | unused `function` | warning |
 | `RIPBI-UNUSED-REPORT-MEASURE` | unused `report_measure` | warning |
 | `RIPBI-STALE-BOOKMARK` | stale `bookmark` | warning |
-| `RIPBI-UNUSED-RDL-FIELD`, `RIPBI-UNUSED-RDL-DATASET`, `RIPBI-UNUSED-RDL-SOURCE` | unused paginated report declaration | warning |
 | `RIPBI-BROKEN-VISUAL` | broken visual binding or paginated filter | error |
 | `RIPBI-BROKEN-ARTIFACT` | DAX artifact with unresolved references | error |
 | `RIPBI-AUTO-DATE-TIME` | auto date/time table, `unused_by_reports` or `dead` (an `in_use` row is advice and emits no result) | warning |
+| `RIPBI-UNUSED-RDL-FIELD`, `RIPBI-UNUSED-RDL-DATASET`, `RIPBI-UNUSED-RDL-SOURCE`, `RIPBI-UNUSED-RDL-PARAMETER` | unused paginated report declaration | warning |
 
 The level is presentation only. The selection flags still decide what gates the exit
 code: without `--broken`, breakage is reported but does not gate.
@@ -92,13 +104,13 @@ see [Azure DevOps](#azure-devops).
 
 ## Several outputs from one scan
 
-A CI job usually wants several outputs at once: SARIF for annotations, JSON for counts,
-Markdown for a job summary, and a readable log. The stdout modes are exclusive, so the
-file flags write the others from the same scan, without running it again (twice
-again, under `--compare-root`):
+Keep the readable scan output in your job log and write a separate file for each
+integration. The following comparison produces SARIF annotations, JSON results,
+and a Markdown summary in one run.
 
 ```sh
-rib scan --compare-root ../base   --sarif-file ripbi.sarif --json-file ripbi.json --markdown-file ripbi.md
+ripbi scan --compare-root ../base \
+  --sarif-file ripbi.sarif --json-file ripbi.json --markdown-file ripbi.md
 ```
 
 - Each file is byte-identical to its stdout mode: `--sarif-file` to `--sarif`

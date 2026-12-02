@@ -2,16 +2,16 @@
 
 ## `--summary`
 
-The human mode for big models: the summary line, one `label: count` line per non-empty
-group, a `Worst tables:` breakdown, one `Broken visual bindings:` line when any are
-reported (issue #60), and one `Auto date/time:` line when the model has
-such tables — the machinery and the distinct date columns its local tables serve, with
-the verdicts as the breakdown (`Auto date/time: 6 hidden tables over 5 date columns
-(1 in use, 5 dead)`; the shared `DateTableTemplate_*` serves no column, so the columns
-can be fewer than the tables, and a model whose machinery pairs with no column at all
-drops the clause). No findings list. Type flags filter the counts and the breakdown
-like any other mode. Same stdout, same exit codes, same stderr (notices still print).
-Use `--plain` or `--json` when you want the individual objects.
+Choose `--summary` when the individual findings would fill your terminal.
+It groups findings by type, names the tables with the most findings, and ends
+with the same verdict and exit code as a full scan. Type filters still apply,
+and notices still appear on stderr.
+
+The summary also counts broken visual bindings when present. Its
+`Auto date/time` line counts hidden tables and the distinct date columns they
+serve, then groups the tables by verdict. A shared `DateTableTemplate_*`
+has no source column, so there may be more tables than columns. If none of
+the tables can be paired to a column, the line omits the column count.
 
 ```text
 Measures: 214
@@ -27,10 +27,8 @@ Worst tables:
 ✗ 2574 unused objects   1207 of 3781 reachable from 2962 roots
 ```
 
-The `Worst tables:` block groups the same surviving findings the counts above come from
-— `[scan].ignore` suppressions and type-filter-hidden objects never appear in it — and
-names the tables carrying the most of them, so a big model answers "where do I start".
-Rules:
+Use the `Worst tables:` list to choose where to investigate first. Its counts
+include only the findings shown by this scan, after ignores and type filters.
 
 - At most 10 rows; when more tables carry findings, a footer says how many.
 - Ordered by count descending, then table name folded case-insensitively — the

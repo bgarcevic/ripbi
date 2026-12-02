@@ -1,36 +1,32 @@
 # Keeping objects on purpose
 
-Some objects are unused *by the reports ripbi can see* on purpose: a measure only an
-Excel pivot or a thin report in another workspace reads, or a column kept for an
-upcoming report. Mark them in the model itself with a `ripbi_keep` annotation
-(issue #151). Its value is the reason:
+Suppose Finance uses a measure in an Excel workbook that you cannot include
+in the scan. Add a `ripbi_keep` annotation to the measure and record who
+needs it. The same approach works for a field reserved for an upcoming report.
 
 ```tmdl
 measure 'Excel Margin %' = DIVIDE([Margin], [Revenue])
     annotation ripbi_keep = Used by the Finance Excel pivot (FIN-231)
 ```
 
-- **A kept object is a reachability root**, like a report binding: it is live, and so
-  is everything it references — `[Margin]`, `[Revenue]`, and the columns behind them,
-  which the Excel pivot needs too. None of them is a finding, and none gates.
-- **Any object can carry it:** a table, column, measure, hierarchy, calculation item,
-  relationship, shared expression, or function. A kept table keeps its members. A
-  kept relationship counts as activated, so its key columns stay live even when it
-  is inactive; like every relationship, it does not keep its tables alive.
-- **Every model format reads it:** TMDL, `model.bim`, and the model inside a PBIX,
-  PBIT, or `.abf`. The name is case-insensitive. Add it in Power BI Desktop's
-  TMDL view, Tabular Editor, or the TMDL file; these tools and deployment pipelines
-  carry annotations along, and a rename carries the annotation with the object.
-  ripbi never writes it.
-- **Write the reason.** An empty value (`annotation ripbi_keep =`) still keeps the
-  object, but the next reader will not know why.
-- **Output.** Kept objects are not listed by `scan`. `--json` counts them in
-  `summary.kept`. `ripbi deps --impact` shows the annotation's reason in a `Kept`
-  section, so "why is this alive?" answers with the reason (see
-  [deps.md](../deps.md)).
+In this example, the scan keeps `[Excel Margin %]`, both measures named in its
+formula, and the columns those measures use. The reason stays with the measure
+when you rename it. Even an empty annotation keeps the object, so give the next
+person a reason they can check.
 
-Prefer the annotation over a `[scan].ignore` pattern for an intentionally unused
-object: the reason sits beside the object, it survives renames, and it keeps the
-object's inputs alive where an ignore pattern would leave them reported as dead.
-`[scan].ignore` remains the tool for findings you want silenced without a model
-edit, such as whole families of generated objects.
+You can annotate tables, columns, measures, hierarchies, calculation items,
+relationships, shared expressions, and functions. A kept table keeps its
+members. A kept relationship keeps its key columns, even when inactive.
+Its endpoint tables follow the usual table usage rules.
+
+Add the annotation in Power BI Desktop's TMDL view, in Tabular Editor, or
+directly in the TMDL file. ripbi reads annotation names case-insensitively
+from TMDL, `model.bim`, PBIX, PBIT, and ABF models.
+
+To verify a keep, check `summary.kept` in the [scan JSON](json.md). To see the
+reason and the objects that depend on the field, run
+[`ripbi deps --impact`](../deps.md) for that object.
+
+For a family of findings you just want to hide, use [`[scan].ignore`](../config.md).
+An ignore pattern suppresses matching findings. An annotation also keeps the
+inputs the object needs.

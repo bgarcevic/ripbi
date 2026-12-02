@@ -1,21 +1,20 @@
 # AGENTS.md
 
-`ripbi` is a high-performance static analysis tool, linter, and tree-shaker for Microsoft
-Power BI semantic models and DAX, written in Rust. Power BI models accumulate bloat —
-unused measures, orphaned columns, dead Power Query partitions — that Microsoft's TOM/XMLA
-tooling cannot detect because it is report-agnostic. `ripbi` ingests both model schemas and
-report visual bindings, then isolates dead code via graph reachability.
+ripbi is a Rust tool for finding unused objects and broken references in Power BI
+models and reports. To understand why a measure appears in a scan, start with the
+reports supplied to it. A visual can reference the measure directly, or it can
+reference another measure that uses it.
 
-**Pipeline:** ingest (`.pbix`/`.pbit`, `.abf`, `.pbip`, PBIR, TMDL/`model.bim`) → normalize into a
-unified `TabularDatabase` + `ReportModel` AST → tokenize DAX for references → build a DAG
-with `petgraph` → BFS reachability from report roots → report unreachable objects.
-
-Runs natively in terminals and headless CI/CD (GitHub Actions, Azure DevOps).
+The parsers read model metadata and report definitions into `TabularDatabase`
+and `ReportModel`. The analysis indexes references such as DAX expressions and
+visual fields in a `petgraph` graph. Starting from the report roots, it follows
+those references and identifies objects the scan cannot reach. The CLI, desktop
+app, and CI integrations share this analysis.
 
 ## Docs hierarchy
 
-`AGENTS.md` (you are here) → per-crate `CONTEXT.MD` → specific process/skill docs.
-Always route through the table below; each `CONTEXT.MD` routes further down.
+Start with the task in the table below. Read the corresponding crate's
+`CONTEXT.MD` or guide, then follow its links for implementation details.
 
 ## Routing
 

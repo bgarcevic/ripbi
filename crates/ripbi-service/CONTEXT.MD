@@ -1,29 +1,30 @@
 # ripbi-service — CONTEXT
 
-The Power BI / Fabric REST client behind `ripbi fetch`. It signs in, finds a semantic
-model's downstream reports, forecasts which ones the caller may read, and downloads
-item definitions. User-facing contract: [../ripbi-cli/docs/fetch.md](../ripbi-cli/docs/fetch.md).
+When a tenant fetch finds a report but cannot download its definition, trace
+three steps here: sign-in (`auth.rs`), the downstream and access checks
+(`downstream.rs`), and the definition request (`service.rs`). The desktop
+and CLI use `ripbi-app::fetch` to coordinate these operations.
+See the [fetch guide](../ripbi-cli/docs/fetch.md) for what the user sees.
 
 ## Rules
 
-- **The only crate that talks to the tenant.** `ripbi-core` stays offline; the CLI
-  decides and prints, and calls this crate for everything on the network.
-- Same discipline as `ripbi-core`: never prints, never exits; typed
-  `Result<T, ripbi_service::Error>`. `#![forbid(unsafe_code)]`.
-- **Secrets never leak.** Tokens and client secrets live in `auth::Secret` (redacted
-  `Debug`); `http::Request`'s `Debug` redacts the `Authorization` header and the body;
-  error messages name the endpoint, the status, and the API's error code, never a
-  token or a response body. A bearer token is only sent to the configured endpoints
-  and `*.fabric.microsoft.com`, `*.powerbi.com`, `*.analysis.windows.net` over HTTPS
-  (`Service::trusted`) — the `getDefinition` `Location` header is followed only there —
-  and the transport never follows redirects.
-- **Parse loosely** (coding standard 3): every response field defaults, unknown fields
-  are ignored, and type strings stay strings (`Item::is_report`,
-  `Item::is_semantic_model` accept `Model`, `SemanticModel`, `Dataset`). The relations
-  API is beta and already differs from its docs.
-- Two seams: `http::Transport` (the real one is `ureq` with statuses returned, not
-  raised) and `http::Clock` (polling and backoff). Tests replace both — no test touches
-  the network or sleeps.
+- This crate owns communication with the tenant. It returns typed
+  `Result<T, ripbi_service::Error>` values. The front end prints messages
+  and sets the process exit code. The crate forbids unsafe code.
+- Keep credentials in `auth::Secret`. Its debug representation is redacted.
+  `http::Request` also redacts the authorization header and body. Errors may
+  include the endpoint, HTTP status, and API error code. Omit response bodies
+  and tokens from them.
+- Use `Service::trusted` before sending a bearer token, including when polling
+  a `getDefinition` location. It permits the configured endpoints' hosts and
+  HTTPS hosts under `*.fabric.microsoft.com`, `*.powerbi.com`, and
+  `*.analysis.windows.net`. The transport disables automatic redirects.
+- Keep parsing tolerant of changing responses. Missing fields take defaults,
+  unknown fields are ignored, and item types stay strings. Use
+  `Item::is_report` and `Item::is_semantic_model` to interpret them.
+- Inject `http::Transport` and `http::Clock` in tests. A scripted transport
+  supplies responses and a fake clock advances polling and backoff. Production
+  uses `ureq` and receives HTTP errors as status codes.
 
 ## Layout
 
@@ -31,6 +32,7 @@ item definitions. User-facing contract: [../ripbi-cli/docs/fetch.md](../ripbi-cl
 |---|---|
 | `api.rs` | Response shapes: `Workspace`, `Item`, `Relation(s)`, `PbiReport`, `App`, `Definition`/`Part` (`Part::decode` → bytes), operation state, error bodies (`errorCode` / `error.code`), `is_guid` |
 | `auth.rs` | `Audience` (Fabric vs Power BI token audiences), `TokenSource` with `AzureCli` (`az account get-access-token`; `az.cmd` on Windows), `StaticTokens` (env), `ServicePrincipal` (client credentials via the transport); `tenant_of` reads the JWT `tid` claim for provenance only |
+| `desktop_auth` | Desktop browser sign-in with the Power BI Desktop public client ID, a loopback redirect, and PKCE. The session holds delegated tokens in memory and supplies them to the same Fabric and Power BI calls used by the CLI. Enabled by the desktop package. |
 | `http.rs` | `Transport`/`UreqTransport`, `Request`/`Response`, `Clock`/`SystemClock`, URL helpers (`host_of`, `endpoint_of`, `form_encode`) |
 | `service.rs` | `Service`: cached tokens per audience, trusted-host check, `429`/`503` retry honouring `Retry-After`, `continuationUri` paging, the list calls, `relations` (`?beta=true`, pages merged), `start_definition` / `poll_definition` (202 + `Location`, `/result` on success), and `fetch_definitions` — fire every export (up to `max_in_flight`), then poll all together so the per-operation waits overlap |
 | `downstream.rs` | `discover`: downstream relations → workspace reports bound **directly** to the model, org-app copies split off (absent from the workspace's report listing, else matched through the org-app listings), everything else as `other_items`; `Access` forecast from two workspace lists (any role / `Admin,Member,Contributor`). `verify` diffs against every workspace's Power BI report listing (`datasetId`). `model_of_report` resolves a report link upstream |
@@ -40,16 +42,12 @@ item definitions. User-facing contract: [../ripbi-cli/docs/fetch.md](../ripbi-cl
 
 ## What the tenant taught us
 
-Recorded in the module docs and tests; the short version:
+These observations come from the responses used in the test fixtures.
 
-- Downstream crosses workspaces, includes the root item, and does **not** hide reports
-  the caller cannot read. Without `?beta=true` it answers `400`.
-- Every app-published report appears twice (workspace report + app copy, same name and
-  workspace id). The copy always `404`s on `getDefinition`.
-- `getDefinition` answers `404`, never `403`, for a Viewer, for no access, and for an
-  app copy. Roles predict it exactly.
-- `getDefinition` is `202` + `Location` on a regional host + `Retry-After: 20`; poll,
-  then `GET {Location}/result`. The `20` is the same for every item, so the first poll
-  goes at 1 s and the wait doubles up to it. Parts are `InlineBase64`.
-- The Power BI `Export` API (`.pbix`) refuses service principals even as Contributor; it
-  is not a fallback.
+| If you see… | Check… |
+|---|---|
+| A downstream item the caller cannot open | Discovery includes the root item and reports across workspaces. Access is checked separately. The relations request needs `?beta=true`. |
+| Two reports with the same name and workspace ID | Publishing an app can return the workspace report and its app copy. Fetch the workspace report. The app copy returned 404 in the recorded responses. |
+| A 404 from `getDefinition` | Viewers, users without access, and app copies all returned 404. Use workspace roles and report origin to interpret the response. |
+| A 202 with a regional `Location` and `Retry-After` | Poll the trusted location and retrieve `{Location}/result` on success. Recorded exports returned a 20-second interval. The first poll runs after one second and backs off up to the interval. Definition parts use `InlineBase64`. |
+| A service principal that can read definitions but cannot export a PBIX | The Power BI `Export` API refused the service principal even with Contributor access. The fetch pipeline uses item definitions. |

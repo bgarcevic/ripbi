@@ -1,38 +1,60 @@
 # Supported inputs
 
-ripbi reads Power BI files from disk. It never connects to a workspace, opens
-Power BI Desktop, or reads row data.
+For a first scan, point ripbi at a Power BI project (`.pbip`) or a `.pbix`
+that contains both its model and its report. If the files are separate, use
+`--model` to choose the model and `--report` to add reports that use it.
 
-| Input | Model | Reports |
-|---|---|---|
-| PBIP project (`.pbip`, or its folder) | the TMDL `.SemanticModel` | the PBIR `.Report` folders |
-| `.SemanticModel` folder, or its `definition/` | TMDL | paired from siblings or `--report` |
-| `.Report` folder | paired through its `definition.pbir` | PBIR, including the phone layout |
-| `model.bim` (TMSL) | yes | none: pass `--report` |
-| `.pbit` template | yes | yes |
-| `.pbix` file | yes, decoded from the compressed `DataModel` (metadata only) | yes |
-| thin `.pbix` (live connection) | none: pass `--model`, or keep one model beside it | yes |
-| `.abf` backup | yes | none: pass `--report` |
+| What you have | What ripbi can read |
+|---|---|
+| A PBIP project file or project folder | The project's semantic model and report definitions |
+| A `.SemanticModel` folder or its `definition/` folder | The TMDL model. Supply reports explicitly or use report discovery. |
+| A `.Report` folder | Report fields and visuals, including the phone layout, paired with the local model |
+| A `model.bim` file or an Analysis Services backup (`.abf`) | The model. Supply the reports that use it. |
+| A Power BI template (`.pbit`) | The model schema and report definition |
+| A `.pbix` with an embedded model | The report and the model metadata in its compressed `DataModel` |
+| A thin `.pbix` with a live connection | The report. Supply its model with `--model` or keep a single local model beside it. |
 
-PBIX and `.abf` models also carry storage sizes, so a scan of one says what the
-unused objects cost. A PBIP or TMDL model can borrow sizes from a backup, a PBIX,
-or a VertiPaq Analyzer `.vpax`: see [Storage sizes](scan/storage.md).
+Local scans read definitions and metadata from disk. To download definitions
+from a workspace first, use [`ripbi fetch`](fetch.md). For storage sizes, use
+a PBIX with an embedded model or an ABF backup. A PBIP or TMDL model can
+also [borrow sizes from a backup, PBIX, or VertiPaq Analyzer export](scan/storage.md).
 
 ## How reports find their model
 
-A report pairs with a model by the path its `definition.pbir` names, then by the
-PBIP naming convention (`X.Report` beside `X.SemanticModel`), then by the dataset
-name of a live connection. When several models share a folder, `--model` picks one
-and the scan walks the folder for the reports bound to it. The full rules are in
-[inputs and pairing](scan/overview.md#inputs-and-pairing).
+If you have one model and several reports in a repository, give ripbi the
+model and a folder to search. For example, from a clone of the ripbi repository:
+
+```sh
+ripbi scan --model "samples/AdventureWorks Sales.SemanticModel" --report samples/ --verbose
+```
+
+The search checks each report's saved model path, the project naming
+convention (such as `Sales.Report` beside `Sales.SemanticModel`), and the
+dataset name in a live connection. `--verbose` lists which reports matched
+and which were skipped. When you start from a report instead, ripbi looks for
+a matching or sole sibling model before consulting the report's saved
+reference. See [inputs and pairing](scan/overview.md#inputs-and-pairing)
+for the full lookup order.
+
+## Include other consumers
+
+- **Excel workbooks.** Pass an `.xlsx` or `.xlsm` explicitly with `--report`
+  when its PivotTables or queries use your model. Folder discovery skips
+  workbooks. ripbi attributes every OLAP connection in each supplied workbook
+  to the selected model, so check which models a workbook connects to.
+- **Paginated reports.** Scan a local `.rdl` on its own to check report
+  declarations. To include its model queries, pass it with `--model` and
+  `--report`. See [paginated reports](scan/overview.md#paginated-reports).
+- **Fabric apps.** Pass an app folder containing `fabric.yaml` as a report
+  source. ripbi examines the fields named in its JavaScript and TypeScript.
+  Folder discovery also includes apps that it can match to the selected model.
 
 ## When a file has something ripbi does not know
 
-Power BI formats change between releases. ripbi never fails because of an unknown
-property or object: it skips it and prints a *skip notice* on stderr, grouped under
-one header. A skip that could hide a reference is reported, never silent, because
-it could make a used object look unused. Pass `--strict` to turn any skip notice
-into exit code `2`, which suits CI.
+Read the scan's *skip notices*. They tell you where ripbi encountered a part
+of the input it could not interpret. An unread reference can affect a finding.
+With `--strict`, a skip notice gives the scan exit code `2`, so CI can flag
+incomplete scans.
 
-[Source formats and drift policy](formats.md) documents each parser, the TMDL and
-PBIR shapes it reads, and the full list of properties skipped on purpose.
+The [source formats guide](formats.md) explains the formats and what each
+parser can read.

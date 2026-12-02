@@ -1,22 +1,20 @@
 # `ripbi deps`: explore dependencies
 
-Use `deps` after a scan to see what an object depends on and what would be
-affected if it changed. These examples run from the root of a clone of this
-repository and use the committed AdventureWorks model:
+Before changing a measure, you may need to answer two questions. Which
+columns and measures does it read? Which other objects and report visuals
+use its result? `ripbi deps` shows both in one view.
+
+Try this from the repository root:
 
 ```sh
 ripbi deps "'Sales'[Sales]" --model "samples/AdventureWorks Sales.SemanticModel"
-ripbi deps "'Sales'[Sales]" --model "samples/AdventureWorks Sales.SemanticModel" --impact --depth 1
-ripbi deps --model "samples/AdventureWorks Sales.SemanticModel" --table Sales
 ```
 
-The default view shows dependencies above impact. Dependencies are what the
-object uses; impact is what uses it, including report bindings when reports
-are connected. `--model` also works without reports for model-only exploration.
-An empty impact is a valid result, not an error.
-
-The rest of this page is the detailed reference for lookup, filters, output
-formats, and exit codes.
+Read **Dependencies** for the inputs to `'Sales'[Sales]` and **Impact** for
+the objects that depend on it. Add `--impact --depth 1` to see only its
+immediate consumers. Use `--table Sales` in place of the measure name to
+explore a whole table. A model alone is enough for its internal dependencies.
+Include its reports to see where fields appear in visuals.
 
 <!-- Maintainers: deps.rs and deps/render.rs implement this contract. -->
 
@@ -32,24 +30,21 @@ ripbi deps [OBJECT] --model PATH [--report PATH]... [flags]
 ripbi deps [OBJECT] --queries-from LOG [flags]
 ```
 
-`OBJECT` is the only positional operand — the one deliberate exception to the
-flags-over-positionals preference, because `deps` has one natural subject. A filesystem
-path is never inferred from it: model and report inputs arrive only through `--model`
-and `--report`.
+Pass the object name as the argument. Use `--model` and `--report` for file paths.
 
 ## Model and report inputs
 
-The target ladder is scan's: `--model PATH` first, else the `ripbi.toml` `target`, else
-derivation from the `--report` anchors alone (every anchor must pair with the same
-model), else current-directory discovery (one candidate announced, several prompt with
-the picker on a TTY stdin, none is an error). `--report PATH` (repeatable) adds
-reports as binding sources the same way scan takes them, search folders included; a
-`.pbip` value expands to its project's reports.
+ripbi looks for the model in this order:
 
-One deliberate difference from scan: **a model with no reports is valid**. There is no
-zero-connected-report refusal and no `--allow-no-reports` — liveness is not the
-question here, and the intra-model dependency graph is fully explorable without any
-report. The header says so: `X.SemanticModel · no reports`.
+1. The path in `--model`.
+2. The `target` in `ripbi.toml`.
+3. The model paired with the `--report` inputs. All reports must point to the same model.
+4. A project in the current directory. With several candidates, an interactive terminal offers a picker.
+
+Repeat `--report` to include multiple reports. It accepts report search directories
+under the same [pairing rules as scan](scan/overview.md#inputs-and-pairing). A
+`.pbip` adds the reports from that project. If there are no reports, you can
+still explore the model. The header will read `X.SemanticModel · no reports`.
 
 ## Streams
 
@@ -104,15 +99,13 @@ hint: object names are case-insensitive; quote the table: 'Table'[Name]
 
 ## Direction
 
-`--dependencies` shows what the object relies on; `--impact` shows what relies on it.
-Neither flag — or both — shows the default view with both sections. Impact splits into
-`Model` (consuming model objects), `Reports` (the bindings riding on the impact
-slice), and `Kept` (the objects on the impact slice a `ripbi_keep` model annotation
-keeps, issue #151); an impact with none of them prints `└─ nothing` and still exits
-`0`.
-
-`Queried` follows `Kept` when a workspace-monitoring query log is in play (see
-[Logged queries](#logged-queries)).
+Choose `--dependencies` to follow an object back to its inputs or `--impact`
+to follow it forward to its consumers. The default shows both. The **Model**
+section names other model objects, and **Reports** takes you to the report
+bindings that use them. **Kept** gives reasons recorded with `ripbi_keep`.
+If you supplied a query log, **Queried** shows observed use. See
+[Logged queries](#logged-queries). An empty impact prints `└─ nothing`
+and exits `0`.
 
 `Kept` answers "why is this alive?" when no report is the reason. Each kept object
 prints the annotation's reason — prefixed with the object unless it is the one asked
@@ -141,7 +134,7 @@ workspace monitoring's `SemanticModelLogs` `QueryEnd` events — the formats, th
 to export them, and the resolution rules are in
 [Logged queries](scan/queries.md). Each object on the impact
 slice that a logged query names directly gets a `Queried` line: how many queries, by
-how many distinct users (never who), the last day seen, the client applications, and
+how many distinct users, the last day seen, the client applications, and
 how many distinct reports the queries came from.
 
 ```text
@@ -175,14 +168,15 @@ kind (repeatable). Both together intersect: the members of the table with the ki
 Selectors choose where exploration starts — they never restrict what traversal reaches,
 so a `Sales` root may reach `'Exchange Rates'[Rate]`. An unknown `--type` lists the
 vocabulary (`table`, `column`, `measure`, `hierarchy`, `partition`, `relationship`,
-`role`, `calculation_item`, `expression`, `function`, `report_measure`, `bookmark`);
-`bookmark` selects fully stale bookmarks only; a selector
-matching nothing is an error.
+`role`, `calculation_item`, `expression`, `function`, `report_measure`, `bookmark`,
+`rdl_field`, `rdl_dataset`, `rdl_source`, `rdl_parameter`).
+`bookmark` selects fully stale bookmarks. If a selector matches nothing,
+ripbi reports an error.
 
 ## Filters
 
-Traversal always runs at full depth; the filters restrict which results are included,
-keeping exactly the branches that lead to a match:
+ripbi follows the dependencies within your chosen depth, then keeps the branches
+that lead to a match.
 
 - `--consumer TYPE` keeps downstream usages by that kind of consumer. `visual` hands
   the view to the report bindings (the Model section steps aside); a model kind prunes

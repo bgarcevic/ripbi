@@ -1,9 +1,13 @@
 # ripbi scan action
 
-Find the measures, columns, and tables no Power BI report uses, and fail the pull
-requests that add new ones. [ripbi](https://github.com/bgarcevic/ripbi) reads PBIP,
-PBIR, TMDL, `model.bim`, `.pbix`, `.pbit`, and `.abf` projects straight from the
-repository; nothing connects to Power BI.
+Check whether a pull request leaves Power BI measures, columns, or tables
+unused by the reports in your repository. By default, the action compares the
+pull request with its base branch. Existing findings can stay on the cleanup
+list while reviewers focus on what this change introduces.
+
+Save this workflow as `.github/workflows/ripbi.yml`. If your repository has
+several Power BI projects, add `with: { path: "Sales.pbip" }` to the action
+step, using your own project path.
 
 ```yaml
 name: ripbi
@@ -11,8 +15,7 @@ on: pull_request
 
 permissions:
   contents: read
-  security-events: write # inline annotations through code scanning
-  pull-requests: write   # only for comment: true
+  security-events: write # upload findings to code scanning
 
 jobs:
   scan:
@@ -22,70 +25,71 @@ jobs:
       - uses: bgarcevic/ripbi-action@v1
 ```
 
-On a pull request, the action checks out the base branch beside the repository and
-compares the two scans, so the check fails only on findings the pull request
-introduces. Findings that already exist on the base branch stay tracked in code
-scanning but never fail the check. The default one-commit-deep checkout is enough:
-the action fetches the base branch itself.
+Open the run's **Summary** to see the counts and findings. When code scanning
+is available, GitHub can also annotate changes in the pull request. To post
+the summary as a comment, set `comment: true` on the action and add
+`pull-requests: write` to the workflow permissions. Later runs update the same
+comment.
 
-Each run:
-
-1. installs a checksum-verified ripbi release;
-2. runs `rib scan`, with `--compare-root` against the compared ref;
-3. writes the counts and findings to the job summary;
-4. uploads SARIF to code scanning, which annotates the pull request's files;
-5. optionally posts one pull request comment, updated in place on later runs;
-6. fails the step as `fail-on` says.
+The action installs a checksum-verified [ripbi](https://github.com/bgarcevic/ripbi)
+release and scans local files, including PBIP, PBIR, TMDL, `model.bim`, PBIX,
+PBIT, and ABF inputs. To compare a pull request, it fetches the base branch
+and scans it in a separate checkout with `--compare-root`. The default shallow
+checkout works. The job reports the results before applying the `fail-on` rule.
 
 ## Inputs
 
-| Input | Default | Meaning |
+| Input | Default | When to use it |
 |---|---|---|
-| `path` | discovery | What to scan: a `.pbip`, `.pbix`, project folder, `.SemanticModel`, or `.Report`. Empty discovers one project in the repository root |
-| `compare` | `base` on `pull_request`, else `none` | `base` (the pull request's base branch), `none`, or any git ref, e.g. the last release tag |
-| `fail-on` | `new` with a comparison, else `any` | `new`: findings the change adds. `any`: every finding, existing ones included. `never`: report only |
-| `version` | `latest` | The ripbi release to install, e.g. `0.8.0` |
-| `upload-sarif` | `auto` | `auto` uploads and carries on when the job lacks `security-events: write` or code scanning is off; `true` fails the step instead; `false` skips it |
-| `comment` | `false` | `true` posts the summary as a pull request comment (needs `pull-requests: write`; skipped with a warning on forks, whose token is read-only) |
-| `args` | | Extra `rib scan` flags, split on whitespace, e.g. `--type measure --strict` |
-| `binary` | | A folder holding a ripbi binary to use instead of downloading a release |
-| `github-token` | `github.token` | Used for the release lookup and the comment |
+| `path` | Discover a project in the repository root | Choose a `.pbip`, `.pbix`, project folder, `.SemanticModel`, or `.Report`. |
+| `compare` | `base` on a pull request, otherwise `none` | Compare with the PR base, a branch, or a release tag. Use `none` for a standalone scan. |
+| `fail-on` | `new` with a comparison, otherwise `any` | Use `new` for findings the change adds, `any` to include existing findings, or `never` to report without failing on findings. |
+| `version` | `latest` | Pin the ripbi CLI version installed by the action, for example `0.8.0`. |
+| `upload-sarif` | `auto` | `auto` attempts to upload to code scanning and continues if the upload fails. Use `true` to require the upload or `false` to skip it. |
+| `comment` | `false` | Set to `true` for one updatable PR comment. The action skips the comment with a warning on forks with a read-only token. |
+| `args` | Empty | Pass extra scan flags, for example `--type measure --strict`. Arguments split on whitespace. |
+| `binary` | Empty | Supply the folder containing a ripbi binary to use for this scan. |
+| `github-token` | `github.token` | Supply a token for the release lookup and PR comment. |
 
-An error that stops the scan itself (a bad `path`, a model that cannot be read, or
-skip notices under `--strict`) always fails the step.
+A scan error still fails the step with `fail-on: never`. Examples include a
+missing model file and a parser notice when you set `--strict`.
 
 ## Outputs
 
+Give the action step an `id`, such as `scan`, to use its outputs in later
+steps. For example, `${{ steps.scan.outputs.new-findings }}` gives the count.
+
 | Output | Meaning |
 |---|---|
-| `new-findings` | The findings the scan reports: under a comparison, only the new ones |
-| `fixed-findings` | Findings of the compared ref that are gone; `0` without a comparison |
-| `sarif-file` | The SARIF log's path |
+| `new-findings` | Findings reported in this run. With a comparison, this counts new findings. |
+| `fixed-findings` | Findings present in the comparison checkout that have since been resolved. A standalone scan returns `0`. |
+| `sarif-file` | Path to the SARIF log for this run. |
 
 ## Keeping an object on purpose
 
-An object that is unused on purpose, such as a measure only an Excel pivot reads, gets a
-`ripbi_keep` annotation in the model with the reason as its value:
+If a measure appears unused but an external Excel PivotTable needs it, record
+that reason in the model. The annotation keeps the measure and its dependencies.
 
 ```tmdl
 measure 'Budget Variance' = [Budget] - [Actual]
     annotation ripbi_keep = Used by the Finance Excel pivot (FIN-231)
 ```
 
-`[scan].ignore` patterns in a `ripbi.toml` also work. See
-[Keeping objects on purpose](https://bgarcevic.github.io/ripbi/scan/keep.html).
+To hide findings that match an object-name pattern, use `[scan].ignore` in
+`ripbi.toml`. See [Keeping objects on purpose](https://bgarcevic.github.io/ripbi/scan/keep.html).
 
 ## Versions
 
-`@v1` follows the latest release of this action and never changes its inputs or
-outputs incompatibly. `@v1.0.0` and later tags never move, for a workflow that
-pins one exact version. Either way, the action installs the `version` input's
-ripbi release, `latest` by default.
+`@v1` follows compatible action releases. Pin an exact tag such as `@v1.0.0`
+to keep the workflow on that action version. Use the separate `version` input
+to pin the CLI that the action runs.
 
 ## Several models
 
-Run the action once per model, with a distinct `path` each. Each run uploads its SARIF
-under its own code scanning category and keeps its own comment.
+Run one action step per model with a different `path` for each step. Each
+model gets its own code scanning category and PR comment when comments are
+enabled.
 
-This action is developed in [bgarcevic/ripbi](https://github.com/bgarcevic/ripbi/tree/main/ci/github-action)
-and mirrored here on every ripbi release. File issues there.
+Development and [issue tracking](https://github.com/bgarcevic/ripbi/issues)
+live in the ripbi repository. The action is mirrored to `bgarcevic/ripbi-action`
+on each ripbi release.

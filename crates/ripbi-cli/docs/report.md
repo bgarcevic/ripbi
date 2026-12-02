@@ -1,22 +1,21 @@
 # `ripbi report`: inspect report bindings
 
-Use `report` when you want to check what ripbi read from a report: its pages,
-visuals, filters, and model fields. This is useful when a scan finding looks
-surprising. These examples run from the root of a clone of this repository:
+Use `ripbi report` to check what ripbi could read from your report. If a
+measure appears unused, look up its report bindings, the places where a visual,
+sort, or filter refers to a model field.
+
+From the repository root, try these two views of the same sample:
 
 ```sh
-ripbi report "samples/AdventureWorks Sales.pbip"
 ripbi report "samples/AdventureWorks Sales.pbip" --visuals
-ripbi report "samples/AdventureWorks Sales.pbip" --used
+ripbi report "samples/AdventureWorks Sales.pbip" --fields --match "'Sales'[Sales]"
 ```
 
-The default tree shows each visual's bindings. `--visuals` gives one row per
-visual; `--used` lists the model objects the report keeps alive. The command
-is informational: a produced inventory exits `0`, even if it lists unresolved
-bindings. Add `--broken` to the report command to focus on those bindings.
-
-The rest of this page is the detailed reference for inputs, filters, output
-formats, and exit codes.
+The first lists the visuals on each page. The second shows where each
+reference to `'Sales'[Sales]` was found. Omit the view flags to see the whole
+report tree, or use `--used` to list the model objects the report keeps alive.
+If a reference points to a missing field, `--broken` shows its location.
+A successful inventory exits `0` even when it contains unresolved references.
 
 <!-- Maintainers: src/report.rs and src/report/render.rs implement this contract. -->
 
@@ -26,26 +25,22 @@ formats, and exit codes.
 ripbi report [PATH] [flags]
 ```
 
-`PATH` resolves exactly as `scan` resolves it: a `.pbip` file, a project folder, a
-`.SemanticModel` item folder, or a `.Report` item folder (which pairs with its model by
-stem sibling, sole model sibling, its `definition.pbir` path, or — for a `byConnection`
-reference — the dataset name, when exactly one sibling model's stem or display name
-carries it; a `.pbip` with no model of its own pairs through its report the same way). `--model` names the model directly (a `.SemanticModel` folder, its
-`definition/` folder, a folder holding `model.tmdl`, or the project's `.pbip`), with
-`--report` adding report roots and plain folders searched recursively as in `scan`.
-`--report` alone (no PATH, no `--model`) derives the model from the named reports'
-pairing and inventories exactly those reports. Without any of these — and without
-`target`/`reports` in `ripbi.toml` — the command discovers projects in the current
-directory with the same picker rules. The `ripbi.toml` `target` and `reports` keys work
-here exactly as in `scan`.
+For a project, pass its `.pbip` file or directory. For a single report, pass
+the `.Report` folder. ripbi uses the [same pairing rules as
+scan](scan/overview.md#inputs-and-pairing) to find its model, including
+models referenced by thin reports.
 
-When no model pairs at all — the shared-dataset case, a thin report whose dataset
-lives only in the workspace — the command refuses with exit `2` and a hint.
-`--allow-no-model` opts into inventorying the report alone: pages, visuals, filters,
-and written references, with no unresolved claims (nothing to resolve against) and no
-`--used`. `--broken` is refused the same way. A mistyped path stays an error even
-under the flag — it rescues a missing model, never a wrong path. The JSON `target`
-reads `(no semantic model)` in that mode.
+Use `--model` to choose a model explicitly. Repeat `--report` to add report
+items or directories to search for connected reports. With `--report` alone,
+ripbi checks exactly those reports and finds their model. With no paths,
+ripbi uses `target` and `reports` from `ripbi.toml` or discovers a project in
+the current directory.
+
+If your report connects to a model you only have in the service, use
+`--allow-no-model` to inspect its pages, visuals, filters, and field names as
+written. Matching references and calculating usage both require the model, so
+`--broken` and `--used` are unavailable in this mode. JSON shows
+`(no semantic model)` as the target. An incorrect input path still exits `2`.
 
 ## Streams
 
@@ -82,7 +77,9 @@ reads `(no semantic model)` in that mode.
 | `--fields` | List every binding: one row per field reference |
 | `--used` | List every model object the report keeps alive |
 | `--page <GLOB>` | Only pages matching a name or display-name glob |
-| `--visual <GLOB>` | Only visuals matching a visual-name glob; repeatable |
+| `--visual <GLOB>` | Match a visual name or type. Repeat to include multiple patterns. |
+| `--site <GLOB>` | Match where a reference occurs, such as a filter, field well or sort. |
+| `--kind <GLOB>` | Match a binding kind, or an object kind in the `--used` view. |
 | `--match <GLOB>` | Only references matching a target glob; repeatable |
 | `--broken` | Only broken visual bindings (unresolved references) |
 | `--allow-no-model` | Inventory the reports even when no semantic model pairs with them, instead of refusing (exit 2). Bindings are listed as written; `--used` and `--broken` are refused |

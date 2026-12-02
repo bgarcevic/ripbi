@@ -12,7 +12,8 @@ use eframe::egui;
 use ripbi_app::ScanError;
 use ripbi_app::fetch::{self, AuthMode, FetchOutcome, FetchRequest, Observer, ReportStatus};
 use ripbi_service::Service;
-use ripbi_service::downstream::{Access, Downstream, Verification};
+use ripbi_service::desktop_auth::Session;
+use ripbi_service::downstream::{Access, Downstream, ModelRef, ReportRef, Verification};
 use ripbi_service::http::UreqTransport;
 
 use crate::analysis::{self, Analysis};
@@ -28,7 +29,9 @@ pub struct Form {
     pub model: String,
     /// The folder the project folder goes into.
     pub parent: Option<PathBuf>,
-    pub auth: AuthMode,
+    /// An explicitly selected alternative to interactive browser sign-in.
+    pub auth: Option<AuthMode>,
+    pub session: Option<Session>,
     pub verify: bool,
     pub force: bool,
 }
@@ -40,10 +43,17 @@ impl Default for Form {
             workspace: String::new(),
             model: String::new(),
             parent: default_parent(),
-            auth: AuthMode::Auto,
+            auth: None,
+            session: None,
             verify: false,
             force: false,
         }
+    }
+}
+
+impl Form {
+    pub fn can_request(&self) -> bool {
+        self.session.is_some() || self.auth.is_some()
     }
 }
 
@@ -62,10 +72,70 @@ pub enum Tone {
     Bad,
 }
 
+/// The model and report definitions the user reviewed before starting a fetch.
+#[derive(Clone)]
+pub struct Preview {
+    pub model: ModelRef,
+    pub model_access: Access,
+    pub reports: Vec<ReportRef>,
+    pub notes: Vec<String>,
+    tenant: Option<String>,
+    form: Form,
+}
+
+impl Preview {
+    /// Destination and overwrite policy affect writing the project, not discovery.
+    pub fn matches(&self, form: &Form) -> bool {
+        let same_session = match (&self.form.session, &form.session) {
+            (Some(reviewed), Some(current)) => reviewed.same_session(current),
+            (None, None) => true,
+            _ => false,
+        };
+        same_session
+            && self.form.auth == form.auth
+            && self.form.verify == form.verify
+            && self.form.workspace.trim() == form.workspace.trim()
+            && self.form.model.trim() == form.model.trim()
+            && self.form.link.trim() == form.link.trim()
+    }
+
+    fn same_scope(&self, other: &Self) -> bool {
+        if self.tenant != other.tenant
+            || self.model != other.model
+            || self.model_access != other.model_access
+            || self.reports.len() != other.reports.len()
+        {
+            return false;
+        }
+        let by_id: BTreeMap<_, _> = self
+            .reports
+            .iter()
+            .map(|r| ((&r.workspace_id, &r.id), r))
+            .collect();
+        other
+            .reports
+            .iter()
+            .all(|r| by_id.get(&(&r.workspace_id, &r.id)) == Some(&r))
+    }
+}
+
+pub(super) fn service(form: &Form) -> Result<Service, String> {
+    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let tokens: Box<dyn ripbi_service::auth::TokenSource> = match (&form.session, form.auth) {
+        (Some(session), _) => Box::new(session.clone()),
+        (None, Some(mode)) => fetch::token_source(mode, &env).map_err(|error| error.to_string())?,
+        (None, None) => return Err("Sign in with Microsoft to access your tenant.".into()),
+    };
+    Ok(Service::new(
+        Box::new(UreqTransport::new(REQUEST_TIMEOUT)),
+        tokens,
+    ))
+}
+
 /// Worker → UI.
 pub enum Event {
     Status(String),
-    Forecast(Vec<(Tone, String)>),
+    Forecast(Box<Preview>),
     /// Answer with [`Answer::Pick`].
     Pick {
         title: String,
@@ -102,7 +172,7 @@ pub struct Fetched {
 /// Runs the whole fetch and its scan; every outcome ends in [`Event::Done`].
 pub fn run(
     form: &Form,
-    dry_run: bool,
+    reviewed: Option<&Preview>,
     events: &Sender<Event>,
     answers: &Receiver<Answer>,
     ctx: &egui::Context,
@@ -111,43 +181,50 @@ pub fn run(
         events,
         answers,
         ctx,
+        form,
+        reviewed,
+        tenant: None,
     };
-    let done = fetch_and_scan(form, dry_run, &mut observer).map(Box::new);
+    let done = fetch_and_scan(&mut observer).map(Box::new);
     _ = events.send(Event::Done(done));
     ctx.request_repaint();
 }
 
-fn fetch_and_scan(
-    form: &Form,
-    dry_run: bool,
-    observer: &mut GuiObserver<'_>,
-) -> Result<Fetched, String> {
-    let parent = form
-        .parent
-        .clone()
-        .ok_or("Choose a folder to fetch into.")?;
+fn fetch_and_scan(observer: &mut GuiObserver<'_>) -> Result<Fetched, String> {
+    let form = observer.form;
+    let reviewed = observer.reviewed;
+    if reviewed.is_some_and(|preview| !preview.matches(form)) {
+        return Err("The model selection changed. Preview the reports again.".into());
+    }
+    let parent = match &form.parent {
+        Some(parent) => parent.clone(),
+        None if reviewed.is_none() => PathBuf::from("."),
+        None => return Err("Choose a folder for the downloaded project.".into()),
+    };
     let field = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+    // Resolve the reviewed model by ID even if the original input was a name,
+    // a report link, or an interactive choice.
+    let link = match reviewed {
+        Some(preview) => Some(format!(
+            "https://app.powerbi.com/groups/{}/datasets/{}",
+            preview.model.workspace_id, preview.model.id
+        )),
+        None => field(&form.link),
+    };
     let request = FetchRequest {
         cwd: parent.clone(),
-        link: field(&form.link),
-        workspace: field(&form.workspace),
-        model_name: field(&form.model),
+        workspace: link.is_none().then(|| field(&form.workspace)).flatten(),
+        model_name: link.is_none().then(|| field(&form.model)).flatten(),
+        link,
         out: None,
         verify: form.verify,
-        dry_run,
+        dry_run: reviewed.is_none(),
         allow_incomplete: false,
         force: form.force,
         interactive: true,
     };
-    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let tokens = fetch::token_source(form.auth, &env).map_err(|error| error.to_string())?;
-    let service = Service::new(Box::new(UreqTransport::new(REQUEST_TIMEOUT)), tokens);
+    let service = service(form)?;
     observer.status("Signing in…");
-    if !dry_run {
-        std::fs::create_dir_all(&parent)
-            .map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
-    }
-
     let outcome = fetch::run(&request, &service, observer).map_err(|error| error.to_string())?;
     let FetchOutcome::Written {
         root,
@@ -230,6 +307,9 @@ struct GuiObserver<'a> {
     events: &'a Sender<Event>,
     answers: &'a Receiver<Answer>,
     ctx: &'a egui::Context,
+    form: &'a Form,
+    reviewed: Option<&'a Preview>,
+    tenant: Option<String>,
 }
 
 impl GuiObserver<'_> {
@@ -245,6 +325,7 @@ impl GuiObserver<'_> {
 
 impl Observer for GuiObserver<'_> {
     fn signed_in(&mut self, auth: &str, tenant: Option<&str>) -> Result<(), ScanError> {
+        self.tenant = tenant.map(str::to_owned);
         let tenant = tenant
             .map(|tenant| format!(" (tenant {tenant})"))
             .unwrap_or_default();
@@ -271,7 +352,23 @@ impl Observer for GuiObserver<'_> {
         found: &Downstream,
         verification: Option<&Verification>,
     ) -> Result<(), ScanError> {
-        self.send(Event::Forecast(forecast_lines(found, verification)));
+        let current = Preview {
+            form: self.form.clone(),
+            model: found.model.clone(),
+            model_access: found.model_access,
+            reports: found.reports.clone(),
+            notes: forecast_notes(found, verification),
+            tenant: self.tenant.clone(),
+        };
+        let changed = self
+            .reviewed
+            .is_some_and(|reviewed| !reviewed.same_scope(&current));
+        self.send(Event::Forecast(Box::new(current)));
+        if changed {
+            return Err(ScanError::new(
+                "The downstream reports or permissions changed. Review the updated preview before fetching.",
+            ));
+        }
         Ok(())
     }
 
@@ -289,160 +386,55 @@ impl Observer for GuiObserver<'_> {
     }
 }
 
-/// The CLI's forecast block, as lines.
-fn forecast_lines(found: &Downstream, verification: Option<&Verification>) -> Vec<(Tone, String)> {
-    let mut lines = Vec::new();
-    let copies = match found.app_copies.len() {
-        0 => String::new(),
-        n => format!(" (+{} skipped)", count(n, "app copy", "app copies")),
-    };
-    lines.push((
-        Tone::Plain,
-        format!(
-            "{} · {} · {}{copies}",
-            found.model.name,
-            found.model.workspace_name,
-            count(
-                found.reports.len(),
-                "downstream report",
-                "downstream reports"
-            )
-        ),
-    ));
-    let readable: Vec<(&str, &str)> = found
-        .reports
-        .iter()
-        .filter(|report| report.access == Access::Downloadable)
-        .map(|report| (report.workspace_name.as_str(), ""))
-        .collect();
-    if !readable.is_empty() {
-        lines.push((
-            Tone::Good,
-            format!(
-                "✔ {} downloadable: {}",
-                readable.len(),
-                per_workspace(&readable)
-            ),
-        ));
-    }
-    let unreadable: Vec<(&str, &str)> = found
-        .unreadable()
-        .map(|report| {
-            let why = match report.access {
-                Access::Viewer => "viewer",
-                _ => "no access",
-            };
-            (report.workspace_name.as_str(), why)
-        })
-        .collect();
-    if !unreadable.is_empty() {
-        lines.push((
-            Tone::Bad,
-            format!(
-                "✖ {} not readable: {}",
-                unreadable.len(),
-                per_workspace(&unreadable)
-            ),
+/// Details about the discovery that are separate from the report list.
+fn forecast_notes(found: &Downstream, verification: Option<&Verification>) -> Vec<String> {
+    let mut notes = found.notes.clone();
+    if !found.app_copies.is_empty() {
+        notes.push(format!(
+            "Skipped {} published app {}.",
+            found.app_copies.len(),
+            if found.app_copies.len() == 1 {
+                "copy"
+            } else {
+                "copies"
+            }
         ));
     }
     if !found.other_items.is_empty() {
-        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut kinds = BTreeMap::new();
         for item in &found.other_items {
-            *kinds.entry(item.kind.as_str()).or_default() += 1;
+            *kinds.entry(&item.kind).or_insert(0_u32) += 1;
         }
-        let kinds: Vec<String> = kinds
+        let counts: Vec<_> = kinds
             .iter()
             .map(|(kind, n)| format!("{n} {kind}"))
             .collect();
-        lines.push((
-            Tone::Plain,
-            format!(
-                "{} not scanned: {}",
-                count(
-                    found.other_items.len(),
-                    "other downstream item",
-                    "other downstream items"
-                ),
-                kinds.join(", ")
-            ),
+        notes.push(format!(
+            "Other downstream items outside this scan: {}.",
+            counts.join(", ")
         ));
-    }
-    for note in &found.notes {
-        lines.push((Tone::Warn, note.clone()));
     }
     if let Some(verification) = verification {
         if verification.only_in_listing.is_empty() && verification.only_in_downstream.is_empty() {
-            lines.push((
-                Tone::Plain,
-                format!(
-                    "Verify: {} agree with the downstream list",
-                    count(verification.workspaces_checked, "workspace", "workspaces")
-                ),
+            notes.push(format!(
+                "Workspace listings agree with the downstream list ({} checked).",
+                verification.workspaces_checked
             ));
         }
         for item in &verification.only_in_listing {
-            lines.push((
-                Tone::Warn,
-                format!(
-                    "Verify: '{}' in '{}' is bound to the model but missing downstream; it is not fetched",
-                    item.name, item.workspace_name
-                ),
+            notes.push(format!(
+                "'{}' in '{}' appears only in its workspace listing and will be skipped.",
+                item.name, item.workspace_name
             ));
         }
         for item in &verification.only_in_downstream {
-            lines.push((
-                Tone::Warn,
-                format!(
-                    "Verify: '{}' in '{}' is downstream but missing from its workspace listing",
-                    item.name, item.workspace_name
-                ),
+            notes.push(format!(
+                "'{}' in '{}' is missing from its workspace listing.",
+                item.name, item.workspace_name
             ));
         }
     }
-    if found.model_access != Access::Downloadable {
-        lines.push((
-            Tone::Bad,
-            format!(
-                "The model cannot be downloaded: {}",
-                fetch::access_phrase(found.model_access)
-            ),
-        ));
-    } else if !unreadable.is_empty() {
-        lines.push((
-            Tone::Warn,
-            format!(
-                "Analysis will be incomplete: {} can't be read.",
-                count(unreadable.len(), "report", "reports")
-            ),
-        ));
-    }
-    lines
-}
-
-/// `Marketing (9), HR (7)` — busiest first; a reason rides along when given.
-fn per_workspace(entries: &[(&str, &str)]) -> String {
-    let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    for entry in entries {
-        *counts.entry(*entry).or_default() += 1;
-    }
-    let mut counts: Vec<_> = counts.into_iter().collect();
-    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    counts
-        .iter()
-        .map(|((workspace, why), n)| {
-            let workspace = if workspace.is_empty() {
-                "(unnamed workspace)"
-            } else {
-                workspace
-            };
-            if why.is_empty() {
-                format!("{workspace} ({n})")
-            } else {
-                format!("{workspace} ({n}, {why})")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    notes
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -453,17 +445,156 @@ fn count(n: usize, one: &str, many: &str) -> String {
 mod tests {
     use super::*;
 
+    fn preview() -> Preview {
+        let report = |id: &str| ReportRef {
+            id: id.into(),
+            name: "Sales".into(),
+            workspace_id: "west".into(),
+            workspace_name: "West".into(),
+            access: Access::Downloadable,
+            paginated: false,
+        };
+        Preview {
+            model: ModelRef {
+                id: "model".into(),
+                ..ModelRef::default()
+            },
+            model_access: Access::Downloadable,
+            reports: vec![report("one"), report("two")],
+            notes: Vec::new(),
+            tenant: None,
+            form: Form {
+                auth: Some(AuthMode::Env),
+                ..Form::default()
+            },
+        }
+    }
+
     #[test]
-    fn per_workspace_orders_by_count_then_name() {
-        let entries = [
-            ("HR", ""),
-            ("Marketing", ""),
-            ("Marketing", ""),
-            ("Finance", ""),
-        ];
-        assert_eq!(
-            per_workspace(&entries),
-            "Marketing (2), Finance (1), HR (1)"
+    fn download_checks_identity_and_access_independent_of_report_order() {
+        let reviewed = preview();
+        let mut current = reviewed.clone();
+        current.reports.reverse();
+        assert!(reviewed.same_scope(&current));
+        current.reports[0].access = Access::Viewer;
+        assert!(!reviewed.same_scope(&current));
+        current.reports[0].access = Access::Downloadable;
+        current.reports[0].id = "replacement".into();
+        assert!(!reviewed.same_scope(&current));
+    }
+
+    #[test]
+    fn updated_report_list_reaches_the_ui_before_the_worker_aborts_a_changed_fetch() {
+        let reviewed = preview();
+        let mut found = Downstream {
+            model: reviewed.model.clone(),
+            model_access: reviewed.model_access,
+            reports: reviewed.reports.clone(),
+            app_copies: Vec::new(),
+            other_items: Vec::new(),
+            relations: Vec::new(),
+            notes: Vec::new(),
+        };
+        found.reports[0].access = Access::Viewer;
+        let (send, events) = std::sync::mpsc::channel();
+        let (_send_answer, answers) = std::sync::mpsc::channel();
+        let mut observer = GuiObserver {
+            events: &send,
+            answers: &answers,
+            ctx: &egui::Context::default(),
+            form: &reviewed.form,
+            reviewed: Some(&reviewed),
+            tenant: None,
+        };
+        assert!(observer.forecast(&found, None).is_err());
+        assert!(
+            matches!(events.try_recv(), Ok(Event::Forecast(new)) if new.reports == found.reports)
         );
+    }
+
+    fn sample_tenant() -> crate::App {
+        let mut reviewed = preview();
+        reviewed.model.name = "Retail model".into();
+        reviewed.model.workspace_name = "Retail workspace".into();
+        reviewed.form.model = reviewed.model.name.clone();
+        reviewed.form.workspace = reviewed.model.workspace_name.clone();
+        reviewed.form.parent = None;
+        reviewed.reports[0].name = "Store sales".into();
+        reviewed.reports[1].name = "Returns".into();
+        reviewed.reports[1].access = Access::Viewer;
+        let mut app = crate::App {
+            source: crate::Source::Tenant,
+            form: reviewed.form.clone(),
+            ..crate::App::default()
+        };
+        app.tenant.preview = Some(Box::new(reviewed));
+        app
+    }
+
+    #[test]
+    fn tenant_review_shows_each_report_and_fetches_only_after_a_current_preview() {
+        use egui::accesskit::Role;
+        use egui_kittest::{
+            Harness,
+            kittest::{NodeT, Queryable},
+        };
+
+        let app = sample_tenant();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 560.0))
+            .build_eframe(|_| app);
+
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 560.0));
+        assert!(viewport.contains_rect(harness.get_by_label("Fetch & analyze").rect()));
+        harness.get_by_label("Store sales");
+        harness.get_by_label("Returns");
+        harness.get_by_label("Will fetch");
+        harness.get_by_label("Skipped · Viewer access");
+        harness.get_by_label("1 of 2 available to download");
+        assert!(
+            harness
+                .get_by_label("Fetch & analyze")
+                .accesskit_node()
+                .is_disabled()
+        );
+
+        harness.state_mut().form.parent = Some(PathBuf::from("sample-downloads"));
+        harness.run_ok();
+        assert!(
+            !harness
+                .get_by_label("Fetch & analyze")
+                .accesskit_node()
+                .is_disabled()
+        );
+
+        harness.get_by_label("Change selection").click();
+        harness.run_ok();
+        let model = harness.get_by_role_and_label(Role::TextInput, "Semantic model");
+        model.focus();
+        model.type_text(" revised");
+        harness.run_ok();
+        assert!(harness.query_by_label("Fetch & analyze").is_none());
+        assert!(harness.query_by_label("Store sales").is_none());
+        assert!(
+            !harness
+                .get_by_label("Preview reports")
+                .accesskit_node()
+                .is_disabled()
+        );
+        assert!(harness.state().fetch.is_none());
+    }
+
+    #[test]
+    fn changing_download_options_keeps_preview_but_changing_identity_invalidates_it() {
+        let reviewed = preview();
+        let mut form = reviewed.form.clone();
+        form.parent = None;
+        form.force = !form.force;
+        assert!(reviewed.matches(&form));
+        form.auth = Some(AuthMode::Az);
+        assert!(!reviewed.matches(&form));
+        form.auth = reviewed.form.auth;
+        form.model = "Another model".into();
+        assert!(!reviewed.matches(&form));
     }
 }

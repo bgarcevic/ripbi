@@ -1,43 +1,39 @@
 # Power Query (M) lexing and reference resolution
 
-How an M expression becomes a list of object references. A lexer plus resolution — not a
-full parser: nothing here builds a parse tree, evaluates anything, or understands M
-semantics beyond "this shape names an object". The module lives beside its DAX sibling
-(`src/m.rs`, `src/m/lexer.rs`, `src/m/refs.rs`) and exists for one reason: whether (and
-how) a Power Query mention of an object constrains deleting it (issue #39).
+Suppose a partition joins `Sales` to a staging query called `Customers` using
+`Table.NestedJoin`. Refresh needs that query. The same partition may mention a
+column in a type conversion. This tells ripbi where the column comes from,
+but a report or DAX expression must still use the column for that mention
+to matter to its usage verdict.
+
+The tokenizer in `src/m/lexer.rs` identifies names and literals.
+`src/m/refs.rs` extracts candidate references. The binder resolves them against
+model objects, and the graph decides what each reference keeps alive.
 
 ## Provenance
 
-The tokenizer follows the lexical grammar of the official Power Query specification
-([M language specification, Lexical Structure](https://learn.microsoft.com/en-us/powerquery-m/m-spec-lexical-structure)),
-with [microsoft/powerquery-parser](https://github.com/microsoft/powerquery-parser)
-(MIT) as the battle-tested reference for what the grammar means in practice. Both are
-references only — ripbi is a single static Rust binary, so the TypeScript parser is not
-a dependency, the same relationship the DAX lexer has to SQLBI's MIT lexer.
+The lexer follows the official [M lexical grammar](https://learn.microsoft.com/en-us/powerquery-m/m-spec-lexical-structure).
+Microsoft's MIT-licensed [Power Query parser](https://github.com/microsoft/powerquery-parser)
+is a reference for the implementation. ripbi runs its own Rust tokenizer.
 
-Two spec facts shaped the token set, and both are worth stating because intuition from
-other languages is wrong here:
+Two details explain why the token grammar differs from DAX. In M,
+`#"Amount {x}"` is a quoted identifier, including the braces. Brackets have
+more than one meaning: `[Amount]` reads a field, while `[Amount = 2]` defines
+a record field.
 
-- **`#"…"` is only ever a quoted identifier.** M has no interpolated strings;
-  `#"Amount {x}"` is one identifier token, braces and all. powerquery-parser lexes it
-  the same way.
-- **Regular identifiers absorb internal dots** (`available-identifier dot-character
-  regular-identifier`). `Table.SelectRows` is one token, and so is a dotted parameter
-  use such as `Server.Name`.
-
-| Ported from the spec/parser | Deliberately not ported |
+| The scanner recognizes | How ripbi uses it |
 |---|---|
-| `""` doubled-quote escapes in strings and quoted identifiers | Line-mode lexing for multi-line literals (error recovery) |
-| Dot-absorbing identifiers (`Table.SelectRows`, `Server.Name`) | The `#(...)` character-escape decoding — the token swallows them verbatim |
-| The `#`-keyword family (`#table`, `#date`, `#shared`, …) as identifier-shaped tokens | The full keyword list — M keywords are contextual, so the lexer emits identifiers and extraction carries a small keyword set |
-| `#!"…"` verbatim literals | Section documents, `section`/`shared` headers — ingestion already knows each expression's owner |
-| `//` and `/* */` comments, hex `0x` numbers, `??`/`=>`/`..` operators | The parser itself (naive or combinator) — reference extraction never needs a parse tree |
-| Tolerance-first scanning: unterminated delimiters run to EOF, never fail | |
+| Quoted identifiers, dotted identifiers such as `Table.SelectRows`, and `#` names such as `#table` | Preserve identifier text. `#(...)` escapes are consumed verbatim. The extractor handles contextual keywords. |
+| Verbatim literals (`#!"…"`), strings, comments, hex numbers, and operators | Keep lexical boundaries. A literal or comment on its own produces no model reference. |
+| Unterminated delimiters | Read to the end of the expression and keep the tokens recovered so far. |
+
+Ingestion supplies the owner of each expression. Reference extraction can
+therefore work without a section parser, formatter, or full M syntax tree.
 
 ## Token grammar
 
-Whitespace produces no tokens, so the token after any token is exactly its next
-significant neighbour — the property the extraction rules rely on.
+The scanner skips whitespace. Two adjacent tokens can therefore match a
+reference even when spaces or line breaks separate them in the source.
 
 | Token | Matches | Notes |
 |---|---|---|
@@ -112,34 +108,27 @@ target is worth is the graph layer's call (next section):
 
 ## What a mention is worth: supply chain vs liveness
 
-The pipeline is M → tables/columns → DAX → reports, and deletion never breaks upstream.
-A partition's M reads the *source* and produces an output table; each model column maps
-onto that output by name (`sourceColumn`). Deleting a model column leaves the M
-untouched — the query still runs, still outputs the column, and the unmapped output is
-ignored. Refresh breaks only in the other direction: a model column whose
-`sourceColumn` is missing from the M output, caused by editing the M or by source
-drift, never by deleting the column.
+A model column maps to a partition's output by its `sourceColumn`. If you remove
+that column from the model, Power Query can still return it at refresh. Editing
+the query itself is a separate change. Removing an output field from M can break
+a model column that still expects it.
 
-So a **column** named in M — a Changed Type enumeration, an `each [Region]` filter, a
-join-key string — is that column's *supply chain*, not a consumer, and creates
-deliberately **no liveness edge**. Unloading the column is always safe; removing it
-*entirely* (model and script) means editing the steps that name it, which is the
-context that rides on the finding (`UnusedObject::named_by_m`, the
-`named_in_power_query` JSON field, the `⭘ Power Query also names it` annotation).
-The binding itself stays name-conservative; the graph applies one production rule on
-top — only **Data** columns carry the context, because an M step can only name a
-column it produces, so a calculated column matching an M name (the auto date/time
-columns vs Desktop's date-template query) is coincidence. Measure Killer's
-classification agrees column-for-column here.
+That distinction accounts for two results users see:
 
-A **table or shared expression** named in M is different: deleting it deletes the query
-the expression reads or joins, and *that* breaks refresh. Those stay real
-`Provenance::M` edges — a merge source like `#"Dim Lookup"` in a `Table.NestedJoin`
-keeps the whole table alive, and so does a qualified `#"Dim Lookup"[Key]` field access.
+- An unused data column may carry `⭘ Power Query also names it`
+  (`UnusedObject::named_by_m` or `named_in_power_query` in JSON). For
+  example, a Changed Type step or join-key string might still name it. Review
+  those steps if you also plan to remove the source field. A calculated
+  column with a coincidentally matching name receives no such annotation.
+- A live query can keep an entire source table or shared expression alive.
+  For example, a merge with `#"Dim Lookup"` needs that query during refresh.
+  The graph records a `Provenance::M` dependency, including when a qualified
+  access such as `#"Dim Lookup"[Key]` identifies the source table.
 
 ## The conservatism rule
 
-Over-marking is harmless; under-marking deletes live code.
+When several objects could satisfy a reference, ripbi keeps the plausible
+candidates so that a scan can avoid flagging a live dependency.
 
 - **A keep flows through its owner.** The liveness edges (table and expression targets)
   are ordinary `Provenance::M` edges from the partition or shared expression, so a dead

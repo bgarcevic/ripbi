@@ -1,10 +1,12 @@
 # Comparing against another checkout
 
-The first scan of a long-lived model can report hundreds of findings, which makes a
-CI gate on it red from day one. `--compare-root` gates on what a change *introduces*
-instead (issue #141): ripbi reruns the same scan in another checkout of the project,
-such as the pull request's base branch, and reports only the findings that did not
-exist there.
+Use `--compare-root` to check what a pull request adds to an existing backlog.
+For example, if the base branch already has 50 unused measures and your branch
+adds one, ripbi reports the new measure. It scans both versions with the same
+options and shows findings that have disappeared as fixed.
+
+From your working checkout, create a second checkout of the base branch and
+run the comparison:
 
 ```sh
 git worktree add ../base origin/main

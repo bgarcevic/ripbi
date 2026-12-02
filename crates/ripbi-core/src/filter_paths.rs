@@ -1,18 +1,26 @@
-//! Directed relationship paths between two model tables. Reports and DAX
-//! liveness do not participate in this query.
+//! Directed relationship paths between two model tables. The path query uses
+//! model topology. An independent index explains which DAX expressions
+//! directly activate an individual relationship.
 
 mod long;
 
 pub use long::{LongPaths, MIN_LONG_PATH_HOPS};
 
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    sync::Arc,
+};
+
+use serde::Serialize;
 
 use crate::identity::Quoted;
-use crate::model::{Cardinality, CrossFilter};
-use crate::{ModelIndex, NameKey, TabularDatabase};
+use crate::model::{Cardinality, CrossFilter, DaxExpressionKind, RelationshipColumns};
+use crate::report::ReportMeasure;
+use crate::{ModelIndex, NameKey, ObjectId, TabularDatabase};
 
 /// A column at one end of a filter step, with its cardinality.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
     /// Table name, in model casing.
     pub table: String,
@@ -29,7 +37,7 @@ impl fmt::Display for Endpoint {
 }
 
 /// One relationship oriented in the direction the query traversed it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FilterStep {
     /// Relationship name when supplied by the model.
     pub relationship: Option<String>,
@@ -41,6 +49,16 @@ pub struct FilterStep {
     pub cross_filter: CrossFilter,
     /// Whether this relationship is active by default.
     pub active: bool,
+}
+
+/// A measure or calculation item whose value expression directly calls
+/// USERELATIONSHIP for a relationship's two columns.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ActivationOwner {
+    /// Identity of the model measure, calculation item, or report-local measure.
+    pub object: ObjectId,
+    /// Source report for a report-local measure. Its name is unique only in that report.
+    pub report: Option<Arc<str>>,
 }
 
 impl fmt::Display for FilterStep {
@@ -65,6 +83,7 @@ pub struct FilterGraph {
     tables: BTreeMap<NameKey, usize>,
     outgoing: Vec<Vec<Edge>>,
     incoming: Vec<Vec<(usize, bool)>>,
+    activations: HashMap<RelationshipColumns, Vec<ActivationOwner>>,
 }
 
 #[derive(Debug)]
@@ -82,6 +101,7 @@ impl FilterGraph {
             tables: BTreeMap::new(),
             outgoing: (0..model.tables.len()).map(|_| Vec::new()).collect(),
             incoming: vec![Vec::new(); model.tables.len()],
+            activations: HashMap::new(),
         };
         for (i, table) in model.tables.iter().enumerate() {
             graph.tables.entry(NameKey::new(&table.name)).or_insert(i);
@@ -108,6 +128,10 @@ impl FilterGraph {
             if from == to || direction == CrossFilter::Unknown {
                 continue;
             }
+            graph
+                .activations
+                .entry(RelationshipColumns::declared(rel))
+                .or_default();
             let mut add = |table: usize, next: usize, source, target| {
                 graph.incoming[next].push((table, rel.is_active));
                 graph.outgoing[table].push(Edge {
@@ -140,7 +164,60 @@ impl FilterGraph {
                 key(&a.step).cmp(&key(&b.step))
             });
         }
+        for expression in model.dax_expressions() {
+            if matches!(
+                expression.kind,
+                DaxExpressionKind::Measure | DaxExpressionKind::CalculationItem
+            ) {
+                graph.index_activations(expression.text, || ActivationOwner {
+                    object: expression.owner.to_object_id(),
+                    report: None,
+                });
+            }
+        }
         graph
+    }
+
+    fn index_activations(&mut self, text: &str, owner: impl Fn() -> ActivationOwner) {
+        for columns in crate::dax::refs::activation_calls(text) {
+            if let Some(owners) = self.activations.get_mut(&columns) {
+                let owner = owner();
+                if let Err(i) = owners.binary_search(&owner) {
+                    owners.insert(i, owner);
+                }
+            }
+        }
+    }
+
+    /// Includes direct calls in the measures of a report checked against this model.
+    pub fn include_report_measures(&mut self, report: &str, measures: &[ReportMeasure]) {
+        let report = Arc::<str>::from(report);
+        for measure in measures {
+            self.index_activations(&measure.expression, || ActivationOwner {
+                object: ObjectId::ReportMeasure {
+                    measure: measure.name.clone(),
+                },
+                report: Some(Arc::clone(&report)),
+            });
+        }
+    }
+
+    /// Direct USERELATIONSHIP callers from the model and any included reports,
+    /// in deterministic identity order. Reversing the path gives the same callers.
+    #[must_use]
+    pub fn activation_owners(&self, step: &FilterStep) -> &[ActivationOwner] {
+        let columns = RelationshipColumns::new(
+            &step.source.table,
+            &step.source.column,
+            &step.target.table,
+            &step.target.column,
+        );
+        self.activations.get(&columns).map_or(&[], Vec::as_slice)
+    }
+
+    /// Table names available for either operand, in case-insensitive name order.
+    pub fn tables(&self) -> impl Iterator<Item = &str> {
+        self.tables.keys().map(NameKey::as_str)
     }
 
     /// Resolves two distinct model tables, case-insensitively.

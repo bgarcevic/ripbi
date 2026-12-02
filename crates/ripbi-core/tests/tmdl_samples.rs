@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ripbi_core::SkipNotice;
+use ripbi_core::filter_paths::{ActivationOwner, FilterGraph};
 use ripbi_core::graph::DependencyGraph;
 use ripbi_core::identity::{NameKey, ObjectId};
 use ripbi_core::ingest::{Ingested, semantic_model};
@@ -67,6 +68,100 @@ fn adventure_works() -> PathBuf {
                 .is_some_and(|name| name.starts_with("AdventureWorks"))
         })
         .expect("AdventureWorks sample present")
+}
+
+#[test]
+fn adventureworks_date_relationships_identify_their_own_calculation_items() {
+    let graph = FilterGraph::build(&sample("AdventureWorks Sales"));
+    let dates = graph.query("Date", "Sales", true).unwrap();
+    for path in dates.paths() {
+        let step = path[0];
+        let expected = match step.target.column.as_str() {
+            "ShipDateKey" => "By Ship Date",
+            "DueDateKey" => "By Due Date",
+            "OrderDateKey" => {
+                assert!(graph.activation_owners(step).is_empty());
+                continue;
+            }
+            other => panic!("unexpected Sales date key {other}"),
+        };
+        assert_eq!(
+            graph.activation_owners(step),
+            &[ActivationOwner {
+                object: ObjectId::CalculationItem {
+                    table: NameKey::new("Date Role"),
+                    item: NameKey::new(expected)
+                },
+                report: None,
+            }]
+        );
+    }
+}
+
+#[test]
+fn activation_evidence_requires_the_exact_call_and_preserves_report_identity() {
+    let mut model = sample("AdventureWorks Sales");
+    let sales = model.tables.iter_mut().find(|t| t.name == "Sales").unwrap();
+    let call = "USERELATIONSHIP(Sales[ShipDateKey], 'Date'[DateKey])";
+    let add_measure = |(name, expression): (&str, String)| ripbi_core::Measure {
+        name: name.into(),
+        expression,
+        format_string_expression: Some(call.into()),
+        ..Default::default()
+    };
+    sales.measures.extend([
+        ("Shipped", format!("CALCULATE(CALCULATE([Sales], uSeReLaTiOnShIp /*date*/ ('DATE' [DateKey]; Sales[SHIPDATEkey])), {call})")),
+        ("Different date", "CALCULATE([Sales], USERELATIONSHIP(Sales[DueDateKey], 'Date'[DateKey])) + MAX(Sales[ShipDateKey])".into()),
+        ("Comment", format!("1 // {call}")),
+        ("String", format!("LEN(\"{call}\")")),
+        ("Missing argument", "USERELATIONSHIP(Sales[ShipDateKey]) + 'Date'[DateKey]".into()),
+        ("Crossfilter", "CROSSFILTER(Sales[ShipDateKey], 'Date'[DateKey], BOTH)".into()),
+        ("Calls shipped", "[Shipped]".into()),
+    ].into_iter().map(add_measure));
+    let mut graph = FilterGraph::build(&model);
+    let local = ripbi_core::ReportMeasure {
+        name: NameKey::new("Report shipped"),
+        expression: format!("CALCULATE([Sales], {call})"),
+        format_string: None,
+    };
+    for report in ["B.Report", "A.Report", "A.Report"] {
+        graph.include_report_measures(report, std::slice::from_ref(&local));
+    }
+    let query = graph.query("Date", "Sales", true).unwrap();
+    let mut ship = query
+        .paths()
+        .map(|p| p[0])
+        .find(|step| step.target.column == "ShipDateKey")
+        .unwrap()
+        .clone();
+    let expected = [
+        ActivationOwner {
+            object: measure_id("Sales", "Shipped"),
+            report: None,
+        },
+        ActivationOwner {
+            object: ObjectId::CalculationItem {
+                table: NameKey::new("Date Role"),
+                item: NameKey::new("By Ship Date"),
+            },
+            report: None,
+        },
+        ActivationOwner {
+            object: ObjectId::ReportMeasure {
+                measure: local.name.clone(),
+            },
+            report: Some("A.Report".into()),
+        },
+        ActivationOwner {
+            object: ObjectId::ReportMeasure {
+                measure: local.name,
+            },
+            report: Some("B.Report".into()),
+        },
+    ];
+    assert_eq!(graph.activation_owners(&ship), expected);
+    std::mem::swap(&mut ship.source, &mut ship.target);
+    assert_eq!(graph.activation_owners(&ship), expected);
 }
 
 #[test]

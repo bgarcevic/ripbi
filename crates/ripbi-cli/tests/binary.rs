@@ -517,11 +517,50 @@ fn filter_paths_uses_the_model_without_reports_in_all_three_output_modes() {
 fn filter_paths_long_pages_every_route_by_hop_count() {
     use serde_json::{Value, json};
 
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/six-hop");
+    let names = [
+        "Region",
+        "Country",
+        "Territory",
+        "District",
+        "Store",
+        "Sales Order",
+        "Sales",
+    ];
+    let tables: Vec<_> = names
+        .iter()
+        .map(|name| {
+            json!({
+                "name": name, "columns": [
+                    {"name": "Key", "dataType": "int64"},
+                    {"name": "OriginalKey", "dataType": "int64"}
+                ]
+            })
+        })
+        .collect();
+    let mut joins: Vec<_> = names
+        .windows(2)
+        .map(|pair| {
+            json!({
+                "name": format!("{} to {}", pair[0], pair[1]),
+                "fromTable": pair[1], "fromColumn": "Key",
+                "toTable": pair[0], "toColumn": "Key"
+            })
+        })
+        .collect();
+    joins.push(json!({
+        "name":"Original order", "isActive":false,
+        "fromTable":"Sales","fromColumn":"OriginalKey",
+        "toTable":"Sales Order","toColumn":"Key"
+    }));
+    let temp = tempfile::tempdir().unwrap();
+    let model = temp.path().join("model.bim");
+    let database = json!({"model":{"tables":tables,"relationships":joins}});
+    std::fs::write(&model, database.to_string()).unwrap();
+
     let run = |mode: &[&str]| {
         ripbi()
-            .current_dir(&fixture)
-            .arg("filter-paths")
+            .args(["filter-paths", "--model"])
+            .arg(&model)
             .args(mode)
             .assert()
     };
@@ -553,7 +592,7 @@ fn filter_paths_long_pages_every_route_by_hop_count() {
     assert_eq!(alternatives["paths"][1][5]["active"], false);
     assert_eq!(
         alternatives["paths"][1][5]["target"]["column"],
-        "OriginalOrderKey"
+        "OriginalKey"
     );
     assert_eq!(json_page(&["--offset", "99"])["paths"], json!([]));
     run(&["--long", "--limit", "2", "--no-color"])
@@ -576,5 +615,21 @@ fn filter_paths_long_pages_every_route_by_hop_count() {
         &["--long", "--offset", "-1"],
     ] {
         run(invalid).code(2);
+    }
+}
+
+#[test]
+fn six_hop_walkthrough_loads_two_pages_from_the_fixture_directory() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/six-hop");
+    for (offset, footer) in [
+        ("0", "Showing paths 1–5. Continue with --offset 5."),
+        ("5", "Showing paths 6–10."),
+    ] {
+        ripbi()
+            .current_dir(&fixture)
+            .args(["filter-paths", "--long", "--limit", "5", "--offset", offset])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(footer));
     }
 }

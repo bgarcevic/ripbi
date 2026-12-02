@@ -4,15 +4,16 @@
 
 # Getting started
 
-- [Installation and quickstart](installation.md)
-- [CI in five minutes](ci.md)
+- [Install ripbi and run your first scan](installation.md)
+- [Use the desktop app](desktop.md)
+- [Check pull requests in CI](ci.md)
 
 # Guides
 
 - [Cleaning up a model](cleanup.md)
-- [Gating only new findings](scan/compare.md)
+- [Check only new findings](scan/compare.md)
 - [Keeping objects on purpose](scan/keep.md)
-- [Counting Excel and other consumers](scan/queries.md)
+- [Include Excel and other consumers with query logs](scan/queries.md)
 - [Measuring what unused objects cost](scan/storage.md)
 - [Removing findings with tomix](scan/tx-rm.md)
 
@@ -25,24 +26,24 @@
 
 - [ripbi scan](scan/overview.md)
   - [Flags](scan/flags.md)
-  - [Human output](scan/human-output.md)
+  - [Read a scan result](scan/human-output.md)
   - [--summary and --plain](scan/text-formats.md)
   - [JSON output](scan/json.md)
   - [SARIF, Markdown, Azure DevOps](scan/ci-formats.md)
   - [Validation and known boundaries](scan/boundaries.md)
-- [ripbi deps](deps.md)
-- [ripbi filter-paths](filter-paths.md)
-- [ripbi search](search.md)
-- [ripbi report](report.md)
-- [ripbi fetch](fetch.md)
+- [ripbi deps — trace dependencies](deps.md)
+- [ripbi filter-paths — follow a filter between tables](filter-paths.md)
+- [ripbi search — find expressions](search.md)
+- [ripbi report — inspect a report](report.md)
+- [ripbi fetch — download workspace definitions](fetch.md)
 - [ripbi.toml](config.md)
 
 # Internals
 
 - [Graph and liveness rules](graph.md)
 - [Source formats and drift policy](formats.md)
-- [Semantic model AST](semantic-model.md)
-- [Report AST](report-model.md)
+- [How ripbi represents a semantic model](semantic-model.md)
+- [How ripbi represents a report](report-model.md)
 - [DAX lexing](dax-lexing.md)
 - [Power Query (M) lexing](m-lexing.md)
 - [Name resolution](name-resolution.md)

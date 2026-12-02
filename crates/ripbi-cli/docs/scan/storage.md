@@ -1,12 +1,17 @@
 # Storage sizes
 
-PBIX and `.abf` models carry the engine's storage catalog, so a scan of one also
-says what the unused objects cost (issue #122). Only metadata is read: the size of
-each data file the backup lists, attributed to the table, column, or relationship
-it belongs to — dictionaries, column segments, attribute-hierarchy and relationship
-indexes. PBIP, TMDL, `model.bim`, and PBIT inputs have no storage catalog of their
-own; they get sizes from a storage source (below), and without one their output is
-unchanged.
+Use `--sort size` to start with unused tables and columns that take up the
+most space. A PBIX saved with data or an ABF backup includes a storage catalog.
+For a project saved as PBIP, TMDL, `model.bim`, or PBIT, you can supply a
+[separate storage source](#storage-sources-for-pbip-and-tmdl-models).
+
+```sh
+ripbi scan --model Sales.SemanticModel --report Sales.Report --stats-from Sales.vpax --sort size
+```
+
+ripbi reads file sizes from the catalog, including dictionaries, column
+segments, and indexes. Look for an estimate next to each finding and a
+combined total under the verdict.
 
 ```text
 Columns (35)

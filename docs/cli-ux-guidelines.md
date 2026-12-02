@@ -1,27 +1,34 @@
 # CLI UX Guidelines
 
-Condensed from the [Command Line Interface Guidelines](https://clig.dev) (Prasad, Firshman,
-Tashian, Parish). These govern `ripbi-cli` design decisions.
+Use this guide when adding a command or reviewing a change to the terminal
+experience. For the flags and behavior available to users, see the
+[command reference](https://bgarcevic.github.io/ripbi/scan/overview.html).
+The design principles here come from the
+[Command Line Interface Guidelines](https://clig.dev) by Prasad, Firshman,
+Tashian, and Parish.
 
 ## Philosophy
 
-- **Human-first:** if a command is used primarily by humans, design it for humans first.
-- **Composable:** your tool *will* become part of a larger system (pipes, CI/CD). Behave
-  well: stdin/stdout/stderr, exit codes, plain line-based text, JSON when structure helps.
-- **Consistent:** follow existing CLI conventions so behavior is guessable. Break
-  convention only deliberately, when it demonstrably harms usability.
-- **Say (just) enough:** silence looks broken; walls of debug output drown the signal.
-- **Discoverable:** help text, examples, and next-command suggestions teach as users go.
-- **Conversational:** CLI use is a dialogue — suggest corrections, show intermediate
-  state, confirm before scary actions, support dry runs.
-- **Robust (and feeling robust):** handle unexpected input gracefully, be idempotent,
-  keep the user informed, never print raw stack traces by default.
+Design for two people using the same command. Someone at a terminal needs
+to know what happened and what they can do next. Someone running it in CI
+needs predictable output and an exit code they can act on.
 
-## The basics (non-negotiable)
+- Use familiar command names and flags. Explain the common use with a small
+  example in the help.
+- Respond promptly. Give progress on long operations, and group repeated
+  messages so the result stays easy to find.
+- Identify the input that caused a problem and give a concrete way to fix it.
+  Handle retries and unexpected input predictably.
+- Offer a preview or dry run for risky changes and confirm before a
+  destructive action.
 
-- Use an argument-parsing library (Rust: `clap`); don't hand-roll.
-- Exit `0` on success, non-zero on failure; map distinct codes to major failure modes.
-- Primary/machine-readable output → `stdout`. Messages, logs, errors → `stderr`.
+## The basics
+
+- Use `clap` to parse arguments and generate help.
+- Send results to stdout. Send diagnostics, logs, and errors to stderr so a
+  script can read the results separately.
+- Document the exit codes. A scan that finds unused objects returns `1`;
+  a scan that cannot read the model returns `2`.
 
 ## Help
 
@@ -54,8 +61,8 @@ Tashian, Parish). These govern `ripbi-cli` design decisions.
 
 - Catch expected errors and rewrite them for humans, with the fix:
   "Can't write to file.txt. Try: chmod +w file.txt".
-- Guard signal-to-noise: group repeated errors under one header; put the most important
-  information last; use red sparingly.
+- Group repeated errors under one heading. Put the actionable error last so
+  it is visible above the next shell prompt.
 - For unexpected errors, provide debug info (or write it to a file) plus an easy,
   pre-populated bug-report path.
 

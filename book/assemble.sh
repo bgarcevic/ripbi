@@ -28,6 +28,7 @@ for f in \
   "$MANUAL/unused.md" \
   "$MANUAL/inputs.md" \
   CHANGELOG.md \
+  desktop-egui/README.md \
   docs/media/ripbi-mark.svg \
   desktop-egui/assets/ripbi.png \
   crates/ripbi-cli/docs/scan/overview.md \
@@ -67,6 +68,7 @@ cp "$MANUAL"/*.md "$SRC"/
 # at ../../../docs/media/; the book serves them from media/.
 cp -R docs/media "$SRC"/media
 cp CHANGELOG.md "$SRC"/changelog.md
+sed 's|](\.\./docs/media/|](media/|g' desktop-egui/README.md > "$SRC/desktop.md"
 
 # The brand mark as the site favicon. mdBook reads it from book/theme/, which
 # is generated like book/src.

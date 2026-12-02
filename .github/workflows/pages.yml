@@ -10,6 +10,7 @@ on:
       - CHANGELOG.md
       - docs/media/**
       - desktop-egui/assets/ripbi.png
+      - desktop-egui/README.md
       - book/**
       - crates/ripbi-core/docs/**
       - crates/ripbi-cli/docs/**
@@ -21,6 +22,7 @@ on:
       - CHANGELOG.md
       - docs/media/**
       - desktop-egui/assets/ripbi.png
+      - desktop-egui/README.md
       - book/**
       - crates/ripbi-core/docs/**
       - crates/ripbi-cli/docs/**

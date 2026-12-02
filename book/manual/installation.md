@@ -4,26 +4,27 @@
 
 ## Install
 
-macOS and Linux:
+On macOS or Linux, run this in a terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | sh
 ```
 
-Windows (PowerShell):
+On Windows, run this in PowerShell.
 
 ```powershell
 irm https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 | iex
 ```
 
-Both scripts verify the download against the release's sha256 checksums and
-install the binary into `~/.local/bin` as both `ripbi` and its short alias
-`rib` — the two names are the same tool, so `rib scan` works anywhere
-`ripbi scan` does. Or `cargo install ripbi`.
+The installers check the download's SHA-256 checksum and install two names for
+the same tool, `ripbi` and `rib`. The default directory is `~/.local/bin` on
+macOS and Linux and `%USERPROFILE%\.local\bin` on Windows. Run
+`ripbi --version` to check your installation. If you already use Cargo, you
+can install the CLI with `cargo install ripbi`.
 
 ## Quickstart
 
-Clone the repository to get the sample projects, then scan one:
+Try the AdventureWorks project, which includes both a model and a report.
 
 ```sh
 git clone https://github.com/bgarcevic/ripbi.git
@@ -31,7 +32,8 @@ cd ripbi
 ripbi scan "samples/AdventureWorks Sales.pbip"
 ```
 
-Output from the committed AdventureWorks sample (trimmed):
+Start with the model name and report count. Here, ripbi checked one report.
+The excerpt shows two of its findings.
 
 ```text
 AdventureWorks Sales.SemanticModel · 1 report
@@ -48,37 +50,36 @@ Columns (28)
   check thin reports, Excel and XMLA clients before removing; ripbi can't see them
 ```
 
-The last line is the verdict: how many objects are unused, and how many of the
-model's objects the reports reach. Each finding says why it is dead: nothing references it,
-or its only consumer is itself unused.
+The scan found 56 objects to review. The measure `Average Sales per Order`
+has no references in these inputs. The only reference to `City` comes from
+a hierarchy the report never uses. The 51 *roots* are starting points for
+the scan, including fields used by visuals. See [what counts as unused](unused.md)
+for the rules behind a finding.
 
-`ripbi scan` discovers the project itself: pass a `.pbip` file, a project
-folder, a `.SemanticModel`, or a `.Report`, or nothing to scan the current
-directory.
+To scan your own project, replace the sample path with your `.pbip` or
+project folder. You can also name a `.SemanticModel` or `.Report` folder, or
+run `ripbi scan` in the project directory. For a count by object type, add
+`--summary`.
 
-Exit codes:
+**Exit code 1 is expected for this sample.** It means the scan ran successfully
+and found something to review. If you are scripting a scan, use `-q` for the
+exit code alone.
 
-| Code | Meaning |
-|------|---------|
-| `0`  | Nothing unused |
-| `1`  | Unused objects found |
-| `2`  | Error (bad path, ingestion failure, …) |
+| Code | How to read it |
+|---|---|
+| `0` | No selected findings triggered the check. |
+| `1` | The scan found unused objects, unused auto date/time tables, or broken references when checking with `--broken`. |
+| `2` | The scan could not complete, or `--strict` caught a parser notice. Read the message for details. |
 
-```sh
-ripbi scan "samples/AdventureWorks Sales.pbip" -q   # no output; exit code only
-```
-
-Next, [Cleaning up a model](cleanup.md) walks through a first cleanup, and
-[CI in five minutes](ci.md) adds the scan to pull requests. The
-[scan reference](scan/overview.md) documents every flag, output format, and exit
-code.
+Next, [review a finding](cleanup.md) or [set up a pull request check](ci.md).
+The [scan reference](scan/overview.md) covers every flag and output format.
 
 ## More installation options
 
 <details>
 <summary>Pin a version, review the scripts, or build from source</summary>
 
-Pin a version:
+To install a specific release, set its tag.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | RIPBI_VERSION=v0.14.1 sh
@@ -88,7 +89,7 @@ curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | R
 $env:RIPBI_VERSION = 'v0.14.1'; irm https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 | iex
 ```
 
-Download a script to review it before running:
+To inspect the installer, download it first and run it after review.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh -o install.sh
@@ -100,7 +101,7 @@ irm https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 -OutFile 
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-From a clone of this repository:
+To install from a checkout, run this from the repository root.
 
 ```sh
 cargo install --path crates/ripbi-cli
@@ -110,22 +111,22 @@ cargo install --path crates/ripbi-cli
 
 ## Updating
 
-If you installed with one of the scripts above, `ripbi update` downloads the
-latest release, verifies its sha256 checksum, and replaces `ripbi` and `rib`:
+For a script installation, check for updates or install the latest release with these commands.
 
 ```sh
-ripbi update           # update in place; exits 0 when done
-ripbi update --check   # report only: exits 1 when a newer release exists
+ripbi update --check
+ripbi update
 ```
 
-Exit codes: `0` updated or up to date, `1` update available (only from
-`--check`), `2` error (network, checksum, unsupported platform).
+`--check` returns `1` if an update is available. Running `ripbi update` verifies
+the checksum and replaces both `ripbi` and `rib`. Exit `0` means the update
+succeeded or you already have the latest version. Exit `2` means the command
+could not finish, for example because the checksum failed.
 
-The optional daily release check prints one notice when a new version is
-available. Set `RIPBI_NO_UPDATE_CHECK=1` to disable it; it is already off in
-CI, with redirected stderr, and under `-q`.
+The CLI can also check for a new release once a day. Set `RIPBI_NO_UPDATE_CHECK=1`
+to switch off the notice. It is already off in CI, with redirected stderr, and
+when using `-q`.
 
-For Cargo installs, use `cargo install ripbi --force` instead. A source build
-under `target/` also needs to be rebuilt or reinstalled. On Windows an update
-may leave `ripbi.exe.old` or `rib.exe.old` beside the new binary; the next
-update removes it.
+For a Cargo installation, update with `cargo install ripbi --force`. Rebuild or
+reinstall binaries you run directly from `target/`. On Windows you may see
+`ripbi.exe.old` or `rib.exe.old` after updating. The next update removes it.

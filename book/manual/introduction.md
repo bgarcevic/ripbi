@@ -2,40 +2,31 @@
 
 # Introduction
 
-ripbi is static analysis, linting, and tree-shaking for Power BI semantic
-models and DAX. Power BI models accumulate bloat — unused measures, orphaned
-columns, dead Power Query partitions — that Microsoft's TOM/XMLA tooling
-cannot detect because it is report-agnostic. ripbi ingests both model schemas
-and report visual bindings, then isolates dead code via graph reachability.
+Which measures and columns do your Power BI reports still use? ripbi reads a
+semantic model alongside its reports. If a chart uses a measure, ripbi follows
+the measure's DAX to the other measures and columns it needs. It lists objects
+it cannot reach so you can review them before changing the model.
 
-It works without opening the reports or the semantic model, so it runs in a
-terminal or headless CI/CD (GitHub Actions, Azure DevOps). It is
-cross-platform, with no dependency on Power BI Desktop.
+You can run a scan locally on Windows, macOS, or Linux, without starting Power BI
+Desktop. [Install the CLI and try the AdventureWorks sample](installation.md), or
+[open the desktop app](desktop.md)
+to select a model, see which reports were checked, and inspect a finding.
 
-Today it works on local PBIP projects (a TMDL semantic model plus PBIR
-reports), TMSL `model.bim` files, `.pbit` templates, `.pbix` files (including
-the embedded model, whose metadata is decoded from the compressed `DataModel`),
-and standalone `.abf` backups.
+![A scan of the AdventureWorks sample finds 56 unused objects among 130 model objects.](media/scan.svg)
 
-![ripbi scan --summary on the AdventureWorks sample: 130 objects, 74 reachable, 56 unused, with per-type counts and the worst tables](media/scan.svg)
+| What would you like to do? | Where to start |
+|---|---|
+| Decide whether you can remove a field | [Review a model for cleanup](cleanup.md) and [see what counts as unused](unused.md) |
+| See which visuals use a field or which measures depend on it | [Inspect a report](report.md) or [trace an object's dependencies](deps.md) |
+| Understand how a filter travels between tables | [Trace filter paths](filter-paths.md) |
+| Find a calculation in DAX or Power Query | [Search expressions](search.md) |
+| Include reports from a workspace | [Fetch a model and its downstream reports](fetch.md) |
+| Catch new findings in pull requests | [Set up a CI check](ci.md) |
 
-> This book is built from
-> [`main`](https://github.com/bgarcevic/ripbi/commits/main) and may document
-> changes that have not shipped in a release yet.
+See [supported inputs](inputs.md) for Power BI projects, standalone model files,
+and other consumers such as Excel workbooks. The [scan reference](scan/overview.md)
+covers flags and output formats. The [graph rules](graph.md) explain how the
+analyzer decides which objects to keep.
 
-Start with [installation and quickstart](installation.md). The rest of the
-book is organized by what you want to do:
-
-- **Guides** walk through tasks: [cleaning up a model](cleanup.md), gating pull
-  requests on [only new findings](scan/compare.md), and
-  [keeping objects on purpose](scan/keep.md).
-- **Concepts** explain [what counts as unused](unused.md) and which
-  [inputs](inputs.md) ripbi reads. Read the first before you remove anything.
-- **Reference** documents each command in full:
-  [`scan`](scan/overview.md) finds candidates for review,
-  [`deps`](deps.md) follows an object's dependencies and impact,
-  [`search`](search.md) finds text in DAX and Power Query,
-  [`report`](report.md) shows what ripbi read from a report, and
-  [`ripbi.toml`](config.md) holds project settings.
-- **Internals** specify the graph, the parsers, and the lexers, for people
-  auditing results or changing ripbi.
+This guide follows the [main branch](https://github.com/bgarcevic/ripbi/commits/main).
+Some features may be newer than your installed release.

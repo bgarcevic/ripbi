@@ -1,16 +1,18 @@
 # CI in five minutes
 
-ripbi fails a pull request that leaves a measure, column, or table no report
-uses. On a pull request it scans twice, the change and its target branch, and
-fails only on findings the change *introduces*, so a model with hundreds of old
-findings can gate from day one (see
-[Comparing against another checkout](scan/compare.md)).
+A pull request can introduce an unused measure simply by removing the last
+visual that used it. The default CI check compares the pull request with its
+target branch. If the branch already had 20 unused measures and the pull
+request adds one, the check flags the new one. You can adopt this check
+before cleaning up the existing 20.
 
-Pick your CI, paste the file, open a pull request.
+Choose a setup below for GitHub Actions or Azure Pipelines.
+[Comparing against another checkout](scan/compare.md) explains how the
+comparison works.
 
 ## GitHub Actions
 
-`.github/workflows/ripbi.yml`:
+Save this workflow as `.github/workflows/ripbi.yml`.
 
 ```yaml
 name: ripbi
@@ -28,21 +30,18 @@ jobs:
       - uses: bgarcevic/ripbi-action@v1
 ```
 
-What a pull request gets:
+Open the workflow run's **Summary** to see counts and findings. If code
+scanning is enabled, GitHub can also annotate the changed files. By default
+the scan can still report findings when GitHub cannot accept the SARIF upload.
 
-- a failed check when the change adds a finding;
-- the new findings annotated on the changed files, through code scanning;
-- counts and a findings table on the run's summary page.
-
-Add `comment: true` (and `pull-requests: write`) for a pull request comment that
-is updated in place. Code scanning needs a public repository or GitHub Advanced
-Security; without it the SARIF upload fails without failing the job, and the
-rest still works. Every input is in the
-[action's README](https://github.com/bgarcevic/ripbi/tree/main/ci/github-action#inputs).
+If your repository contains several projects, add a `path` input to the
+action step. To post the summary as a pull request comment, set
+`comment: true` and grant `pull-requests: write`. Later runs update the same
+comment. See the [action inputs](https://github.com/bgarcevic/ripbi/tree/main/ci/github-action#inputs).
 
 ## Azure Pipelines
 
-`azure-pipelines.yml`, using the template from this repository:
+Save this as `azure-pipelines.yml`. It uses the template from this repository.
 
 ```yaml
 trigger: [main]
@@ -64,55 +63,52 @@ steps:
   - template: templates/ripbi-scan.yml@ripbi
 ```
 
-A repository resource on GitHub needs a
+Set `endpoint` to the name of your project's
 [GitHub service connection](https://learn.microsoft.com/azure/devops/pipelines/library/service-endpoints#github-service-connection).
-Without one, copy
-[`templates/ripbi-scan.yml`](https://github.com/bgarcevic/ripbi/blob/main/templates/ripbi-scan.yml)
-into your repository and use `- template: ripbi-scan.yml`. Pin `ref` to a
-release tag: the template follows ripbi's flags, and `main` may run ahead of the
-latest release.
+You can also copy the [template](https://github.com/bgarcevic/ripbi/blob/main/templates/ripbi-scan.yml)
+into your repository and use `- template: ripbi-scan.yml`. If you reference the
+template on GitHub, pin `ref` to a release tag so the pipeline uses a known
+version.
 
-On a Git repository in Azure Repos, a pull request runs through
-[build validation](https://learn.microsoft.com/azure/devops/repos/git/branch-policies#build-validation),
-not `pr:`. Add this pipeline as a build validation policy on the target branch.
+For Azure Repos Git, add this pipeline as a
+[build validation policy](https://learn.microsoft.com/azure/devops/repos/git/branch-policies#build-validation)
+on the target branch. That policy starts the check on pull requests.
 
-What a pull request gets:
+Open the build summary to see file and line annotations for new findings. The
+**Extensions** tab shows counts and a findings table. The `CodeAnalysisLogs`
+artifact contains the SARIF log. Installing the
+[SARIF SAST Scans Tab](https://marketplace.visualstudio.com/items?itemName=sariftools.scans)
+extension lets you view it in the build.
 
-- a failed build when the change adds a finding;
-- each new finding as a warning or error on the run's summary, with its file and
-  line;
-- counts and a findings table on the run's **Extensions** tab;
-- the SARIF log as the `CodeAnalysisLogs` artifact, which the
-  [SARIF SAST Scans Tab](https://marketplace.visualstudio.com/items?itemName=sariftools.scans)
-  extension shows, if installed.
-
-Parameters, all optional:
+All template parameters are optional.
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `path` | discovery | What to scan: a `.pbip`, `.pbix`, project folder, `.SemanticModel`, or `.Report` |
+| `path` | discovery | Path to a `.pbip`, `.pbix`, project folder, `.SemanticModel`, or `.Report` |
 | `compare` | `auto` | `auto` (the target branch on a pull request build, else `none`), `none`, or any git ref, e.g. the last release tag |
-| `failOn` | `auto` | `new`: findings the change adds. `any`: every finding. `never`: report only. `auto`: `new` with a comparison, else `any` |
+| `failOn` | `auto` | `new` fails on new findings, `any` on all findings, and `never` reports only. `auto` chooses `new` with a comparison and `any` otherwise. |
 | `version` | `latest` | The ripbi release to install, e.g. `0.8.0` |
 | `logIssues` | `true` | Each finding as a warning or error on the run's summary |
 | `publishSarif` | `true` | The SARIF log as the `CodeAnalysisLogs` build artifact |
 | `args` | | Extra `rib scan` flags, e.g. `--type measure --strict` |
 | `binary` | | A folder holding a ripbi binary to use instead of downloading a release |
-| `workingDirectory` | `$(System.DefaultWorkingDirectory)` | The repository root; finding paths are relative to it |
-| `name` | `ripbi` | The scan step's name and output-variable prefix; give each use in one job its own |
+| `workingDirectory` | `$(System.DefaultWorkingDirectory)` | Repository root used for relative finding paths |
+| `name` | `ripbi` | Scan step name and output-variable prefix. Use a distinct name for each scan in one job. |
 
 The scan step sets `$(ripbi.newFindings)`, `$(ripbi.fixedFindings)`,
 `$(ripbi.sarifFile)`, and `$(ripbi.markdownFile)` for later steps.
 
-The template's steps run in bash, with curl, git, and jq: the Microsoft-hosted
-Linux, macOS, and Windows images have all three (Windows runs Git Bash). To
-fetch the target branch it sends the job's access token on Azure Repos; on
-other hosts, a private repository needs `persistCredentials: true` on the
-checkout step.
+The template runs Bash and uses curl, git, and jq. Microsoft-hosted Linux,
+macOS, and Windows images include these tools. On Windows the template uses
+Git Bash. Azure Repos uses the job's access token to fetch the target branch.
+For a private repository on another host, set `persistCredentials: true` on
+the checkout step.
 
 ## Anything else
 
-The flags the action and the template use work in any CI:
+Other CI systems can run the same comparison directly. Starting in your
+checkout, fetch the target branch and give ripbi the path to its separate
+working tree.
 
 ```sh
 git fetch --depth=1 origin main
@@ -121,19 +117,22 @@ rib scan --compare-root ../base \
   --sarif-file ripbi.sarif --json-file ripbi.json --markdown-file ripbi.md
 ```
 
-Exit `1` means new findings, `2` an error. `ripbi.json`'s `summary.findings` is
-the count, `ripbi.md` a summary for the run's page, and `ripbi.sarif` the
-annotations for tools that read SARIF. See
+Exit code `1` means the comparison found a new issue. Exit code `2`
+means the scan could not complete. Read `summary.findings` in `ripbi.json`
+for the finding count, use `ripbi.md` for the job summary, and import
+`ripbi.sarif` into a tool that accepts SARIF annotations. See
 [Several outputs from one scan](scan/ci-formats.md#several-outputs-from-one-scan).
 
 ## When the check fails
 
-- **The finding is real.** Delete the object, or use it in a report.
-- **It is unused on purpose,** say a measure only an Excel pivot reads. Give it a
-  `ripbi_keep` annotation with the reason, see
-  [Keeping objects on purpose](scan/keep.md).
-- **It is in a whole folder of objects ripbi should not judge.** Add an
-  `[scan].ignore` pattern to `ripbi.toml`, see [`ripbi.toml`](config.md).
-
-An old finding never fails a pull request, so none of this is needed to adopt the
-gate: only new findings need an answer.
+- **An object appears unused.** Check the reports the scan included and any
+  external consumers. If the object is no longer needed, remove it and rerun
+  the check.
+- **An external consumer uses the object.** Include that consumer's report or
+  workbook when possible. For an intentionally retained object, record the
+  reason with a [`ripbi_keep` annotation](scan/keep.md).
+- **Your team wants to exclude a group of findings.** Add a matching
+  `[scan].ignore` pattern to [`ripbi.toml`](config.md).
+- **The scan could not run.** Read the first error in the scan step. For
+  example, if it lists several projects, set the `path` to the project you
+  want the job to check.

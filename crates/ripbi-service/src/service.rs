@@ -183,6 +183,9 @@ impl Service {
     ///
     /// [`Error::Auth`] when the token source fails.
     pub fn token(&self, audience: Audience) -> Result<Secret> {
+        if self.tokens.manages_token_cache() {
+            return self.tokens.token(audience, self.transport.as_ref());
+        }
         if let Some(token) = self.cache.borrow().get(&audience) {
             return Ok(token.clone());
         }

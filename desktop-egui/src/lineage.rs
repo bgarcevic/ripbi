@@ -254,7 +254,7 @@ impl Lineage {
             }
             self.search_box(ui);
             ui.separator();
-            ui.label("Depth");
+            let depth_label = ui.label("Depth");
             ComboBox::from_id_salt("lineage-depth")
                 .width(56.0)
                 .selected_text(self.depth.map_or("All".into(), |d| d.to_string()))
@@ -263,7 +263,9 @@ impl Lineage {
                         let text = depth.map_or("All".into(), |d: usize| d.to_string());
                         changed |= ui.selectable_value(&mut self.depth, depth, text).changed();
                     }
-                });
+                })
+                .response
+                .labelled_by(depth_label.id);
             // At least one direction stays on: neither would mean both.
             let upstream = ui
                 .add_enabled(

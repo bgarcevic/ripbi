@@ -16,6 +16,8 @@
 
 pub mod api;
 pub mod auth;
+#[cfg(feature = "desktop-auth")]
+pub mod desktop_auth;
 pub mod downstream;
 pub mod error;
 #[cfg(any(test, feature = "fake"))]

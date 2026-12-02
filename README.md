@@ -3,208 +3,163 @@
 [![CI](https://github.com/bgarcevic/ripbi/actions/workflows/ci.yml/badge.svg)](https://github.com/bgarcevic/ripbi/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/ripbi.svg)](https://crates.io/crates/ripbi)
 
-Static analysis, linting, and tree-shaking for Power BI semantic models and DAX.
+ripbi helps you decide what you can clean up in a Power BI semantic model.
+It reads the model and its reports, then shows which measures, columns, and
+other objects the supplied reports use. You can also find broken visual
+references and trace what would be affected by changing a measure.
 
-Docs: [bgarcevic.github.io/ripbi](https://bgarcevic.github.io/ripbi/).
-
-![ripbi scan --summary on the AdventureWorks sample: 130 objects, 74 reachable, 56 unused, with per-type counts and the worst tables](docs/media/scan.svg)
-
-I created ripbi because I liked Measure Killer, but I was looking for an
-agent-friendly, free, fast tool to scan semantic models and the connected
-reports to identify potentially unused semantic model objects. I tested it on a
-shared semantic model with 14 connected reports, and it's 99% faster than
-Measure Killer, reducing processing time from almost 4 minutes to a couple of
-seconds.
-
-It works without opening the reports or semantic models, so it can run as part
-of a CI pipeline. It's also cross-platform, with no dependency on Power BI
-Desktop or similar.
-
-It reads local PBIP projects, TMSL `model.bim` files, PBIT templates, PBIX
-files (the embedded model is decoded from its compressed `DataModel`; only
-metadata is read, never the data), and standalone `.abf` backups. A thin PBIX
-report pairs with a separate model. Paginated reports (`.rdl`) can be scanned alone for
-unused dataset fields and broken filters, or paired with a model to trace DAX and MDX queries. I plan to implement guided
-automated cleanup and tenant scanning.
+Run it in a terminal, add it to a pull request, or explore the same results
+in the desktop app. Local analysis works on Windows, macOS, and Linux and reads
+model metadata and report definitions without opening Power BI Desktop.
+[Desktop walkthrough](desktop-egui/README.md) · [User guide](https://bgarcevic.github.io/ripbi/)
 
 ## Install
 
-macOS and Linux:
+Run this command on macOS or Linux.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | sh
 ```
 
-Windows (PowerShell):
+On Windows, run the installer in PowerShell.
 
 ```powershell
 irm https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 | iex
 ```
 
-Both scripts verify the download against the release's sha256 checksums and
-install the binary into `~/.local/bin` as both `ripbi` and its short alias
-`rib` — the two names are the same tool, so `rib scan` works anywhere
-`ripbi scan` does. Or `cargo install ripbi`.
+The installers verify the release checksums and put `ripbi` and its short
+alias `rib` in your user's `.local/bin` directory. If you have Rust, you can
+also run `cargo install ripbi`. For version pinning, script review, and
+updates, see the [installation guide](https://bgarcevic.github.io/ripbi/installation.html).
 
 ## Quickstart
 
-Clone the repository to get the sample projects, then scan one:
+Try a scan on the AdventureWorks sample from this repository.
 
 ```sh
 git clone https://github.com/bgarcevic/ripbi.git
 cd ripbi
 ripbi scan "samples/AdventureWorks Sales.pbip"
+```
+
+Look at the report count first. This sample checks one report. Here are two
+findings from its output.
+
+```text
+Measures (11)
+  'Sales'[Average Sales per Order]
+    ← nothing references it
+
+Columns (28)
+  'Customer'[City]
+    ← only used by hierarchy 'Customer'[Geography] — hierarchy level (also unused)
+```
+
+The scan found no reference to **Average Sales per Order**. **City** does
+have a reference, but it comes from a hierarchy the report never uses.
+Both are candidates for review. Before removing either, include any other
+reports or client queries that might use the same model.
+
+![AdventureWorks scan summary showing 56 unused objects, grouped by object type and table](docs/media/scan.svg)
+
+### Scan your own model
+
+For a Power BI project, pass the `.pbip` file. For an embedded model, pass the
+`.pbix` or `.pbit` file. ripbi can also read standalone `.abf` backups and
+pair a thin report with a separate model.
+
+```sh
 ripbi scan "samples/AdventureWorks Sales.pbit"
 ripbi scan "samples/Revenue Opportunities.pbix"
 ripbi scan --model model.bim --report report.pbix
 ```
 
-Output from the committed AdventureWorks sample (trimmed):
-
-```text
-AdventureWorks Sales.SemanticModel · 1 report
-
-Measures (11)
-  'Sales'[Average Sales per Order]
-    ← nothing references it
-Columns (28)
-  'Customer'[City]
-    ← only used by hierarchy 'Customer'[Geography] — hierarchy level (also unused)
-  …
-
-✗ 56 unused objects   74 of 130 reachable from 51 roots
-  check thin reports, Excel and XMLA clients before removing; ripbi can't see them
-```
-
-The last line is the verdict: how many objects are unused, and how many of the
-model's objects the reports reach. Each finding says why it is dead: nothing references it,
-or its only consumer is itself unused. Broken report bindings surface too
-(issue #60): a visual whose field no longer resolves in the model — the
-renamed column, the broken measure — is reported with its page, visual, and
-reason. `--broken` scopes a run to breakage alone so CI can gate on it
-separately from unused findings.
-
-`ripbi scan` discovers the project itself: pass a `.pbip` file, a project
-folder, a `.SemanticModel`, or a `.Report`, or nothing to scan the current
-directory. A `.Report` pairs with its model by stem sibling (`X.Report` beside
-`X.SemanticModel`), sole model sibling, its `definition.pbir` path — or, for a
-thin report bound by connection, the dataset name, when exactly one sibling
-model's stem or display name carries it. A model-less `.pbip` project pairs
-with the model its report names, the same way.
-
-To scan one named model against every report bound to it, pass `--model`
-(a `.SemanticModel` folder or the project's `.pbip`); each `--report` folder is
-searched recursively for reports bound to that model:
+If several reports share a model, point `--report` at the directory that
+contains them. ripbi searches its subdirectories for reports connected to the
+chosen model. To check a single report instead, give its path directly.
 
 ```sh
 ripbi scan --model "samples/AdventureWorks Sales.SemanticModel" --report samples/
-```
-
-The same search works without the flag when the path already names a semantic
-model — `ripbi scan "samples/AdventureWorks Sales.SemanticModel" --report samples/`
-walks plain `--report` folders exactly like `--model` mode. With `--report`
-alone, the model is derived from the named reports' pairing and exactly those
-reports are scanned:
-
-```sh
 ripbi scan --report "samples/AdventureWorks Sales.Report"
 ```
 
+You can also run `ripbi scan` from the project directory. For paginated
+reports (`.rdl`), scan the report alone to find unused dataset fields and
+broken filters, or pair it with a model to trace DAX and MDX queries.
+[Supported inputs](https://bgarcevic.github.io/ripbi/inputs.html) · [Model and report discovery](https://bgarcevic.github.io/ripbi/scan/overview.html)
+
 ## Gate pull requests on new findings
 
-A long-lived model can have hundreds of findings, so a gate on "anything
-unused" is red from day one. `--compare-root` reruns the same scan in another
-checkout, such as the pull request's base branch, and reports and fails only
-on what the change introduces:
-
-![A branch adds a Sales Target measure; rib scan --compare-root ../base reports only that measure as unused, with 56 findings already in the base](docs/media/compare-root.svg)
+Use `--compare-root` to check what changed since a base commit. This lets a
+team start reviewing new findings on a model that already has unused objects.
 
 ```sh
 git worktree add ../base origin/main
 ripbi scan --compare-root ../base
 ```
 
-Every connected report is compared on both sides, so a report change that
-orphans a measure counts too. Findings gone since the base are listed as fixed.
-ripbi only compares folders; the pipeline supplies the other checkout.
+ripbi runs the same scan in both checkouts. Removing a visual can introduce
+a finding if that visual was the last place using a measure. The comparison
+also lists findings the branch fixed.
 
-In CI, the [GitHub Action](ci/github-action/) (`uses: bgarcevic/ripbi-action@v1`)
-and the [Azure Pipelines template](templates/ripbi-scan.yml) do this on every
-pull request; see [CI in five minutes](https://bgarcevic.github.io/ripbi/ci.html).
+![A comparison flags the new Sales Target measure and identifies 56 findings that already existed on the base branch](docs/media/compare-root.svg)
+
+The GitHub Action and Azure Pipelines template can prepare the base checkout
+for a pull request. [CI setup](https://bgarcevic.github.io/ripbi/ci.html) ·
+[GitHub Action](ci/github-action/) · [Azure Pipelines template](templates/ripbi-scan.yml)
 
 ## Exit codes
 
-| Code | Meaning |
-|------|---------|
-| `0`  | Nothing unused |
-| `1`  | Unused objects found |
-| `2`  | Error (bad path, ingestion failure, …) |
+For `ripbi scan`, the status tells a script how the scan went.
 
-```sh
-ripbi scan "samples/AdventureWorks Sales.pbip" -q   # no output; exit code only
-```
+| Code | What it means |
+| --- | --- |
+| `0` | The scan passed the checks you selected. |
+| `1` | The scan finished and found something that fails those checks. The AdventureWorks quickstart returns this code. |
+| `2` | ripbi could not complete the requested check. Read the error or, with `--strict`, the parser notices. |
 
-For version pinning, script review, source builds, and updates, see the
-[installation guide](https://bgarcevic.github.io/ripbi/installation.html).
+Use `--broken` to check broken references, `--compare-root` to check new
+findings, or `-q` for the exit code alone. [Scan reference](https://bgarcevic.github.io/ripbi/scan/overview.html#exit-codes)
 
 ## Seeing what ripbi sees
 
-When a scan result looks wrong — "why is this measure live?" — `ripbi report`
-prints the ingested report as data: pages → visuals → fields, with each
-visual's type, the fields it binds (and through which well, sort, or
-formatting rule), its filters, and any bindings that resolve to nothing in the
-model:
+To see which fields a visual uses, run `ripbi report`. Start at a page,
+find the visual, and read the fields it uses for values, sorting, filters,
+or formatting. The inventory also identifies references the model cannot
+resolve, for example when someone renamed a column.
 
 ```sh
 ripbi report "samples/AdventureWorks Sales.pbip"
 ```
 
-```text
-AdventureWorks Sales — 1 page, 17 visuals
-  Pages
-    └── Overview (ReportSection) — 17 visuals
-        ├── 11a03bbd46fd39147235 — donutChart
-        │     Category   column 'Product'[Category]
-        │     Y          measure 'Sales'[Cost] (inactive)
-        │     sort       column 'Product'[Category]
-        └── 3a1aeaede6fc79fe5066 — pivotTable
-              Rows       hierarchy 'Product'[Products] level 'Category'
-              …
-```
+In AdventureWorks, the donut chart on **Overview** uses the **Product**
+table's **Category** column both to group and to sort its values. For a
+script, use `--json` or `--plain`. [Report guide](https://bgarcevic.github.io/ripbi/report.html)
 
-`--json` (schema_version 1) and `--plain` (one tab-separated record per line)
-carry the same inventory for scripts. The command is informational: it always
-exits `0` on a produced inventory and `2` only on a real error, so it never
-disturbs `scan`'s exit-code contract. The full contract is documented in the
-user guide's [report chapter](https://bgarcevic.github.io/ripbi/report.html).
+<a id="why-is-something-alive-what-goes-with-it"></a>
 
-## Why is something alive? What goes with it?
+## What depends on a measure?
 
-`ripbi deps` explores one object from both sides: what it relies on
-(Dependencies) and what relies on it (Impact) — model objects and report
-bindings, each with its provenance. It is the deletion-planning view of the
-same graph `scan` uses for findings: the `used_by` annotation shows one hop,
-`deps --impact` shows the whole chain at once.
-
-![rib deps --impact for the Profit % measure on Sales: no model object uses it, and three visuals on one report page bind it](docs/media/deps.svg)
+Before editing a measure, use `ripbi deps` to see the objects it reads.
+Add `--impact` to follow the references the other way and see which measures
+or report visuals depend on it. Use `--depth 1` for just the immediate
+neighbors or `--graph` to draw the connections.
 
 ```sh
 ripbi deps "'Sales'[Sales]" --model "samples/AdventureWorks Sales.SemanticModel"
 ripbi deps "'Sales'[Sales]" --model "samples/AdventureWorks Sales.SemanticModel" --impact --depth 1
-ripbi deps --model "samples/AdventureWorks Sales.SemanticModel" --table Sales
 ```
 
-The command is read-only and informational: it exits `0` on any produced view
-(empty impact included) and `2` only on errors. `--graph` draws the slice as a
-topology diagram; `--plain` and `--json` never truncate. The full contract is
-documented in the user guide's
-[deps chapter](https://bgarcevic.github.io/ripbi/deps.html).
+![Three report visuals use the Profit % measure on the Sales table](docs/media/deps.svg)
+
+To explore a whole table, pass `--table Sales` in place of the measure.
+[Dependency guide](https://bgarcevic.github.io/ripbi/deps.html)
 
 ## How can one table filter another?
 
-Trace the relationships a filter can follow from a source table to a target
-table, including paths through intermediate tables. Each step shows both
-columns, their cardinalities, the cross-filter direction, and the active state.
+Use `ripbi filter-paths` to see which relationships carry a filter from
+one table to another. Each step names the columns at both ends, shows
+the one or many side, and tells you which way the filter travels.
 
 ```sh
 ripbi filter-paths --model "samples/AdventureWorks Sales.SemanticModel" --from Date --to Sales --include-inactive
@@ -212,15 +167,16 @@ ripbi filter-paths --model "samples/AdventureWorks Sales.SemanticModel" --from D
 
 In this sample, Date filters Sales by order date. The option also shows the
 inactive due-date and ship-date relationships. To browse routes across the
-whole model, use `ripbi filter-paths --long`. Results start with the longest
-route and show the offset for the next page. [Command guide](https://bgarcevic.github.io/ripbi/filter-paths.html)
+whole model, use `ripbi filter-paths --long` or the desktop **Long paths
+(3+ hops)** dropdown. Both list routes with three or more relationships,
+longest first. [Command guide](https://bgarcevic.github.io/ripbi/filter-paths.html)
 
 ## Where is this used in the code?
 
-`ripbi search` finds text in every DAX and Power Query expression of a model
-and its reports: measures, calculated columns and tables, calculation items,
-RLS filters, partitions, and report-level measures. It matches a
-case-insensitive substring by default, or a regular expression with `--regex`.
+Use `ripbi search` to find a function or column name in DAX and Power Query
+expressions. It also searches row-level security filters and report-level
+measures. By default it finds text regardless of case. Add `--regex` to
+search for a pattern.
 
 ```sh
 ripbi search DIVIDE --model "samples/AdventureWorks Sales.SemanticModel"
@@ -228,26 +184,34 @@ ripbi search "'Sales'[Sales Amount]" --model "samples/AdventureWorks Sales.Seman
 ripbi search --regex "Table\.\w+" --model "samples/AdventureWorks Sales.SemanticModel" --m
 ```
 
-`scan` also lists **duplicate measures**: measures whose DAX is the same once
-whitespace, comments, and name casing are ignored. They are advice and never
-change the exit code. The full contract is in the user guide's
-[search chapter](https://bgarcevic.github.io/ripbi/search.html).
+To find measures with the same DAX, run `ripbi scan`. Its duplicate-measure
+list ignores differences in spacing, comments, and letter case. Use it to
+review measures you might consolidate. These suggestions do not change the
+scan's exit code. [Expression search and duplicate measures](https://bgarcevic.github.io/ripbi/search.html)
 
 ## Desktop app (experimental)
 
-The same analysis in a window, for Windows, macOS and Linux: pick a model (or
-fetch one from your tenant), then browse what is unused and why. Each release
-attaches it as `ripbi-desktop-<version>-<target>`, and it updates itself.
-See [desktop-egui](desktop-egui/README.md).
+Open a local model or fetch one from your Power BI tenant. Review the reports
+to check, choose **Analyze model**, and select an object to see what references
+it. Download the `ripbi-desktop` archive for your platform.
+[Release downloads](https://github.com/bgarcevic/ripbi/releases/latest) · [Desktop walkthrough](desktop-egui/README.md)
 
-![The ripbi desktop app analyzing the AdventureWorks sample: 56 unused objects, filtered to measures, one selected to show what references it, then the light theme and the update card](docs/media/ripbi-desktop.gif)
+![AdventureWorks walkthrough showing checked reports, an unused measure, and the inactive ShipDateKey relationship](docs/media/ripbi-desktop.gif)
 
 ## Output
 
-Every flag and output format (human, `--summary`, `--plain`, `--json`, SARIF,
-Markdown, Azure DevOps) is documented in the user guide's
-[scan reference](https://bgarcevic.github.io/ripbi/scan/overview.html), and
-project settings in [`ripbi.toml`](https://bgarcevic.github.io/ripbi/config.html).
+Use `--summary` for counts in the terminal, `--plain` for tab-separated
+records, or `--json` for structured results. For a pull request, the same
+scan can produce a Markdown summary, a SARIF file for code scanning, or
+Azure DevOps annotations. [Scan reference](https://bgarcevic.github.io/ripbi/scan/overview.html) · [Project settings](https://bgarcevic.github.io/ripbi/config.html)
+
+## Why I built ripbi
+
+I liked Measure Killer and wanted a free tool I could run from a terminal,
+in CI, or from an agent. In my test with a shared model and 14 connected
+reports, the scan took a couple of seconds, compared with almost four minutes
+in Measure Killer. Guided automated cleanup and tenant-wide scanning are goals
+for the project.
 
 ## Contributing
 

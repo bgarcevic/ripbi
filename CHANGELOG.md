@@ -9,21 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Browse filter paths of three or more hops with `ripbi filter-paths --long`.
-  Routes appear longest first. Use `--limit` to set the page size and the
-  `--offset` shown in the results to load the next page.
-- Trace table-to-table filter paths with `ripbi filter-paths --from TABLE --to TABLE`.
-  Each step shows the columns, cardinalities, cross-filter direction, and active
-  state. Use `--include-inactive` to see paths that require activation.
+- See how one table can filter another with `ripbi filter-paths --from TABLE --to TABLE`
+  or the desktop **Filter paths** view. Choose a relationship to
+  inspect its columns, cardinality, direction, and active state. In the desktop
+  graph or list, you can also see which measures and calculation items call
+  `USERELATIONSHIP` on those columns.
+- Browse routes across the whole model with `ripbi filter-paths --long` or
+  **Long paths (3+ hops)** in the desktop app. The longest routes appear first,
+  ten per page. Choose a route to highlight its relationships. Both the CLI
+  and desktop let you include inactive relationships.
+
+- The desktop Tenant tab supports browser sign-in. Choose a workspace and
+  semantic model, preview the reports to check, then fetch their definitions.
 
 ### Changed
 
+- Desktop scan results group findings and exploration tools in a sidebar and
+  show which reports were checked on every view. Filter unused objects by name
+  or type and select an object to open its details. Changing the report inputs
+  prompts you to analyze again. The previous scan stays available until the
+  new one succeeds. **Scan coverage** shows the charts, checked reports and
+  their visuals, parser notices and logs. Pass a model path to `ripbi-desktop`
+  to open and analyze it.
 - In the Rust API, `Relationship::filtering` replaces the `filters_both_ways`
   field. It carries both endpoint cardinalities and the declared cross-filter
   setting. Call `filtering.direction()` for the effective direction.
 
 ### Fixed
 
+- The macOS Dock icon now has the same visible size as neighboring app icons.
 - TMDL scans now ignore Finder’s `.DS_Store` files in `definition/`, `tables/`,
   and `roles/`, eliminating unexpected-file notices for these files.
 

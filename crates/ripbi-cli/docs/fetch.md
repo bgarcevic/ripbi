@@ -1,24 +1,21 @@
 # `ripbi fetch`: download a model and every report built on it
 
-Use `fetch` when the model you want to clean up lives in a Power BI / Fabric
-workspace and its reports are spread across other workspaces. A scan is only as
-good as its report set: against one of a model's 34 reports, ripbi flagged 1559
-objects as unused; against all 34, 457. `fetch` finds every downstream report,
-tells you which ones you can read before downloading anything, and writes a folder
-that `ripbi scan` runs on with no flags:
+If a semantic model lives in a shared workspace, opening one local report can
+miss other reports that use the same fields. `ripbi fetch` finds reports tied
+to the model across workspaces and tells you which ones you can download.
+
+To preview coverage, sign in with Azure CLI and paste a model or report link
+from the Power BI service:
 
 ```sh
 az login
-ripbi fetch "https://app.powerbi.com/groups/<workspace>/datasets/<model>/details"
-cd Sales
-ripbi scan
+ripbi fetch --dry-run "https://app.powerbi.com/groups/<workspace>/datasets/<model>/details"
 ```
 
-`ripbi fetch --scan` does the last two steps for you. `--dry-run` prints the
-forecast and downloads nothing.
-
-The rest of this page is the detailed reference for inputs, sign-in, the forecast,
-the folder layout, and exit codes.
+Read the list of downloadable and inaccessible reports. To download the
+definitions and scan them together, rerun with `--scan` in place of
+`--dry-run`. To inspect them first, omit both flags. ripbi prints the folder
+it wrote, where you can run `ripbi scan` later.
 
 <!-- Maintainers: src/fetch.rs, src/fetch/ and crates/ripbi-service implement this contract. -->
 
@@ -95,16 +92,16 @@ non-interactive one refuses with exit `2` unless `--allow-incomplete` is given.
 
 ## Downloading
 
-Every export starts at once, then all are polled together, so the waits overlap
-instead of adding up. The service asks for 20 s before the first poll whatever the
-item, but most exports are ready in a few seconds: each is polled after 1 s, then
-after twice the last wait, never longer than the service's hint. Throttled answers
-are retried after their `Retry-After`. On a terminal a ticker keeps the wait visible
-(`◐ export · write  3/5 definitions  21.0s`), under the same rules as `scan`'s.
-The roles forecast is checked against the real
-answer: a report the forecast called readable that still answers `404` (item-level
-permissions) is recorded as `no_access`, and the run exits `2` unless
-`--allow-incomplete` (or the interactive confirmation) accepted a partial set.
+The model and report definitions download in parallel. On a terminal, the
+progress line shows how many definitions have arrived. ripbi checks the first
+export results after one second, then increases the wait up to the service's
+suggested interval. When the service throttles requests, ripbi waits for the
+`Retry-After` interval.
+
+Workspace roles predict whether an export will succeed. Item-level permissions
+can still prevent a download. If a report expected to be readable returns
+`404`, ripbi records it as `no_access` in the manifest. A partial set needs
+interactive confirmation or `--allow-incomplete` to succeed.
 
 ## The folder
 

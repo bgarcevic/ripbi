@@ -1,37 +1,25 @@
 # ripbi-cli — CONTEXT
 
-The `ripbi` binary. A thin front end over `ripbi-app` (discovery, config, and
-the scan, report, and deps pipelines, the scan verdict, and the JSON, SARIF,
-`##vso`, Markdown, and tx-rm writers) and `ripbi-core`: argument parsing
-(clap), human-readable output, and exit codes. `compare`, `config`,
-`discover`, `error`, `glob`, `markdown`, `sarif`, `tx_rm`, and `vso` are
-re-exported from `ripbi-app`, so `ripbi_cli::config` and friends keep working; see
-[ripbi-app/CONTEXT.MD](../ripbi-app/CONTEXT.MD) for them.
+Use this crate to change a command's flags, terminal output, or exit code.
+`ripbi-app` finds the inputs, runs the pipelines and prepares machine-readable
+results. `ripbi-core` reads the files and analyzes references. The CLI
+re-exports `compare`, `config`, `discover`, `error`, `glob`, `markdown`,
+`sarif`, `tx_rm`, and `vso` from the app layer for existing callers.
+See the [app crate guide](../ripbi-app/CONTEXT.MD) for those modules.
 
 ## Rules
 
-- **No analysis or orchestration logic here.** Ingestion, lexing, and graph work
-  live in `ripbi-core`; target resolution and finding bucketing live in
-  `ripbi-app`. This crate maps flags to requests and presents results.
-- This is the only crate allowed to print to stdout/stderr or set exit codes.
-- Exit codes: `0` clean, `1` unused objects found, auto date/time machinery no
-  report binds, or — only under `--broken` — broken visual bindings or DAX artifacts (issues #60/#84:
-  breakage is reported by default but gates only when selected) (CI gating), `2`
-  error (usage, discovery, ingestion, or `--strict`
-  skip notices). A model with no connected reports refuses with `2` unless
-  `--allow-no-reports` skips it: a `Skipped …` notice on stderr, exit `0`, no
-  stdout output. `update` reuses the same 0/1/2: `1` only from `--check` when a
-  newer release exists; a completed self-update is `0`. `report` is informational:
-  `0` for any produced inventory, `2` on error — it never gates on what it lists.
-  `deps` shares that contract: `0` for any produced view (empty impact included),
-  `2` on usage, discovery, lookup, or analysis error. `search` too: `0` with or
-  without matches, `2` on error. `report --allow-no-model`
-  trades the pairing refusal for a model-less listing (exit `0`); everything
-  else it lists is informational and never gates. `fetch` is `0` or `2`: `2` for
-  any error and for an incomplete report set nobody accepted (`--allow-incomplete`
-  or the prompt); with `--scan`, a fetched folder returns the scan's code.
-- Results to stdout; messages, notices, and errors to stderr. `-q` suppresses both.
-- `#![forbid(unsafe_code)]`.
+Map flags to app requests and render the results. Keep graph and ingestion
+logic in core, and target resolution and finding selection in the app.
+Send results to stdout and messages, notices, and errors to stderr. Quiet
+mode suppresses both. This crate owns process exit codes and forbids unsafe code.
+
+| Command | Successful run | Other exit codes |
+|---|---|---|
+| `scan` | 0 when clean, or when `--allow-no-reports` skips a model with no connected reports. A skip prints a stderr notice and leaves stdout empty. | 1 for selected unused objects or auto date/time findings. Broken findings count only with `--broken`. 2 for errors, a required report that cannot be found, or incomplete coverage under `--strict`. |
+| `report`, `deps`, `search`, `filter-paths` | 0 for a valid result, including an empty one. `report --allow-no-model` can list a report without pairing it to a model. | 2 for errors such as an invalid input or a failed lookup. |
+| `fetch` | 0 for a completed download with accepted coverage. With `--scan` it returns the scan's status. | 2 for a fetch error or an incomplete set whose download was not accepted. |
+| `update` | 0 after a successful update, or when already current. | 1 from `--check` when an update is available, 2 for errors. |
 
 ## Layout
 
@@ -50,7 +38,7 @@ command name is pinned to `ripbi` (`cli.rs`), so help and `--version` always say
 | `scan.rs` | `ripbi scan` over `ripbi_app::scan`: `request` maps `ScanArgs` to a `ScanRequest` (`--compare-root` adds the same request rebased onto the other checkout); `CliObserver` draws the pipeline's stages on the ticker, its notes as `·`/`!` lines, the pairing header (`pairing_announce`, capped to one line per fact; `--verbose` expands it), and the TTY picker; then the outcome renders in the chosen mode and `ScanOutcome::verdict` maps to the exit code. `CliObserver` is shared with `report` and `deps` (`unpaired` draws `report --allow-no-model`'s header). `write_skip_notices`, `Notes`, `consumer_hint`, and the side outputs (`--sarif-file`, `--json-file`, `--markdown-file`) stay here: they are presentation. `consumer_hint` asks about "other Excel workbooks" when the outcome's `workbooks` flag says a workbook was read (issue #172), and the pairing announce lists the workbooks read. Every byte on stdout and stderr matches the pre-split binary
 | `report.rs` + `report/render.rs` | `ripbi report` (issue #33) over `ripbi_app::report`: `request` maps `ReportArgs` to a `ReportRequest`; the app resolves, ingests, attributes `broken_bindings`, applies the filters, and computes `--used` and the empty-filter note (`empty_note`) — see `ripbi-app/CONTEXT.MD`. What stays here is presentation: four list views (`--pages`/`--visuals`/`--fields`/`--used`) hand-roll aligned tables via one `write_table` helper; the six glob filters prune the inventory for every mode. Human tree (connected pages and visuals, `filters (n)`/`unresolved (n)` group nodes, per-block label columns), `--plain` typed records, `--json` `schema_version: 1` (the inventory types and writer are `ripbi_app::report`'s, re-exported; contract: `docs/report.md`) |
 | `deps.rs` + `deps/` | `ripbi deps` (issue #20) over `ripbi_app::deps`: `request` maps `DepsArgs` to a `DepsRequest`; the app resolves, ingests, and projects the slices (`DepsOutput`) — see `ripbi-app/CONTEXT.MD`. What stays here is presentation. `deps/tree.rs` projects a slice into the human tree (`↩ already shown`, `↺ cycle`, a fixed expansion budget with an explicit footer); `deps/graph_view.rs` draws the `--graph` topology diagram (BFS layers, barycenter rows, deterministic, degrades past 24 nodes); `deps/render.rs` owns all three output modes — human, `--plain`, `--json` `schema_version: 1` (the writer is `ripbi_app::deps::json`, re-exported; contract: `docs/deps.md`), which never truncate. The Impact view's `Kept` section (`kept` records / JSON array) names the `ripbi_keep` annotations on the impact slice (`DependencyGraph::kept_by`, issue #151); the consumer and report filters drop it. The `Queried` section after it (`queried` records / JSON array) names the objects `--queries-from` logged queries reference (`DependencyGraph::queried_by`), with counts, never user names; the same filters drop it. Filters (`--consumer`/`--in-report`/`--on-page`) restrict results after full traversal, in the app |
-| `filter_paths.rs` | `ripbi filter-paths --from TABLE --to TABLE` traces directed model relationships. With `--long`, the command pages through paths of three or more hops across the model, longest first. See [the command contract](docs/filter-paths.md) |
+| `filter_paths.rs` | `ripbi filter-paths --from TABLE --to TABLE` traces directed model relationships. `--long` pages through model-wide paths of three or more hops, longest first. See [the command contract](docs/filter-paths.md) |
 | `search.rs` | `ripbi search` over `ripbi_app::search`: `request` maps `SearchArgs` to a `SearchRequest`; the app resolves, ingests, and matches. What stays here is presentation: the human blocks (owner heading, `line:column  text` with the match in the accent ink, a closing count), `--plain`'s seven tab-separated fields, and `--json` (the writer is `ripbi_app::search::write_json`; contract: `docs/search.md`). Exit `0` with or without matches, `2` on error |
 | `fetch.rs` + `fetch/` | `ripbi fetch` over `ripbi_app::fetch` (contract: `docs/fetch.md`): maps `FetchArgs` to a `FetchRequest` (`interactive` = stdin TTY, no `--no-input`, no `-q`) and `--auth` to the app's `token_source`; its `CliObserver` prints the sign-in line and the forecast (`fetch/render.rs`), runs the `picker`s and the incomplete-set `confirm`, and starts the `progress` ticker at the first export. Then `fetch/render.rs`'s summary, the kept-`ripbi.toml` warning, the folder on stdout, and exit `2` when the outcome is `refused`. `--scan` runs `scan::run_in` from inside the folder. `run_with` injects the `Service` (tests use `ripbi_service::fake`) |
 | `stub.rs` | `ripbi stub-report` (issue #130): resolves a `.SemanticModel` (PATH, its `definition/`, or the only one in the cwd), writes `ripbi_core::report_stub` into a fresh temp folder (or `--out`) with a relative `byPath` back to the model (canonical long paths; another drive is exit `2`), prints the `.pbip` path on stdout, opens it in Desktop when interactive on Windows (`should_open`; `--no-open`), and with `--wait` polls `.pbi/cache.abf` until a new save settles (`wait_for_save`). `--out` never overwrites: an existing `.Report`/`.pbip` is exit `2` unless `--force`, and `--force` replaces only a ripbi stub, never a real report. `scan` names stubs in a note and treats a model whose only reports are stubs like one with no reports (refusal, or the `--allow-no-reports` skip) |
@@ -77,4 +65,5 @@ command name is pinned to `ripbi` (`cli.rs`), so help and `--version` always say
 | The `report` command's output contract | [docs/report.md](docs/report.md) | Inventory shapes, plain records, JSON schema; keep in sync with `report/render.rs` and `ripbi-app`'s `report.rs` + `report/json.rs` |
 | The `fetch` command: sign-in, forecast, folder layout, `source.json` | [docs/fetch.md](docs/fetch.md) | Keep in sync with `fetch.rs`, `fetch/` here and in `ripbi-app`; the network side is [ripbi-service](../ripbi-service/CONTEXT.MD) |
 | The `deps` command's output contract | [docs/deps.md](docs/deps.md) | Tree/diagram/overview shapes, plain records, JSON schema, lookup and filter semantics; keep in sync with `deps/render.rs` and `ripbi-app`'s `deps.rs` + `deps/json.rs` |
+| The `filter-paths` command | [docs/filter-paths.md](docs/filter-paths.md) | Two-table queries, model-wide long paths, paging, and output formats |
 | Validation baseline (Measure Killer) | tests/fixtures/adventure-works-baseline.txt | Header documents the format and the accepted deltas |

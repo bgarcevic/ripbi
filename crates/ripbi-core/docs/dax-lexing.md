@@ -1,15 +1,21 @@
 # DAX lexing and reference resolution
 
-How a DAX expression becomes a list of object references. A lexer plus resolution — not a
-full parser: nothing here builds a parse tree, evaluates anything, or understands DAX
-semantics beyond "this shape names an object".
+In `SUM('Sales'[Amount])`, the tokenizer identifies a call and a qualified field.
+The binder looks up `'Sales'[Amount]` in the model. The built-in `SUM` has no model
+function to look up, so it contributes no dependency. The graph can now tell a
+user why a measure keeps the column alive without evaluating the measure.
+
+To trace a missing dependency, start with the token sequence
+in `dax/lexer.rs`, the reference shapes in `dax/refs.rs`, and the candidates
+returned by `dax::bind`. The [name resolution guide](name-resolution.md)
+explains ambiguous field references.
 
 ## Provenance
 
 The tokenizer (`src/dax/lexer.rs`) is a Rust port of SQLBI Whiteboard's `DaxLexer`
 ([sql-bi/SQLBI-Whiteboard](https://github.com/sql-bi/SQLBI-Whiteboard)), © SQLBI, MIT
-licensed. Their implementation is the authority on DAX's fiddly corners; the port keeps
-its behaviours verbatim where listed below and drops everything formatter-shaped:
+licensed. The table lists the scanner behavior the Rust port preserves and the formatting
+features outside its scope.
 
 | Ported as-is | Deliberately not ported |
 |---|---|
@@ -21,16 +27,15 @@ its behaviours verbatim where listed below and drops everything formatter-shaped
 | `//` and `--` line comments, `/* */` block comments | |
 | Tolerance-first scanning: unterminated delimiters run to EOF, never fail | |
 
-The original is hand-written (no generated grammar) and battle-tested against real-world
-models; its smoke tests (`SQLBI.Whiteboard.Core.SmokeTests`, DAX section) supplied the
-trickiest cases in the Rust test suite — the `Tricky :=` sample where a string contains
-`--` and must not become a comment, and the `SUMX ( Sales, … )` definition that must not
-mistake its own defined name for a use.
+Two tests adapted from SQLBI's DAX smoke tests are particularly useful when
+changing the lexer. In the `Tricky :=` example, `--` inside a string stays
+part of the string. In `SUMX ( Sales, … )`, the expression contributes a
+reference to the table. The definition header belongs to ingestion.
 
 ## Token grammar
 
-Whitespace produces no tokens, so the token after any token is exactly its next
-significant neighbour — the property the extraction rules rely on.
+The scanner skips whitespace. Two adjacent tokens can therefore match a
+reference even when spaces or line breaks separate them in the source.
 
 | Token | Matches | Notes |
 |---|---|---|
@@ -51,8 +56,7 @@ lexing allocates nothing but the token vector.
 
 ## Extraction rules
 
-A reference is never a single token, so extraction merges adjacent tokens by shape
-(`src/dax/refs.rs`):
+After tokenization, `src/dax/refs.rs` recognizes these shapes.
 
 1. `'Table'` + `[Name]` → qualified field reference.
 2. `Table` + `[Name]` → qualified field reference — unless `Table` is a keyword that
@@ -80,8 +84,9 @@ Two consequences worth stating outright:
 
 ## The conservatism rule
 
-The same rule as [name resolution](name-resolution.md): over-marking is harmless,
-under-marking deletes live code.
+When a reference is ambiguous, keep every plausible dependency. A finding can
+otherwise lead someone to remove a column or measure that a report uses. See
+[name resolution](name-resolution.md).
 
 - **Bare identifiers are table candidates.** `COUNTROWS(Sales)` must keep `Sales` alive
   even when no column of `Sales` is referenced anywhere. A variable or keyword that

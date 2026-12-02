@@ -1,36 +1,32 @@
 # Graph and liveness rules
 
-The dependency graph behind `ripbi scan` and `ripbi deps`: how it is built, each
-rule that keeps an object alive, and the two verdicts beside reachability (auto
-date/time and broken bindings). It is the specification for people auditing results
-or changing the analyzer; changes here change what `scan` suggests reviewing. For
-the user-facing summary, see
-[what counts as unused](https://bgarcevic.github.io/ripbi/unused.html).
+Suppose a card displays `[Total Sales]`, and the measure reads `Sales[Amount]`.
+The card gives ripbi a starting point. Following the measure's dependencies
+marks both the measure and the column as used. Remove the card and the next
+scan looks for any *other* way to reach those objects. For help interpreting
+the results, see [What counts as unused](https://bgarcevic.github.io/ripbi/unused.html).
 
 ## Shape
 
-One `DependencyGraph` per semantic model, shared by every report that connects to it.
-Nodes are `ObjectId`s — every model object, report measure, and fully stale
-bookmark, whether or not anything references them, so an isolated object can
-be reported unused. Edges point from user to
-used and carry their `Provenance` as the petgraph edge weight, written once at build
-time. Reverse queries (`consumers_of`) are plain reads; a second view over the graph
-(`ripbi deps`) must be pure rendering in the CLI.
+ripbi builds one `DependencyGraph` per semantic model. Each node represents an
+`ObjectId`, including objects with no references. Each edge points from an
+object to something it uses. Its `Provenance` records the reason, such as a
+measure expression or a role filter. `consumers_of` reads those same edges in
+reverse when you ask what depends on an object.
 
-Live report sites — visuals, pages, bookmarks — are not model objects and have no
-`ObjectId`, so their bindings live beside the graph as `roots`, each with its
-binding provenance. A fully stale bookmark is instead a dead node: its
-deleted-page saved fields are non-liveness edges to their resolved targets.
-An `RLS role 'Reader' filter` edge, by contrast, *is* an object-to-object edge: the role
-is a node.
+The graph shares one set of starting points, called *roots*, across all checked
+reports. A visual, page filter, or applicable bookmark can supply a root. The
+binding records which report and site supplied it. A fully stale bookmark has
+its own node so ripbi can explain which fields it used to reference. Those
+historical edges do not keep the fields alive.
 
 ## The conservatism rule
 
-Marking an object used too many is harmless. Marking one too few tells a user to delete
-live code. Where the rules below could go either way, they go wide. In particular:
-an unqualified `[Name]` keeps **every** candidate alive (never
-`UnqualifiedMatches::primary`), and an extended resolution adds candidates the plain
-binder does not know rather than fewer.
+If a reference could mean more than one object, keep every plausible target.
+Otherwise a scan could recommend reviewing an object that a report still
+needs. For example, an unqualified `[Name]` can refer to a measure or a column
+on the home table. Use all the matches for dependency edges.
+`UnqualifiedMatches::primary` is suitable for display only.
 
 ## The edge catalog
 
@@ -48,30 +44,21 @@ qualifying table alive — the nearest resolvable candidate the written form ass
 Unqualified, bare, and call references that match nothing keep nothing alive: there is
 nothing resolvable to point at.
 
-**M references.** Every M expression — a table partition or a shared expression — is
-lexed (`m::bind`, see [m-lexing.md](m-lexing.md)). The pipeline is M → tables/columns →
-DAX → reports, so deletion never breaks upstream, and the two directions of a mention
-split:
+**M references.** A Power Query partition reads inputs and produces columns.
+The graph follows these rules for partitions and shared expressions. See
+[Power Query (M) lexing](m-lexing.md) for the shapes recognized by `m::bind`.
 
-- a **shared expression** named in the text (a parameter, a staging query) keeps alive —
-  deleting it deletes the query the expression reads, which breaks refresh. M-to-M
-  chains flow one hop per edge;
-- a **table** named as a merge source (`Table.NestedJoin(…, #"Dim Lookup", …)`) or as a
-  qualified field access (`#"Dim Lookup"[Key]`) keeps alive, for the same reason. A
-  partition naming its *own* table creates no edge, and a dead table's partition keeps
-  nothing alive, because every M edge flows from its owner;
-- a **column** named by bracket field access (`each [Amount]`) or by the string
-  arguments of the column-centric built-ins
-  (`Table.ExpandTableColumn(Source, "Amount")`) keeps **nothing** alive. The column's
-  M mention is its supply chain — the query keeps producing the column and the model
-  just stops mapping it — so unloading it cannot break refresh. The naming expressions
-  travel with the finding instead (`UnusedObject::named_by_m`, rendered as the
-  `named_in_power_query` JSON field and the `⭘ Power Query also names it` annotation):
-  unloading is safe, and removing the column from the script *entirely* means editing
-  those steps too. Only **Data** columns carry that context — an M step can only name
-  a column it produces, so a calculated column matching an M name is coincidence
-  (auto date/time columns named like Desktop's date-template query), never supply
-  chain.
+| If the expression names… | What happens when its owner is used |
+|---|---|
+| A shared expression, such as a parameter or staging query | Keep the expression and follow its dependencies. |
+| A table, such as `#"Dim Lookup"` in `Table.NestedJoin` or `#"Dim Lookup"[Key]` | Keep the table. Deleting its query could break refresh. A partition's reference to its own table adds no edge. |
+| A column, such as `each [Amount]` or a column-name argument to `Table.ExpandTableColumn` | Record the mention on a data column's finding. A model can stop loading the column while M continues to produce it. Removing it from the query itself may require changes to the named steps. |
+
+A partition can keep its inputs alive only if the graph can reach the
+partition. Column mentions appear in `UnusedObject::named_by_m`, the
+`named_in_power_query` JSON field, and the terminal annotation
+`⭘ Power Query also names it`. Only data columns receive this context. A
+calculated column can share a name with an M output column by coincidence.
 
 Matching is by identifier tokens, case-insensitively: names inside comments and
 unrelated strings do not count (the one deliberate narrowing against the old substring
@@ -260,9 +247,12 @@ special-casing to annotate chains.
 
 ## Zero roots means everything is unused
 
-A model scanned with no reports and no roles has no reachability roots; every object
-comes back unused. That is the honest answer, not a special case: callers (the CLI)
-decide whether it is a finding or a missing report and should say so.
+A graph with no roots has no starting point, so traversal reaches no objects.
+Check all sources of roots when investigating an apparently empty scan. A
+security role, a `ripbi_keep` annotation, or an observed query can supply
+roots alongside report bindings. At the application layer, `ripbi scan`
+normally asks for a connected report. With `--allow-no-reports`, it skips a
+model for which it has no connected reports.
 
 ## The second verdict: auto date/time is a provenance question
 
@@ -326,6 +316,22 @@ policy, so the strong/weak-pass rules stay private to reachability).
 `graph/provenance.rs` carries the stable snake_case machine keys beside the
 `Display` phrases, and `lookup.rs` resolves user-written references to
 `ObjectId`s (shared, never `deps`-specific).
+
+### Following a filter between tables
+
+To trace how a date selection reaches sales, start with the relationship
+index in `filter_paths.rs`. For example, an active relationship from the
+date dimension to the sales fact table can filter orders by order date.
+A second, inactive relationship can connect the same tables by ship date.
+The query treats those as two routes with different columns. A caller can
+ask which measures or calculation items explicitly activate the second join
+with `USERELATIONSHIP`.
+
+`FilterGraph::query` follows a specified pair of tables.
+`FilterGraph::long_paths` visits model-wide routes of at least three hops
+in descending hop count. Both follow filter direction and visit each table
+at most once per route. See the [filter paths guide](https://bgarcevic.github.io/ripbi/filter-paths.html)
+for the commands, paging, and inactive relationship setting.
 
 ## Determinism
 
