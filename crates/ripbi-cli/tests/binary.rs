@@ -462,3 +462,53 @@ fn compare_root_rebases_a_relative_path_onto_the_other_checkout() {
         .code(1)
         .stdout(predicate::eq("measure\t'Sales'[Draft KPI]\n"));
 }
+
+#[test]
+fn filter_paths_uses_the_model_without_reports_in_all_three_output_modes() {
+    let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ripbi-core/tests/fixtures/tmsl/golden/model.bim");
+    let run = |from: &str, to: &str, flags: &[&str]| {
+        let mut command = ripbi();
+        command
+            .args(["filter-paths", "--model"])
+            .arg(&model)
+            .args(["--from", from, "--to", to])
+            .args(flags);
+        command.assert()
+    };
+    run("sales order", "sales", &["--no-color"])
+        .success()
+        .stderr("model.bim\n\n")
+        .stdout("'Sales Order' → 'Sales'  filter paths\n\n  1  'Sales Order'[SalesOrderLineKey] (1) → 'Sales'[SalesOrderLineKey] (*)  single · active\n\n1 active path\n");
+    run("Sales", "Sales Order", &["--include-inactive"])
+        .success()
+        .stdout(predicate::str::contains(
+            "1 path · 0 active · 1 requires activation",
+        ));
+    run("Sales", "Sales Order", &[])
+        .success()
+        .stdout(predicate::str::contains(
+            "No active filter path in this direction.",
+        ));
+    run("Sales Order", "Sales", &["--quiet"])
+        .success()
+        .stdout("")
+        .stderr("");
+    run("Sales", "Sales Order", &["--plain"])
+        .success()
+        .stdout("");
+    run("Sales", "Sales Order", &["--plain", "--include-inactive"])
+        .success()
+        .stdout(
+            "1\t1\t'Sales'[SalesOrderLineKey]\t1\t'Sales Order'[SalesOrder]\t1\tboth\tinactive\n",
+        );
+    let json = run("Sales Order", "Sales", &["--include-inactive", "--json"]).success();
+    let value: serde_json::Value = serde_json::from_slice(&json.get_output().stdout).unwrap();
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["paths"].as_array().unwrap().len(), 3);
+    assert_eq!(value["paths"][0][0]["source"]["cardinality"], "one");
+    assert_eq!(value["paths"][0][0]["target"]["cardinality"], "many");
+    run("Missing", "Sales", &[])
+        .code(2)
+        .stderr(predicate::str::contains("unknown table 'Missing'"));
+}

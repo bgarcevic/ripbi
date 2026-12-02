@@ -1950,8 +1950,11 @@ fn map_relationship(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Op
     relationship.from_column = from_column;
     relationship.to_table = to_table;
     relationship.to_column = to_column;
-    relationship.filters_both_ways =
-        crate::model::filters_both_ways(cross_filtering, from_cardinality, to_cardinality);
+    relationship.filtering = crate::model::RelationshipFiltering::from_metadata(
+        cross_filtering,
+        from_cardinality,
+        to_cardinality,
+    );
     Some(relationship)
 }
 

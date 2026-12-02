@@ -123,7 +123,7 @@ fn parse(document: &Value) -> TabularDatabase {
                 .get("IsActive")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
-            filters_both_ways: crate::model::filters_both_ways(
+            filtering: crate::model::RelationshipFiltering::from_metadata(
                 relationship
                     .get("CrossFilteringBehavior")
                     .and_then(Value::as_str),

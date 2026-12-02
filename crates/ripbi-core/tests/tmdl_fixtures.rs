@@ -214,7 +214,7 @@ fn golden_database() -> TabularDatabase {
                 to_table: "Sales Order".to_string(),
                 to_column: "SalesOrderLineKey".to_string(),
                 is_active: true,
-                filters_both_ways: false,
+                filtering: Default::default(),
                 storage: None,
             },
             Relationship {
@@ -230,7 +230,11 @@ fn golden_database() -> TabularDatabase {
                 // relationship on the pair must stay inactive.
                 is_active: false,
                 // `crossFilteringBehavior: bothDirections`.
-                filters_both_ways: true,
+                filtering: ripbi_core::model::RelationshipFiltering {
+                    from: ripbi_core::model::Cardinality::One,
+                    cross_filter: ripbi_core::model::CrossFilter::Both,
+                    ..Default::default()
+                },
                 storage: None,
             },
             Relationship {
@@ -241,7 +245,7 @@ fn golden_database() -> TabularDatabase {
                 to_table: "Sales Order".to_string(),
                 to_column: "DueDateKey".to_string(),
                 is_active: false,
-                filters_both_ways: false,
+                filtering: Default::default(),
                 storage: None,
             },
         ],

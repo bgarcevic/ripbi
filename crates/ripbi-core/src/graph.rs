@@ -1063,7 +1063,7 @@ mod tests {
                     to_table: "DimOld".to_string(),
                     to_column: "Key".to_string(),
                     is_active: true,
-                    filters_both_ways: false,
+                    filtering: Default::default(),
                     storage: None,
                 }],
                 ..Default::default()
@@ -1164,7 +1164,9 @@ mod tests {
         /// filters both ways.
         fn shared_dimension(sales_both_ways: bool) -> TabularDatabase {
             let mut sales = many_to_one("Sales", "Date", "DateKey");
-            sales.filters_both_ways = sales_both_ways;
+            if sales_both_ways {
+                sales.filtering.cross_filter = crate::model::CrossFilter::Both;
+            }
             TabularDatabase {
                 tables: vec![
                     plain_table("Sales", &["Amt", "DateKey"]),
@@ -1307,7 +1309,7 @@ mod tests {
                     to_table: "DimOld".to_string(),
                     to_column: "Key".to_string(),
                     is_active: false,
-                    filters_both_ways: false,
+                    filtering: Default::default(),
                     storage: None,
                 }],
                 ..Default::default()
@@ -1393,7 +1395,7 @@ mod tests {
                     to_table: "DimOld".to_string(),
                     to_column: "Key".to_string(),
                     is_active: false,
-                    filters_both_ways: false,
+                    filtering: Default::default(),
                     storage: None,
                 }],
                 ..Default::default()

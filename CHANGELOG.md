@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Trace table-to-table filter paths with `ripbi filter-paths --from TABLE --to TABLE`.
+  Each step shows the columns, cardinalities, cross-filter direction, and active
+  state. Use `--include-inactive` to see paths that require activation.
+
+### Changed
+
+- In the Rust API, `Relationship::filtering` replaces the `filters_both_ways`
+  field. It carries both endpoint cardinalities and the declared cross-filter
+  setting. Call `filtering.direction()` for the effective direction.
+
 ### Fixed
 
 - TMDL scans now ignore Finder’s `.DS_Store` files in `definition/`, `tables/`,

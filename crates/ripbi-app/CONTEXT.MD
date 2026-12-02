@@ -55,6 +55,8 @@ The other two commands follow the same shape, on the same `Observer`:
   or selector from memory, and whose `uses` and `bindings` list the raw
   edges and report bindings (the desktop Lineage and Inventory tabs).
 
+- `filter_paths::load` resolves a model without ingesting reports. `FilterGraph::query` finds the directed paths between two tables. `filter_paths::write_json` streams the paths in schema v1.
+
 - `search::run(&SearchRequest, …) -> SearchOutcome` — the matching expression
   lines (`Hit`) and the ingest skip notices. It resolves like `deps` (no
   zero-report refusal) and builds no graph. Interactive front ends split it:

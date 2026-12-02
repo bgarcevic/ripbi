@@ -364,7 +364,8 @@ impl Builder {
                     filtered,
                 };
                 self.filter_flows.push(flow(to_table, from_table));
-                if rel.filters_both_ways {
+                // Liveness conservatively allows reverse flow for automatic or unknown settings.
+                if rel.filtering.direction() != crate::model::CrossFilter::Single {
                     self.filter_flows.push(flow(from_table, to_table));
                 }
             }

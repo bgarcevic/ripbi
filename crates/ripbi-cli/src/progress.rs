@@ -58,6 +58,11 @@ pub const DEPS: Pipeline = Pipeline {
     stages: &["discover", "model", "reports", "graph", "slice"],
 };
 
+/// Filter paths need only the model and its relationship graph.
+pub const FILTER_PATHS: Pipeline = Pipeline {
+    stages: &["discover", "model", "graph"],
+};
+
 /// `ripbi fetch`, from the exports to the files on disk. Most of the wait is the
 /// service preparing the definitions, so `export` carries a `3/5` detail.
 pub const FETCH: Pipeline = Pipeline {
