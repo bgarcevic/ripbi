@@ -166,19 +166,7 @@ pub(super) fn load_database(
 ) -> Result<TabularDatabase> {
     let mut loader = Loader::new(name);
 
-    let mut entries: Vec<(String, PathBuf, bool)> = Vec::new();
-    for entry in fs::read_dir(definition)? {
-        let entry = entry?;
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        entries.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            entry.path(),
-            is_dir,
-        ));
-    }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (file_name, path, is_dir) in &entries {
+    for (file_name, path, is_dir) in &sorted_entries(definition)? {
         if *is_dir {
             match file_name.as_str() {
                 "tables" => loader.load_tables_dir(path, skips)?,
@@ -671,11 +659,11 @@ fn sorted_entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        entries.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            entry.path(),
-            is_dir,
-        ));
+        let name = entry.file_name();
+        if !is_dir && name == ".DS_Store" {
+            continue;
+        }
+        entries.push((name.to_string_lossy().into_owned(), entry.path(), is_dir));
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries)
@@ -2311,6 +2299,24 @@ fn map_function(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Functi
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[test]
+    fn finder_metadata_is_ignored_in_model_directories() {
+        let definition = tempfile::tempdir().unwrap();
+        for subdir in ["", "tables", "roles"] {
+            let dir = definition.path().join(subdir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(".DS_Store"), []).unwrap();
+        }
+        let unknown = definition.path().join(".unknown");
+        fs::write(&unknown, []).unwrap();
+
+        let mut skips = Vec::new();
+        load_database(definition.path(), None, &mut skips).unwrap();
+        assert_eq!(skips.len(), 1);
+        assert_eq!(skips[0].path, unknown);
+        assert_eq!(skips[0].kind, SkipKind::UnknownObject);
+    }
 
     fn parse(text: &str) -> Vec<Node> {
         parse_document(text, Path::new("test.tmdl"), &mut Vec::new()).expect("valid document")
