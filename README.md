@@ -32,6 +32,9 @@ alias `rib` in your user's `.local/bin` directory. If you have Rust, you can
 also run `cargo install ripbi`. For version pinning, script review, and
 updates, see the [installation guide](https://bgarcevic.github.io/ripbi/installation.html).
 
+For the desktop app on Apple silicon or Windows x64, use the
+[one-line desktop installer](desktop-egui/README.md#run).
+
 ## Quickstart
 
 Try a scan on the AdventureWorks sample from this repository.

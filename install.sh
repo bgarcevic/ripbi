@@ -9,8 +9,7 @@
 #   sh install.sh [--version v0.1.0]
 #
 # The script downloads the release archive, verifies its sha256 against the
-# published sha256sums.txt, and installs the binary into ~/.local/bin as both
-# `ripbi` and its short alias `rib` (a hard link to the same binary).
+# published sha256sums.txt, and installs the selected CLI or desktop release.
 
 set -eu
 # `| sh` often means dash, which has no pipefail; enable it only where it exists.

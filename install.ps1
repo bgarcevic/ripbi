@@ -4,9 +4,8 @@
 
 .DESCRIPTION
   Downloads the release zip, verifies its SHA-256 against the published
-  sha256sums.txt, and installs ripbi.exe into %USERPROFILE%\.local\bin as
-  both ripbi.exe and its short alias rib.exe (a hard link to the same
-  binary). Use --desktop to install the Windows desktop app instead.
+  sha256sums.txt, and installs the selected CLI or desktop executable
+  for the current user.
 
   Pipe directly (parameters are not passable this way; use RIPBI_VERSION):
 
