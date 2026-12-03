@@ -230,7 +230,7 @@ mod tests {
             let expected = icon(size);
             for (i, (pixel, reference)) in actual
                 .pixels()
-                .zip(expected.rgba.chunks_exact(4))
+                .zip(expected.rgba.as_chunks::<4>().0)
                 .enumerate()
             {
                 assert_eq!(pixel[3], reference[3], "{name} alpha at pixel {i}");
