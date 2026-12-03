@@ -9,8 +9,7 @@
 #   sh install.sh [--version v0.1.0]
 #
 # The script downloads the release archive, verifies its sha256 against the
-# published sha256sums.txt, and installs the binary into ~/.local/bin as both
-# `ripbi` and its short alias `rib` (a hard link to the same binary).
+# published sha256sums.txt, and installs the selected CLI or desktop release.
 
 set -eu
 # `| sh` often means dash, which has no pipefail; enable it only where it exists.
@@ -27,8 +26,9 @@ usage() {
   cat <<EOF
 ripbi installer
 
-Usage: install.sh [--version VERSION]
+Usage: install.sh [--desktop] [--version VERSION]
 
+  --desktop           install ripbi.app on an Apple silicon Mac
   --version VERSION   install a specific release ("v0.1.0" or "0.1.0")
   -h, --help          show this help
 
@@ -36,6 +36,7 @@ Environment:
   RIPBI_VERSION       same as --version
   RIPBI_VERBOSE=1     print every step
   RIPBI_INSTALL_DIR   install destination (default: ~/.local/bin)
+  RIPBI_DESKTOP_INSTALL_DIR   app destination (default: ~/Applications)
 EOF
 }
 
@@ -53,8 +54,13 @@ if [ "${RIPBI_VERBOSE:-0}" = "1" ]; then
 fi
 
 version=""
+desktop=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --desktop)
+      desktop=1
+      shift
+      ;;
     --version)
       [ $# -ge 2 ] || die "--version needs an argument"
       version="$2"
@@ -116,6 +122,14 @@ case "$(uname -s):$(uname -m)" in
     ;;
 esac
 
+if [ "$desktop" = 1 ]; then
+  [ "$target" = aarch64-apple-darwin ] || die "--desktop requires an Apple silicon Mac"
+  app_dir="${RIPBI_DESKTOP_INSTALL_DIR:-$HOME/Applications}"
+  if [ -e "$app_dir/ripbi.app" ] || [ -L "$app_dir/ripbi.app" ]; then
+    die "$app_dir/ripbi.app already exists. Use the app's built-in updater or move it first."
+  fi
+fi
+
 if [ -z "$version" ]; then
   version="${RIPBI_VERSION:-}"
 fi
@@ -131,6 +145,9 @@ case "$version" in
 esac
 
 archive="ripbi-${version}-${target}.tar.gz"
+if [ "$desktop" = 1 ]; then
+  archive="ripbi-desktop-${version}-${target}.zip"
+fi
 base="${REPO}/releases/download/v${version}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -154,6 +171,21 @@ if [ "$actual" != "$expected" ]; then
   die "checksum mismatch for ${archive}: expected ${expected}, got ${actual}"
 fi
 info "checksum ok"
+
+if [ "$desktop" = 1 ]; then
+  mkdir -p "$app_dir"
+  # Stage on the destination volume so Finder only sees a complete app.
+  stage=$(mktemp -d "$app_dir/.ripbi-install.XXXXXXXX")
+  trap 'rm -rf "$tmp" "$stage"' EXIT
+  ditto -x -k "${tmp}/${archive}" "$stage"
+  app="$stage/ripbi.app"
+  [ -x "$app/Contents/MacOS/ripbi-desktop" ] || die "the archive did not contain ripbi.app"
+  codesign --verify --strict "$app"
+  mv -n "$app" "$app_dir/"
+  [ ! -e "$app" ] || die "could not install ripbi.app: destination already exists"
+  printf 'Installed ripbi desktop %s. Open %s/ripbi.app in Finder.\n' "$version" "$app_dir"
+  exit 0
+fi
 
 tar -xzf "${tmp}/${archive}" -C "$tmp"
 binary="${tmp}/ripbi-${version}/ripbi"

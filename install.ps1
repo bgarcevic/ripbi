@@ -4,9 +4,8 @@
 
 .DESCRIPTION
   Downloads the release zip, verifies its SHA-256 against the published
-  sha256sums.txt, and installs ripbi.exe into %USERPROFILE%\.local\bin as
-  both ripbi.exe and its short alias rib.exe (a hard link to the same
-  binary).
+  sha256sums.txt, and installs the selected CLI or desktop executable
+  for the current user.
 
   Pipe directly (parameters are not passable this way; use RIPBI_VERSION):
 
@@ -22,13 +21,16 @@
 
   Environment: RIPBI_VERSION pins a release ("v0.1.0" or "0.1.0"),
   RIPBI_VERBOSE=1 prints every step, RIPBI_INSTALL_DIR overrides the
-  destination.
+  CLI destination. RIPBI_DESKTOP_INSTALL_DIR overrides the desktop destination.
 #>
 #Requires -Version 5.1
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
   [string]$Version = $env:RIPBI_VERSION,
-  [switch]$Help
+  [switch]$Desktop,
+  [switch]$Help,
+  [Parameter(ValueFromRemainingArguments)]
+  [string[]]$InstallerArguments
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,19 +56,34 @@ function Show-Help {
   Write-Host @'
 ripbi installer for Windows
 
-Usage: install.ps1 [-Version VERSION] [-Help]
+Usage: install.ps1 [--desktop] [-Version VERSION] [-Help]
 
   -Version VERSION   install a specific release ("v0.1.0" or "0.1.0")
+  --desktop          install ripbi-desktop.exe (also accepts -Desktop)
   -Help              show this help
 
 Environment:
   RIPBI_VERSION      same as -Version
   RIPBI_VERBOSE=1    print every step
-  RIPBI_INSTALL_DIR  install destination (default: %USERPROFILE%\.local\bin)
+  RIPBI_DESKTOP_INSTALL_DIR  desktop destination (default: %LOCALAPPDATA%\Programs\ripbi)
+  RIPBI_INSTALL_DIR  CLI destination (default: %USERPROFILE%\.local\bin)
 '@
 }
 
 try {
+  # PowerShell passes a double-dash option as a positional string in script calls.
+  foreach ($argument in $InstallerArguments) {
+    if ($argument -eq '--desktop') {
+      $Desktop = $true
+    } elseif ($argument -notlike '-*' -and -not $PSBoundParameters.ContainsKey('Version')) {
+      # Keep the original positional version argument.
+      $Version = $argument
+      $PSBoundParameters['Version'] = $Version
+    } else {
+      throw "Unknown argument '$argument'. See -Help."
+    }
+  }
+
   if ($Help) {
     Show-Help
     return
@@ -90,7 +107,8 @@ try {
     throw "'$Version' does not look like a release version"
   }
 
-  $archiveName = "ripbi-$Version-$target.zip"
+  $product = if ($Desktop) { 'ripbi-desktop' } else { 'ripbi' }
+  $archiveName = "$product-$Version-$target.zip"
   $base = "$Repo/releases/download/v$Version"
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ripbi-install-" + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $tmp -Force | Out-Null
@@ -116,9 +134,30 @@ try {
 
     $extractDir = Join-Path $tmp 'extracted'
     Expand-Archive -Path (Join-Path $tmp $archiveName) -DestinationPath $extractDir -Force
-    $exe = Join-Path (Join-Path $extractDir "ripbi-$Version") 'ripbi.exe'
-    if (-not (Test-Path $exe)) {
+    $exeName = "$product.exe"
+    $exe = Join-Path (Join-Path $extractDir "$product-$Version") $exeName
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
       throw 'the archive did not contain the expected binary'
+    }
+
+    if ($Desktop) {
+      $appDir = if ($env:RIPBI_DESKTOP_INSTALL_DIR) { $env:RIPBI_DESKTOP_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\ripbi' }
+      $directory = New-Item -ItemType Directory -Path $appDir -Force
+      $destination = Join-Path $directory.FullName $exeName
+      if (Test-Path -LiteralPath $destination) {
+        throw "$destination already exists. Use the app's built-in updater or move it first."
+      }
+
+      # Publish the verified binary only after the copy finishes, even across volumes.
+      $stagedExe = Join-Path $directory.FullName ([Guid]::NewGuid().ToString('N') + '.tmp')
+      try {
+        Copy-Item -LiteralPath $exe -Destination $stagedExe
+        [IO.File]::Move($stagedExe, $destination)
+      } finally {
+        Remove-Item -LiteralPath $stagedExe -ErrorAction SilentlyContinue
+      }
+      Write-Host "Installed ripbi desktop $Version. Open $destination to launch it."
+      return
     }
 
     $installDir = if ($env:RIPBI_INSTALL_DIR) { $env:RIPBI_INSTALL_DIR } else { Join-Path $env:USERPROFILE '.local\bin' }
