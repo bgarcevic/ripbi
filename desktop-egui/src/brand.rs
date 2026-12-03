@@ -8,8 +8,6 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, pos2};
 
 const TILE: Color32 = Color32::from_rgb(0x2e, 0xa0, 0x43);
 const GRID: f32 = 64.0;
-// In the Dock the visible tile occupies about four fifths of the icon canvas.
-const MACOS_TILE_FRACTION: f32 = 824.0 / 1024.0;
 const CORNER: f32 = 14.0;
 const NODE: f32 = 6.0;
 const EDGE: f32 = 4.0;
@@ -73,26 +71,20 @@ pub fn paint(painter: &egui::Painter, rect: Rect) {
 pub fn window_icon() -> egui::IconData {
     if cfg!(target_os = "macos") {
         // eframe supplies this image to the Dock while the app is running.
-        icon(256, MACOS_TILE_FRACTION)
+        icon(256)
     } else {
-        icon(64, 1.0)
+        icon(64)
     }
 }
 
-/// Rasterizes the whole mark at the given fraction of a square canvas.
-fn icon(size: u32, tile_fraction: f32) -> egui::IconData {
-    let tile_size = size as f32 * tile_fraction;
-    let inset = (size as f32 - tile_size) * 0.5;
-    let pixel = GRID / tile_size;
+fn icon(size: u32) -> egui::IconData {
+    let pixel = GRID / size as f32;
     let cover = |distance: f32| (0.5 - distance / pixel).clamp(0.0, 1.0);
     let marks = marks();
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let p = pos2(
-                (x as f32 + 0.5 - inset) * pixel,
-                (y as f32 + 0.5 - inset) * pixel,
-            );
+            let p = pos2((x as f32 + 0.5) * pixel, (y as f32 + 0.5) * pixel);
             let alpha = cover(rounded_square(p));
             let mut rgb = [TILE.r(), TILE.g(), TILE.b()].map(f32::from);
             for (mark, opacity) in &marks {
@@ -133,27 +125,12 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// The icon files each platform reads from disk, generated from the
-    /// mark: the exe's embedded `.ico` (Windows), the bundle's `.icns`
-    /// (macOS) and the `.desktop` file's PNG (Linux). Fails when they drift
-    /// from the geometry; `RIPBI_WRITE_ICONS=1 cargo test` rewrites them.
     #[test]
     fn icon_files_match_the_mark() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let files = [
             ("ripbi.ico", ico(&[16, 24, 32, 48, 64, 256])),
-            (
-                "ripbi.icns",
-                icns(&[
-                    (*b"icp4", 16),
-                    (*b"icp5", 32),
-                    (*b"ic07", 128),
-                    (*b"ic08", 256),
-                    (*b"ic09", 512),
-                    (*b"ic10", 1024),
-                ]),
-            ),
-            ("ripbi.png", png(icon(256, 1.0))),
+            ("ripbi.png", png(icon(256))),
         ];
         let write = std::env::var_os("RIPBI_WRITE_ICONS").is_some();
         for (name, bytes) in files {
@@ -182,7 +159,7 @@ mod tests {
 
     /// An ICO of PNG images, which Windows reads since Vista.
     fn ico(sizes: &[u32]) -> Vec<u8> {
-        let images: Vec<_> = sizes.iter().map(|&size| png(icon(size, 1.0))).collect();
+        let images: Vec<_> = sizes.iter().map(|&size| png(icon(size))).collect();
         let mut out = Vec::new();
         out.extend(0u16.to_le_bytes());
         out.extend(1u16.to_le_bytes()); // icon
@@ -201,19 +178,72 @@ mod tests {
         out
     }
 
-    /// An ICNS of PNG images, each under its size's type code.
-    fn icns(entries: &[([u8; 4], u32)]) -> Vec<u8> {
-        let mut body = Vec::new();
-        for &(kind, size) in entries {
-            let image = png(icon(size, MACOS_TILE_FRACTION));
-            body.extend(kind);
-            body.extend((image.len() as u32 + 8).to_be_bytes());
-            body.extend(image);
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_icons_match_the_mark() {
+        let temp = tempfile::tempdir().unwrap();
+        let asset = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/ripbi.icns");
+        let iconset = temp.path().join("ripbi.iconset");
+        let slots = [16, 32, 128, 256, 512].into_iter().flat_map(|points| {
+            [("", 1), ("@2x", 2)].map(move |(suffix, scale)| {
+                (
+                    format!("icon_{points}x{points}{suffix}.png"),
+                    points * scale,
+                )
+            })
+        });
+
+        let run_iconutil = |format: &str, input: &Path, output: &Path| {
+            let result = std::process::Command::new("iconutil")
+                .args(["-c", format, "-o"])
+                .arg(output)
+                .arg(input)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "iconutil: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        };
+
+        let generated = temp.path().join("ripbi.icns");
+        let write = std::env::var_os("RIPBI_WRITE_ICONS").is_some();
+        let bundle_icon = if write {
+            std::fs::create_dir(&iconset).unwrap();
+            for (name, size) in slots.clone() {
+                std::fs::write(iconset.join(name), png(icon(size))).unwrap();
+            }
+            run_iconutil("icns", &iconset, &generated);
+            &generated
+        } else {
+            &asset
+        };
+
+        // Decode the committed asset the way macOS does. Comparing container
+        // bytes alone missed corrupt Finder thumbnails in the small slots.
+        let decoded = temp.path().join("decoded.iconset");
+        run_iconutil("iconset", bundle_icon, &decoded);
+        for (name, size) in slots {
+            let actual = image::open(decoded.join(&name)).unwrap().to_rgba8();
+            assert_eq!(actual.dimensions(), (size, size), "{name}");
+            let expected = icon(size);
+            for (i, (pixel, reference)) in actual
+                .pixels()
+                .zip(expected.rgba.chunks_exact(4))
+                .enumerate()
+            {
+                assert_eq!(pixel[3], reference[3], "{name} alpha at pixel {i}");
+                // The legacy 16- and 32-pixel slots round-trip their mask
+                // separately, which can change RGB along translucent edges.
+                if pixel[3] == 255 {
+                    assert_eq!(&pixel.0[..3], &reference[..3], "{name} color at pixel {i}");
+                }
+            }
         }
-        let mut out = b"icns".to_vec();
-        out.extend((body.len() as u32 + 8).to_be_bytes());
-        out.extend(body);
-        out
+        if write {
+            std::fs::copy(generated, asset).unwrap();
+        }
     }
 
     fn pixel(icon: &egui::IconData, at: Pos2) -> [u8; 4] {
@@ -225,7 +255,7 @@ mod tests {
 
     #[test]
     fn icon_is_a_green_tile_with_a_white_live_node() {
-        let icon = icon(64, 1.0);
+        let icon = icon(64);
         assert_eq!(icon.rgba.len(), 64 * 64 * 4);
         assert_eq!(
             pixel(&icon, pos2(0.5, 0.5))[3],
@@ -239,13 +269,15 @@ mod tests {
     }
 
     #[test]
-    fn dock_tile_is_centered_with_transparent_margins() {
-        let icon = icon(256, MACOS_TILE_FRACTION);
-        let opaque = |x: usize, y: usize| icon.rgba[(y * 256 + x) * 4 + 3] != 0;
-        // 100 pixels of margin at 1024px correspond to 25 at 256px.
-        for i in 0..256 {
-            assert_eq!(opaque(i, 128), (25..231).contains(&i));
-            assert_eq!(opaque(128, i), (25..231).contains(&i));
+    fn finder_tile_reaches_all_four_edges() {
+        let icon = icon(16);
+        for point in [
+            pos2(0.0, 32.0),
+            pos2(63.0, 32.0),
+            pos2(32.0, 0.0),
+            pos2(32.0, 63.0),
+        ] {
+            assert_eq!(pixel(&icon, point), [0x2e, 0xa0, 0x43, 255]);
         }
     }
 }

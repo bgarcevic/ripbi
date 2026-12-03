@@ -134,7 +134,9 @@ cargo test --manifest-path desktop-egui/Cargo.toml
 
 `src/brand.rs` defines the mark once. It paints the header logo and the
 running window's icon, and its tests generate the files each platform reads
-from disk into `assets/`. Change the geometry, then regenerate:
+from disk into `assets/`. Run this on macOS to regenerate all three assets.
+The macOS test uses `iconutil` to build the standard and Retina sizes and
+check their decoded pixels against the mark.
 
 ```sh
 RIPBI_WRITE_ICONS=1 cargo test --manifest-path desktop-egui/Cargo.toml
