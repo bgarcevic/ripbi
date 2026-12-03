@@ -10,6 +10,30 @@ Download the `ripbi-desktop` archive for Windows x64, macOS on Apple silicon,
 or Linux x64. Extract it and open `ripbi-desktop.exe`, `ripbi.app`, or
 `ripbi-desktop`. [Release downloads](https://github.com/bgarcevic/ripbi/releases/latest)
 
+On an Apple silicon Mac, you can also install the latest release into
+`~/Applications` with the same installer used for the CLI:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | sh -s -- --desktop
+```
+
+The installer verifies the release checksum and installs the app bundle. Open
+`~/Applications/ripbi.app` in Finder. If macOS asks you to verify the developer,
+follow [Apple's first-launch instructions](https://support.apple.com/en-us/102445).
+To select a release, append `--version vX.Y.Z` with the desired tag.
+
+On Windows x64, run these commands in PowerShell to install the desktop release
+for your user:
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 -OutFile install.ps1
+.\install.ps1 --desktop
+```
+
+Open `%LOCALAPPDATA%\Programs\ripbi\ripbi-desktop.exe` to launch it.
+Use `-Version vX.Y.Z` to select a release or set `RIPBI_DESKTOP_INSTALL_DIR`
+to choose a different installation folder.
+
 ### Analyze a local model
 
 1. Open a `.pbip` project, a semantic model folder, or a model file such as a
