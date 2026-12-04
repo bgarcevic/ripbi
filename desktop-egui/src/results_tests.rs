@@ -157,6 +157,9 @@ fn sidebar_keeps_scan_context_visible_across_results_views() {
         button.click();
         harness.run_ok();
         harness.get_by_role_and_label(Role::Heading, title);
+        if destination == Tab::Search {
+            harness.get_by_role_and_label(Role::ComboBox, "Expression search scope");
+        }
         for label in ["AdventureWorks Sales", "AdventureWorks Sales.Report"] {
             let rect = harness.get_by_label(label).rect();
             assert!(

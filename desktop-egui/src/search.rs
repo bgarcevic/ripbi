@@ -182,12 +182,16 @@ impl Search {
             );
             ui.checkbox(&mut self.query.case_sensitive, "Match case");
             ui.checkbox(&mut self.query.regex, "Regex");
-            ComboBox::from_id_salt("search-scope")
+            let scope_picker = ComboBox::from_id_salt("search-scope")
                 .selected_text(self.query.scope.label())
                 .show_ui(ui, |ui| {
                     for scope in [Scope::Both, Scope::Dax, Scope::PowerQuery] {
                         ui.selectable_value(&mut self.query.scope, scope, scope.label());
                     }
+                });
+            ui.ctx()
+                .accesskit_node_builder(scope_picker.response.id, |node| {
+                    node.set_label("Expression search scope");
                 });
         });
         if let Some(error) = &self.error {
