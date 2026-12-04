@@ -131,14 +131,14 @@ fn configure(
             }
         }
         LintAction::Validate => {
-            let rule_count = validate_packs(request)?;
+            let (rule_count, skipped) = validate_packs(request)?;
             if args.quiet {
                 return Ok(0);
             }
             if args.json {
                 write_json(
                     out,
-                    &serde_json::json!({"schema_version":1,"packs":args.packs,"rule_count":rule_count}),
+                    &serde_json::json!({"schema_version":1,"packs":args.packs,"rule_count":rule_count,"skipped_rules":skipped}),
                 )?;
             } else {
                 writeln!(
@@ -146,6 +146,17 @@ fn configure(
                     "Validated {rule_count} rule(s) across {} pack(s).",
                     args.packs.len()
                 )?;
+                if !skipped.is_empty() {
+                    writeln!(
+                        out,
+                        "{} runnable, {} skipped.",
+                        rule_count - skipped.len(),
+                        skipped.len()
+                    )?;
+                }
+                for (id, reason) in skipped {
+                    writeln!(out, "Skipped {id}: {reason}")?;
+                }
             }
         }
         LintAction::Ignore(change) | LintAction::Unignore(change) => {
@@ -180,7 +191,10 @@ fn configure(
     Ok(0)
 }
 
-fn validate_packs(request: &LintRequest) -> Result<usize, ScanError> {
+fn validate_packs(
+    request: &LintRequest,
+) -> Result<(usize, std::collections::BTreeMap<String, String>), ScanError> {
+    let mut skipped = std::collections::BTreeMap::new();
     if request.packs.is_empty() {
         return Err(ScanError::new("pass a YAML or JSON file with --pack PATH"));
     }
@@ -188,6 +202,9 @@ fn validate_packs(request: &LintRequest) -> Result<usize, ScanError> {
     for path in &request.packs {
         let pack = lint::validate_pack(&request.cwd.join(path))?;
         for rule in &pack.rules {
+            if let Some(reason) = rule.skipped_reason() {
+                skipped.insert(rule.id.clone(), reason.to_owned());
+            }
             if !ids.insert(rule.id.to_ascii_uppercase()) {
                 return Err(ScanError::new(format!(
                     "{}: duplicate rule ID {}",
@@ -197,7 +214,7 @@ fn validate_packs(request: &LintRequest) -> Result<usize, ScanError> {
             }
         }
     }
-    Ok(ids.len())
+    Ok((ids.len(), skipped))
 }
 
 fn write_json(out: &mut dyn Write, value: &impl Serialize) -> io::Result<()> {
@@ -211,10 +228,13 @@ fn write_rule(out: &mut dyn Write, rule: &RuleInfo) -> io::Result<()> {
         "{}  {}  {}  {}  {}",
         rule.id,
         rule.severity,
-        rule.scope,
+        rule.bpa_scope.as_ref().unwrap_or(&rule.scope),
         if rule.enabled { "on" } else { "off" },
         rule.title
     )?;
+    if let Some(reason) = &rule.skipped_reason {
+        writeln!(out, "  Skipped: {reason}")?;
+    }
     if let Some(p) = rule.profile {
         writeln!(out, "  Included in {p} · {}", rule.source)?;
     } else {

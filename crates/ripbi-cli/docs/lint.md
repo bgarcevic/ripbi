@@ -118,6 +118,23 @@ ripbi lint Finance.pbip --enable-rule RIPBI_MODEL_INTERNAL_ORPHAN --stats-from F
 
 For removal candidates, CLI and desktop show the object's measured storage when available. Lint reads embedded statistics and accepts the same `--stats-from` sources and project setting as scan. A lower bound means the catalog lists only part of the storage. In-memory measurements come from VPAX. Different rules may identify the same bytes. Editing a DAX variable has no estimated storage saving.
 
+## Use an existing Tabular Editor BPARules.json
+
+Pass the original JSON file to either client. A team can keep the file under version control and use the same revision locally and in CI.
+
+```sh
+ripbi lint validate --bpa-rules quality/BPARules.json
+ripbi lint Finance.pbip --bpa-rules quality/BPARules.json --json
+```
+
+In desktop, open **Lint → Rules → Add rule pack…** and select the JSON file. The selection is saved in the project’s `ripbi.toml`. To configure it by hand, add `packs = ["quality/BPARules.json"]` under `[lint]`. Set `defaults = false` there to run only the imported packs. Otherwise, each imported rule takes precedence over a bundled rule with the same ID. Importing two files with the same rule ID produces a configuration error.
+
+For example, a rule with scope `Measure` and expression `Table.Name == "Sales" and Name.StartsWith("Temp")` finds measures whose names start with **Temp** in **Sales**. Both clients honor the rule’s ID, severity, minimum model compatibility level and existing ignore annotations. Imports are read-only and ignore `FixExpression`.
+
+The interpreter supports boolean logic, comparisons, selected TOM properties, string predicates, literal regular expressions, and collection checks such as `Columns.Any(IsHidden)` and `Measures.Count() > 5`. Direct `DependsOn` and `ReferencedBy` counts use the model’s DAX dependency graph. For recognized Microsoft expressions, ripbi can also reuse a built-in evaluator after checking the ID, scope and expression. Editing a predicate requires ripbi to evaluate the new expression.
+
+`lint validate` lists skipped IDs and the construct that prevented evaluation. In desktop, expand the rule or open **Coverage**. In lint JSON, inspect `rules[].skipped_reason` and per-model `coverage`. SARIF includes coverage warnings as tool notifications. With `--strict`, incomplete model coverage returns exit code 2.
+
 ## Add a rule
 
 Save the following as `quality/team.yaml`. The condition describes an object that should produce a finding.
@@ -138,7 +155,7 @@ ripbi lint validate --pack quality/team.yaml
 ripbi lint --pack quality/team.yaml
 ```
 
-Each `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule schema](lint-rule-pack.schema.json). Rules have unique case-insensitive IDs. Use one field and one operator per leaf, or combine predicates using `all: [...]`, `any: [...]` or `not: {...}`. Unknown facts stay unknown under negation. An `all` can still be decided by a false operand, and an `any` by a true one.
+Each native ripbi `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule schema](lint-rule-pack.schema.json). Rules have unique case-insensitive IDs. Use one field and one operator per leaf, or combine predicates using `all: [...]`, `any: [...]` or `not: {...}`. Unknown facts stay unknown under negation. An `all` can still be decided by a false operand, and an `any` by a true one.
 
 | Scope | Available fields |
 | --- | --- |
@@ -159,7 +176,7 @@ Each `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule schema](lint-
 | `report.custom_visual` | `name`, `used` (desktop pages) |
 | `model.dax_object` | `name`, `expression`, and the boolean BPA expression checks enumerated in the rule schema |
 
-Use `eq` for scalar equality, `gt`, `gte`, `lt` and `lte` for counts, and `starts_with` for case-sensitive text prefixes. Use `{field: expression, calls: EVALUATEANDLOG}` for a case-insensitive DAX function call. Pack files contain declarative local rules. Tabular Editor Dynamic LINQ and Python predicates use different formats.
+Use `eq` for scalar equality, `gt`, `gte`, `lt` and `lte` for counts, and `starts_with` for case-sensitive text prefixes. Use `{field: expression, calls: EVALUATEANDLOG}` for a case-insensitive DAX function call.
 
 The Fab Inspector page budget counts visible desktop visuals and excludes groups, shapes, slicers, action buttons and text boxes. Each Top N or advanced-filter check counts visuals with the given filter type once per page. The theme rule matches hex-looking text anywhere in the visual JSON, including titles. The alt-text rule accepts nonempty literal text and field-bound expressions, and exempts shapes. Enhanced PBIR supplies these facts for both folder and archive inputs. Legacy Layout supports the page budget based on page count and the visible-page height rule. The coverage result identifies missing visual facts.
 

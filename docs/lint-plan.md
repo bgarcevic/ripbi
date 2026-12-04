@@ -33,7 +33,7 @@ The current [model AST](../crates/ripbi-core/src/model.rs), [report AST](../crat
 
 ## What to take from the existing analyzers
 
-- **Tabular Editor** evaluates a Dynamic LINQ expression against a scoped set of Tabular Object Model objects. Its rule metadata includes an ID, compatibility level, severity and optional fix expression. Rule collections are layered by ID. Its on-model and on-object ignore annotations are the interoperability contract ripbi should implement first. Running arbitrary Tabular Editor expressions would require a separate compatibility project. [Rule evaluator](https://github.com/TabularEditor/TabularEditor/blob/4e050d23b5b203aa7805ca9a06c4a2823af6968f/TabularEditor/BestPracticeAnalyzer/BestPracticeRule.cs#L173-L252) · [Collection and ignore handling](https://github.com/TabularEditor/TabularEditor/blob/4e050d23b5b203aa7805ca9a06c4a2823af6968f/TabularEditor/BestPracticeAnalyzer/Analyzer.cs)
+- **Tabular Editor** evaluates a Dynamic LINQ expression against a scoped set of Tabular Object Model objects. Its rule metadata includes an ID, compatibility level, severity and optional fix expression. Rule collections are layered by ID. Its on-model and on-object ignore annotations are the interoperability contract ripbi should implement first. ripbi now imports the Dynamic LINQ subset described below. [Rule evaluator](https://github.com/TabularEditor/TabularEditor/blob/4e050d23b5b203aa7805ca9a06c4a2823af6968f/TabularEditor/BestPracticeAnalyzer/BestPracticeRule.cs#L173-L252) · [Collection and ignore handling](https://github.com/TabularEditor/TabularEditor/blob/4e050d23b5b203aa7805ca9a06c4a2823af6968f/TabularEditor/BestPracticeAnalyzer/Analyzer.cs)
 - **Microsoft Semantic Link Labs** separates model and report execution. Model rules use Python predicates over scoped TOM objects, with optional dependency and VertiPaq data. Its Microsoft-shaped JSON import maps recognized rules to implementations. The model scan takes a set of disabled rule IDs and skips those rules before iterating objects. The report runner collects PBIR-derived facts into DataFrames for pages, visuals, filters and other scopes, then evaluates a default or caller-supplied predicate against each scope. For example, its page rule counts *visible* visuals and flags more than 15. Adopt the explicit scope and data requirements. Treat numeric limits as configurable team policy. [Model engine and JSON import](https://github.com/microsoft/semantic-link-labs/blob/ee8e9d2b8055d6dc5efdb6cfb7e6d97b0fde8ec3/src/sempy_labs/semantic_model/_bpa_engine.py) · [Report runner](https://github.com/microsoft/semantic-link-labs/blob/ee8e9d2b8055d6dc5efdb6cfb7e6d97b0fde8ec3/src/sempy_labs/report/_report_bpa.py) · [Report rules](https://github.com/microsoft/semantic-link-labs/blob/ee8e9d2b8055d6dc5efdb6cfb7e6d97b0fde8ec3/src/sempy_labs/report/_report_bpa_rules.py)
 - **pbiplint** demonstrates offline evaluation, typed rule settings, model and object ignores, and testing ports against upstream findings. It supports a subset of Tabular Editor custom predicates. Its PBIR tooltip rule also checks the top-level page type, which ripbi's current binding-only reader misses. Use upstream fixture outcomes to compare behavior and document deliberate differences. [Configuration](https://github.com/pbiplint/pbiplint/blob/23965b72a42bc8e53a5822b7997d4540be5c1258/packages/cli/src/config.ts) · [Custom rule support](https://github.com/pbiplint/pbiplint/blob/23965b72a42bc8e53a5822b7997d4540be5c1258/packages/web/content/custom-rules.md) · [Ignore implementation](https://github.com/pbiplint/pbiplint/blob/23965b72a42bc8e53a5822b7997d4540be5c1258/packages/core/src/engine/ignore.ts) · [Page predicates](https://github.com/pbiplint/pbiplint/blob/23965b72a42bc8e53a5822b7997d4540be5c1258/packages/core/src/rules/pbi-inspector/pages.ts)
 
@@ -195,3 +195,33 @@ python3 scripts/verify_lint_catalog.py /tmp/pbiplint-samples
 ```
 
 The model comparison uses 11 Tabular Editor captures with 780 scored rule–model pairs and one upstream skip. Seven checks on the untyped-columns sample depend on data types inferred by the live engine. ripbi reports incomplete coverage for those missing types. Two further comparisons exercise DAX resolution. A calculation item references the supposedly unused Ordinal column, and the user-defined function `Set.Intersect` is distinct from the DAX function `INTERSECT`. The Rule Zoo duplicate-measure comparison expects the two matching SUM measures. Its two constant measures both return 1, below ripbi’s four-token minimum. The verifier checks the specific owners for each difference. Both Fab Inspector report captures contribute 11 checks each. [Verification script](../scripts/verify_lint_catalog.py)
+
+## Imported Tabular Editor rule coverage
+
+The acceptance test imports Microsoft's pinned `BPARules.json` unchanged. **68 of 71 rules run (96%)**. Every ID in the pinned catalog runs except the three below. A custom file that shares an ID with Microsoft still uses its own scope and expression. [Microsoft catalog](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/BestPracticeRules/BPARules.json)
+
+| Skipped upstream ID | Expression feature |
+| --- | --- |
+| `AVOID_DUPLICATE_MEASURES` | Compares normalized measure expressions using chained `Replace` calls and the outer object. The bundled token-based duplicate detector uses different matching criteria. |
+| `UNNECESSARY_COLUMNS` | Builds a string using concatenation and inspects several incoming reference collections. |
+| `USE_THE_DIVIDE_FUNCTION_FOR_DIVISION` | Uses .NET negative lookahead in a regular expression. |
+
+On the checked-in AdventureWorks Sales model, 61 rules have complete coverage. Seven more run with partial coverage because offline metadata omits some required facts. The regression test compares the exact affected object names for each of the 68 runnable rules, including those with zero findings. Normal tests read the checked-in capture and need only Rust.
+
+```sh
+cargo test --locked -p ripbi --test lint imported_microsoft_rules_match_the_adventureworks_tabular_editor_capture
+```
+
+To regenerate the reference independently, use the .NET 10 SDK and the Tabular Editor BPALib revision below. Run these commands from the ripbi repository root. The capture uses Tabular Editor’s TOM reader and analyzer for every rule and normalizes its owner names to ripbi’s display format. [Tabular Editor analyzer](https://github.com/TabularEditor/TabularEditor/blob/0fa23b1b251fcb8157a72c8d9e1d25b5cbbfba8c/TabularEditor/BestPracticeAnalyzer/BestPracticeRule.cs)
+
+```sh
+ref_dir=$(mktemp -d)
+git clone https://github.com/TabularEditor/TabularEditor.git "$ref_dir/te"
+git -C "$ref_dir/te" checkout 0fa23b1b251fcb8157a72c8d9e1d25b5cbbfba8c
+cp -R scripts/bpa-reference "$ref_dir/capture"
+dotnet run --project "$ref_dir/capture/capture.csproj" --framework net10.0 \
+  -p:TargetFrameworks=net10.0 -p:TabularEditorPath="$ref_dir/te" -- \
+  "samples/AdventureWorks Sales.SemanticModel/definition" \
+  crates/ripbi-core/src/lint/bpa/BPARules.json "$ref_dir/findings.json"
+diff -u crates/ripbi-cli/tests/fixtures/adventureworks-bpa.json "$ref_dir/findings.json"
+```

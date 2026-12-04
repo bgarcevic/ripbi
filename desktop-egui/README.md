@@ -85,7 +85,9 @@ model, look for the rule under that report.
 
 **Rules** lists errors first, followed by warnings and info. Search by name,
 ID, scope or source, and filter by severity and enabled status. Choose
-**Add rule pack…** to load a YAML or JSON file for the project.
+**Add rule pack…** to load a native ripbi pack or an existing Tabular Editor
+`BPARules.json` for the project. Expand an imported rule to see its TOM
+scope, category and any reason its expression was skipped.
 **Copy starter YAML** gives you a report-page limit to adapt. Expand
 a rule to change its severity, enable it, or adjust its supported limit.
 Use **Ignore rule** for a project, a semantic model, or your personal settings.

@@ -126,6 +126,8 @@ pub struct Predicate(Node);
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 enum Node {
+    #[serde(skip)]
+    Imported,
     All {
         all: Vec<Predicate>,
     },
@@ -239,6 +241,10 @@ impl Predicate {
         } else {
             Node::Any { any: predicates }
         }))
+    }
+
+    pub(super) fn imported() -> Self {
+        Self(Node::Imported)
     }
 
     pub(super) fn measure_calls(function: &str) -> Self {
@@ -368,6 +374,7 @@ impl Predicate {
 
     pub(super) fn evaluate<'a>(&self, fact: &impl Fn(Field) -> Option<Fact<'a>>) -> Option<bool> {
         let (parts, decisive) = match &self.0 {
+            Node::Imported => return None,
             Node::Test { field, operator } => return operator.test(fact(*field)?),
             Node::Not { not } => return not.evaluate(fact).map(|value| !value),
             Node::All { all } => (all, false),

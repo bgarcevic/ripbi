@@ -1068,3 +1068,45 @@ fn changing_inputs_discards_the_in_flight_worker() {
     assert!(send.send(Err("late result".into())).is_err());
     assert!(app.lint.stale);
 }
+
+#[test]
+fn add_tabular_editor_file_persists_rules_and_exposes_skipped_reasons() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("model.bim");
+    fs::write(&model, r#"{"model":{"tables":[{"name":"Sales","measures":[{"name":"Draft revenue","expression":"2"}]}]}}"#).unwrap();
+    let pack = dir.path().join("BPARules.json");
+    fs::write(&pack,r#"[{"ID":"DRAFT","Name":"Draft measure","Scope":"Measure","Expression":"Name.StartsWith(\"Draft\")"},{"ID":"OTHER","Name":"Other","Scope":"Measure","Expression":"UnknownMethod()"}]"#).unwrap();
+    let request = LintRequest {
+        cwd: dir.path().into(),
+        path: Some(model),
+        no_input: true,
+        no_user_config: true,
+        ..Default::default()
+    };
+    let mut view = View {
+        session: Some(Arc::new(lint::load(&request, &mut ()).unwrap())),
+        request: Some(request.clone()),
+        ..Default::default()
+    };
+    view.apply(&egui::Context::default(), Action::AddPack(pack));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while view.job.is_some() {
+        assert!(Instant::now() < deadline);
+        view.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let result = view.result.as_ref().unwrap();
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "DRAFT" && f.owner == "'Sales'[Draft revenue]")
+    );
+    assert!(result.coverage.iter().any(|c|c.rule_id=="OTHER" && c.reason.as_deref().unwrap().contains("UnknownMethod")));
+    assert!(
+        lint::rules(&request)
+            .unwrap()
+            .iter()
+            .any(|r| r.id == "DRAFT")
+    );
+}

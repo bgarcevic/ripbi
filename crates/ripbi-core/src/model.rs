@@ -49,6 +49,8 @@ pub(crate) fn is_keep_annotation(name: &str) -> bool {
 /// source format.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TabularDatabase {
+    /// Database compatibility level if the input supplies it.
+    pub compatibility_level: Option<u32>,
     /// Authored metadata indexed by folded TOM kind, parent and name.
     /// Populated by [`crate::ingest::semantic_model_for_lint`].
     pub bpa_objects: std::collections::BTreeMap<(String, String, String), BpaObject>,

@@ -136,6 +136,7 @@ impl Row {
 
 /// Every catalog table the mapping reads, loaded once.
 struct Catalog {
+    compatibility_level: Option<u32>,
     model_id: Option<i64>,
     models: Vec<Row>,
     data_sources: Vec<Row>,
@@ -241,6 +242,10 @@ impl Catalog {
         let models = rows("Model")?;
         let lint_rows = |name| if lint { rows(name) } else { Ok(Vec::new()) };
         Ok(Self {
+            compatibility_level: lint_rows("Database")?
+                .first()
+                .and_then(|r| r.int("CompatibilityLevel"))
+                .and_then(|v| v.try_into().ok()),
             model_id: models.first().map(Row::id),
             models,
             data_sources: lint_rows("DataSource")?,
@@ -324,6 +329,7 @@ impl Catalog {
                 bpa_ignores(OBJECT_TYPE_MODEL, id, "model", &mut notes)
             }),
             storage_bytes: storage.bytes,
+            compatibility_level: self.compatibility_level,
             ..TabularDatabase::default()
         };
 

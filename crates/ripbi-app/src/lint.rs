@@ -87,6 +87,15 @@ pub struct IgnoreSetting {
 /// An effective descriptor including project and user overrides.
 #[derive(Debug, Clone, Serialize)]
 pub struct RuleInfo {
+    /// Original Tabular Editor TOM scope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bpa_scope: Option<String>,
+    /// Category from the BPA file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Reason an imported expression cannot execute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_reason: Option<String>,
     /// Stable rule identifier.
     pub id: String,
     /// Human-readable rule name.
@@ -139,6 +148,8 @@ impl RuleFilter {
             rule.title.as_str(),
             rule.scope.as_str(),
             rule.source.as_str(),
+            rule.bpa_scope.as_deref().unwrap_or_default(),
+            rule.category.as_deref().unwrap_or_default(),
         ];
         let text = fields.join("\n").to_lowercase();
         query
@@ -835,7 +846,7 @@ impl LintOutcome {
             rule_id: rule.id.clone(),
             artifact: artifact.into(),
             artifact_kind: kind,
-            reason: match status {
+            reason: evaluation.reason.or_else(|| match status {
                 CoverageStatus::Inapplicable if rule.checks_duplicate_measures() => {
                     Some(format!("Report measure comparisons do not apply to {kind} inputs."))
                 }
@@ -860,7 +871,7 @@ impl LintOutcome {
                     rule.scope
                 )),
                 CoverageStatus::Evaluated => None,
-            },
+            }),
             status,
             checked: evaluation.checked,
             unknown,

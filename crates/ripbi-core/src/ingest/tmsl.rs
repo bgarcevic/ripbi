@@ -37,6 +37,9 @@ pub(super) fn load(
         ..Default::default()
     };
     if lint {
+        result.compatibility_level = database["compatibilityLevel"]
+            .as_u64()
+            .and_then(|v| v.try_into().ok());
         catalog::capture(&mut result, model, path, model_pointer, skips);
     }
     if !model.is_object() || model.get("tables").is_some_and(|v| !v.is_array()) {

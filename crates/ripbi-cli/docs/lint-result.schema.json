@@ -159,6 +159,9 @@
             "report.custom_visual"
           ]
         },
+        "bpa_scope": {"type":"string"},
+        "category": {"type":"string"},
+        "skipped_reason": {"type":"string"},
         "ignore_objects": {"type": "array", "items": {"type": "string"}},
         "enabled": {
           "type": "boolean"

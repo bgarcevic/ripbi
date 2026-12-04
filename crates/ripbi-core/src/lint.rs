@@ -3,6 +3,8 @@
 //! Pack predicates describe violations. The same predicate evaluator handles
 //! built-in rules and local packs. An unknown fact stays unknown under negation.
 
+mod bpa;
+pub use bpa::{BpaDefinition, import_bpa};
 mod column_rules;
 mod duplicates;
 pub use duplicates::{DuplicateEvaluation, evaluate_duplicate_measures};
@@ -140,6 +142,8 @@ pub struct Evaluation {
     pub findings: Vec<Hit>,
     /// Coverage for this rule on the selected input.
     pub status: CoverageStatus,
+    /// Specific reason supplied by the imported rule evaluator.
+    pub reason: Option<String>,
     /// Number of owners for which the predicate yielded a definite result.
     pub checked: usize,
     /// Number of owners for which the available facts were insufficient.
@@ -151,6 +155,7 @@ impl Evaluation {
         Self {
             findings: vec![],
             status,
+            reason: None,
             checked: 0,
             unknown: 0,
         }
@@ -227,6 +232,9 @@ pub fn evaluate_ingested_model(
 /// and source evidence for the full catalog. Report rules are inapplicable here.
 #[must_use]
 pub fn evaluate_model(rule: &Rule, model: &TabularDatabase) -> Evaluation {
+    if let Some(result) = bpa::evaluate(rule, model) {
+        return result;
+    }
     if rule.checks_duplicate_measures() {
         return evaluate_duplicate_measures(rule, Some(model), &[]).model;
     }

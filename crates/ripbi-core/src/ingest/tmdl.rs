@@ -377,6 +377,13 @@ impl Loader {
             match root.key.as_str() {
                 "database" => {
                     for child in &root.children {
+                        if child.key == "compatibilityLevel" {
+                            if self.lint {
+                                self.database.compatibility_level =
+                                    child.text().and_then(|s| s.parse().ok());
+                            }
+                            continue;
+                        }
                         if is_ignored(child) {
                             continue;
                         }

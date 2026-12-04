@@ -33,6 +33,7 @@ fn fixture(groups: &[&str]) -> PathBuf {
 /// into, field for field.
 fn golden_database() -> TabularDatabase {
     TabularDatabase {
+        compatibility_level: None,
         bpa_objects: Default::default(),
         bpa_ignored_rules: Vec::new(),
         name: Some("Mini".to_string()),

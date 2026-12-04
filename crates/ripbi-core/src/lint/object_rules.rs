@@ -186,7 +186,11 @@ pub(super) fn catalog() -> impl Iterator<Item = Rule> {
     })
 }
 
-fn tom_kind<'a>(obj: &'a BpaObject, db: &TabularDatabase, index: &ModelIndex) -> &'a str {
+pub(super) fn tom_kind<'a>(
+    obj: &'a BpaObject,
+    db: &TabularDatabase,
+    index: &ModelIndex,
+) -> &'a str {
     match obj.kind.as_str() {
         "Table" => match index.resolve_table(&obj.name).and_then(|h| db.table(h)) {
             Some(table) if table.calculation_group.is_some() => "CalculationGroup",

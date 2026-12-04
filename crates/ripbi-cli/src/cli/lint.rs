@@ -31,8 +31,13 @@ pub struct LintArgs {
     #[arg(long = "disable-rule", global = true, value_name = "ID")]
     pub disable_rules: Vec<String>,
 
-    /// Add a local YAML or JSON rule pack (repeatable).
-    #[arg(long = "pack", global = true, value_name = "PATH")]
+    /// Add a local YAML/JSON pack or Tabular Editor BPARules.json (repeatable).
+    #[arg(
+        long = "pack",
+        visible_alias = "bpa-rules",
+        global = true,
+        value_name = "PATH"
+    )]
     pub packs: Vec<PathBuf>,
 
     /// Select bundled rules (minimal, essential, full). Defaults to essential unless configured.

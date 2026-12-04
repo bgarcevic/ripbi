@@ -203,9 +203,11 @@ pub struct Rule {
     /// Guidance shown for every finding.
     pub message: String,
     #[serde(skip)]
-    origin: Option<&'static str>,
+    pub(super) origin: Option<&'static str>,
     #[serde(skip)]
-    profile: Option<Profile>,
+    pub(super) profile: Option<Profile>,
+    #[serde(skip)]
+    pub(super) bpa: Option<super::bpa::Import>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +251,7 @@ impl TryFrom<RuleDefinition> for Rule {
             severity: raw.severity,
             when,
             message: raw.message,
+            bpa: None,
             origin: None,
             profile: None,
         })
@@ -275,6 +278,7 @@ impl Rule {
             severity,
             when,
             message: message.into(),
+            bpa: None,
             origin: Some(source),
             profile: Some(profile),
         }

@@ -65,6 +65,24 @@ pub fn validate_pack(path: &Path) -> Result<RulePack, ScanError> {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let contents = contents.trim_start_matches('\u{feff}');
+    if extension == "json" && contents.trim_start().starts_with('[') {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(contents).map_err(|e| error(e.to_string()))?;
+        let definitions = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let id = row
+                    .get("ID")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("(missing ID)")
+                    .to_owned();
+                serde_json::from_value(row).map_err(|e| error(format!("BPA rule[{i}] {id}: {e}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        return ripbi_core::lint::import_bpa(definitions).map_err(error);
+    }
     // Keep the ID available when reporting errors in other fields of that rule.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -73,8 +91,8 @@ pub fn validate_pack(path: &Path) -> Result<RulePack, ScanError> {
         rules: Vec<serde_json::Value>,
     }
     let raw: PackFile = match extension.as_str() {
-        "yaml" | "yml" => serde_saphyr::from_str(&contents).map_err(|e| error(e.to_string()))?,
-        "json" => serde_json::from_str(&contents).map_err(|e| error(e.to_string()))?,
+        "yaml" | "yml" => serde_saphyr::from_str(contents).map_err(|e| error(e.to_string()))?,
+        "json" => serde_json::from_str(contents).map_err(|e| error(e.to_string()))?,
         _ => return Err(error("expected a .yaml, .yml, or .json file".into())),
     };
     let mut rules = Vec::with_capacity(raw.rules.len());
@@ -199,6 +217,16 @@ impl Policy {
                 continue;
             }
             for rule in validate_pack(&path)?.rules {
+                // An explicitly imported TE definition supersedes the bundled rule
+                // with that ID, even when its edited expression is unsupported.
+                if rule.bpa_metadata().is_some()
+                    && let Some(i) = policy.rules.iter().position(|(r, info)| {
+                        info.profile.is_some() && r.id.eq_ignore_ascii_case(&rule.id)
+                    })
+                {
+                    policy.rules.remove(i);
+                    ids.remove(&rule.id.to_ascii_uppercase());
+                }
                 policy.add(rule, path.display().to_string(), true, &mut ids)?;
             }
             policy.packs.push(path);
@@ -283,6 +311,11 @@ impl Policy {
         }
         let info = RuleInfo {
             id: rule.id.clone(),
+            bpa_scope: rule.bpa_metadata().map(|(_, scope)| scope.into()),
+            category: rule
+                .bpa_metadata()
+                .and_then(|(category, _)| category.map(str::to_owned)),
+            skipped_reason: rule.skipped_reason().map(str::to_owned),
             title: rule.title.clone(),
             severity: rule.severity,
             scope: rule.scope.to_string(),

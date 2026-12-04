@@ -585,3 +585,180 @@ fn model_only_cleanup_matches_the_golden_with_storage_and_scoped_suppressions() 
         .contains("cannot read stats")
     );
 }
+
+#[test]
+fn imported_microsoft_rules_match_the_adventureworks_tabular_editor_capture() {
+    let dir = TempDir::new("lint-bpa-reference");
+    // Run entirely from a copied model so developer settings in samples/ cannot affect the golden.
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/AdventureWorks Sales.SemanticModel");
+    let model = TempDir(dir.mkdir("AdventureWorks.SemanticModel"));
+    model.copy_tree(&source);
+    dir.write("ripbi.toml", "[lint]\ndefaults = false\n");
+    dir.write(
+        "BPARules.json",
+        include_str!("../../ripbi-core/src/lint/bpa/BPARules.json"),
+    );
+    let out = document(cli(
+        &dir,
+        &[
+            "--model",
+            "AdventureWorks.SemanticModel",
+            "--bpa-rules",
+            "BPARules.json",
+            "--no-input",
+            "--json",
+        ],
+        1,
+    ));
+    validate_result(&out);
+    let golden: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_str(include_str!("fixtures/adventureworks-bpa.json")).unwrap();
+    let rules = out["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), golden.len());
+    let mut skipped = Vec::new();
+    for rule in rules {
+        let id = rule["id"].as_str().unwrap();
+        let coverage = out["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["rule_id"] == id)
+            .unwrap();
+        if let Some(reason) = rule["skipped_reason"].as_str() {
+            assert_eq!(coverage["status"], "incomplete", "{id}");
+            assert!(coverage["reason"].as_str().unwrap().contains(reason));
+            skipped.push(id);
+            continue;
+        }
+        assert!(
+            coverage["reason"]
+                .as_str()
+                .is_none_or(|s| !s.contains("compatibility level")),
+            "{id}"
+        );
+        let mut found: Vec<_> = out["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == id)
+            .map(|f| f["owner"].as_str().unwrap().to_owned())
+            .collect();
+        found.sort();
+        assert_eq!(found, golden[id], "{id}");
+    }
+    skipped.sort_unstable();
+    assert_eq!(
+        skipped,
+        [
+            "AVOID_DUPLICATE_MEASURES",
+            "UNNECESSARY_COLUMNS",
+            "USE_THE_DIVIDE_FUNCTION_FOR_DIVISION"
+        ]
+    );
+    assert!(
+        out["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["status"] == "evaluated")
+            .count()
+            >= 57
+    );
+}
+
+#[test]
+fn custom_bpa_rules_use_the_file_expression_scope_and_compatibility() {
+    let dir = TempDir::new("lint-bpa-custom");
+    dir.write("model.bim",r#"{"compatibilityLevel":1500,"model":{"tables":[{"name":"Sales","columns":[{"name":"Amount","dataType":"double","sourceColumn":"amount"}],"measures":[{"name":"Base","expression":"1"},{"name":"Draft net","expression":"[Base]+1","annotations":[{"name":"BestPracticeAnalyzer_IgnoreRules","value":"{\"RuleIDs\":[\"TEAM_PREFIX\"]}"}]}]}]}}"#);
+    let rule = |id: &str, scope: &str, expression: &str| json!({"ID":id,"Name":id,"Category":"Team","Severity":2,"Scope":scope,"Expression":expression,"FixExpression":"Name = \"changed\""});
+    let mut higher = rule("FUTURE", "Measure", "true");
+    higher["CompatibilityLevel"] = json!(1600);
+    let rows = json!([
+        rule(DAX, "Measure", r#"Name.EndsWith("net")"#),
+        rule(
+            "TEAM_PREFIX",
+            "Measures",
+            r#"Table.Name == "Sales" and Name.StartsWith("Draft")"#
+        ),
+        rule(
+            "TEAM_COLUMNS",
+            "Table",
+            r#"Columns.Any(DataType = DataType.Double and Name.Contains("mou")) and Measures.Count() >= 2"#
+        ),
+        rule("TEAM_RE", "Measure", r#"RegEx.IsMatch(Name,"(?i)^base$")"#),
+        rule("TEAM_REFERENCED", "Measure", "ReferencedBy.Any()"),
+        rule("TEAM_DEPENDS", "Measure", "DependsOn.Count > 0"),
+        rule("TEAM_UNKNOWN", "Measure", "UnknownHelper(Name)"),
+        higher
+    ]);
+    dir.write("team.json", &format!("\u{feff}{rows}"));
+    let args = [
+        "--model",
+        "model.bim",
+        "--bpa-rules",
+        "team.json",
+        "--show-suppressed",
+        "--json",
+    ];
+    let result = document(cli(&dir, &args, 1));
+    validate_result(&result);
+    for (id, owner) in [
+        (DAX, "'Sales'[Draft net]"),
+        ("TEAM_PREFIX", "'Sales'[Draft net]"),
+        ("TEAM_COLUMNS", "table 'Sales'"),
+        ("TEAM_RE", "'Sales'[Base]"),
+        ("TEAM_REFERENCED", "'Sales'[Base]"),
+        ("TEAM_DEPENDS", "'Sales'[Draft net]"),
+    ] {
+        let found: Vec<_> = result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == id)
+            .collect();
+        assert_eq!(found.len(), 1, "{id}");
+        assert_eq!(found[0]["owner"], owner, "{id}");
+        assert_eq!(
+            !found[0]["suppressions"].as_array().unwrap().is_empty(),
+            id == "TEAM_PREFIX"
+        );
+    }
+    let coverage = result["coverage"].as_array().unwrap();
+    let future = coverage.iter().find(|c| c["rule_id"] == "FUTURE").unwrap();
+    assert_eq!(future["status"], "inapplicable");
+    assert!(future["reason"].as_str().unwrap().contains("1600"));
+    let validated = document(cli(
+        &dir,
+        &["validate", "--bpa-rules", "team.json", "--json"],
+        0,
+    ));
+    assert!(
+        validated["skipped_rules"]["TEAM_UNKNOWN"]
+            .as_str()
+            .unwrap()
+            .contains("UnknownHelper")
+    );
+    let mut strict = args.to_vec();
+    strict.push("--strict");
+    cli(&dir, &strict, 2);
+    let sarif = document(cli(
+        &dir,
+        &[
+            "--model",
+            "model.bim",
+            "--bpa-rules",
+            "team.json",
+            "--sarif",
+        ],
+        1,
+    ));
+    assert!(
+        sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["ruleId"] == "TEAM_RE")
+    );
+}

@@ -701,7 +701,7 @@ fn rules(
     ui.horizontal_wrapped(|ui| {
         if ui.button("Add rule pack…").clicked()
             && let Some(path) = rfd::FileDialog::new()
-                .set_title("Select a lint rule pack")
+                .set_title("Select a lint pack or Tabular Editor BPARules.json")
                 .add_filter("YAML or JSON", &["yaml", "yml", "json"])
                 .pick_file()
         {
@@ -741,7 +741,18 @@ fn rules(
         }
         ui.push_id(&rule.id, |ui| {
             ui.collapsing(&rule.title, |ui| {
-                ui.label(format!("{} · {} · {}", rule.id, rule.scope, rule.source));
+                ui.label(format!(
+                    "{} · {} · {}",
+                    rule.id,
+                    rule.bpa_scope.as_deref().unwrap_or(&rule.scope),
+                    rule.source
+                ));
+                if let Some(category) = &rule.category {
+                    ui.label(category);
+                }
+                if let Some(reason) = &rule.skipped_reason {
+                    ui.label(format!("Skipped: {reason}"));
+                }
                 ui.horizontal_wrapped(|ui| {
                     let mut enabled = rule.enabled;
                     if ui.checkbox(&mut enabled, "Enabled").changed() {
