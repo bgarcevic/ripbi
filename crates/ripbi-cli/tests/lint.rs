@@ -649,14 +649,7 @@ fn imported_microsoft_rules_match_the_adventureworks_tabular_editor_capture() {
         assert_eq!(found, golden[id], "{id}");
     }
     skipped.sort_unstable();
-    assert_eq!(
-        skipped,
-        [
-            "AVOID_DUPLICATE_MEASURES",
-            "UNNECESSARY_COLUMNS",
-            "USE_THE_DIVIDE_FUNCTION_FOR_DIVISION"
-        ]
-    );
+    assert_eq!(skipped, ["AVOID_DUPLICATE_MEASURES"]);
     assert!(
         out["coverage"]
             .as_array()
@@ -665,6 +658,52 @@ fn imported_microsoft_rules_match_the_adventureworks_tabular_editor_capture() {
             .filter(|c| c["status"] == "evaluated")
             .count()
             >= 57
+    );
+}
+
+#[test]
+fn imported_column_and_division_rules_match_tabular_editor_examples() {
+    const COLUMNS: &str = "UNNECESSARY_COLUMNS";
+    const DIVISION: &str = "USE_THE_DIVIDE_FUNCTION_FOR_DIVISION";
+    let dir = TempDir::new("lint-bpa-columns-division");
+    dir.write("model.bim", include_str!("fixtures/bpa-import-model.bim"));
+    dir.write("ripbi.toml", "[lint]\ndefaults = false\n");
+    let mut rules: Vec<Value> =
+        serde_json::from_str(include_str!("../../ripbi-core/src/lint/bpa/BPARules.json")).unwrap();
+    rules.retain(|rule| rule["ID"] == COLUMNS || rule["ID"] == DIVISION);
+    dir.write("team.json", &serde_json::to_string(&rules).unwrap());
+    let result = document(cli(
+        &dir,
+        &["--model", "model.bim", "--bpa-rules", "team.json", "--json"],
+        1,
+    ));
+    let owners = |id: &str| -> Vec<&str> {
+        result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["rule_id"] == id)
+            .map(|row| row["owner"].as_str().unwrap())
+            .collect()
+    };
+    // BPALib's reference run also matches the literal and the slash at end of input.
+    assert_eq!(owners(COLUMNS), ["'Sales'[Draft]"]);
+    assert_eq!(
+        owners(DIVISION),
+        [
+            "'Sales'[Fraction]",
+            "'Sales'[Literal]",
+            "'Sales'[Ratio]",
+            "'Sales'[Trailing slash]",
+            "calculation item 'Calculations'[Half]"
+        ]
+    );
+    assert!(
+        result["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["status"] == "evaluated")
     );
 }
 

@@ -198,15 +198,15 @@ The model comparison uses 11 Tabular Editor captures with 780 scored rule–mode
 
 ## Imported Tabular Editor rule coverage
 
-The acceptance test imports Microsoft's pinned `BPARules.json` unchanged. **68 of 71 rules run (96%)**. Every ID in the pinned catalog runs except the three below. A custom file that shares an ID with Microsoft still uses its own scope and expression. [Microsoft catalog](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/BestPracticeRules/BPARules.json)
+The acceptance test imports Microsoft's pinned `BPARules.json` unchanged. **70 of 71 rules run (99%)**. The remaining skipped rule is listed below. A custom file that shares an ID with Microsoft still uses its own scope and expression. [Microsoft catalog](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/BestPracticeRules/BPARules.json)
 
 | Skipped upstream ID | Expression feature |
 | --- | --- |
 | `AVOID_DUPLICATE_MEASURES` | Compares normalized measure expressions using chained `Replace` calls and the outer object. The bundled token-based duplicate detector uses different matching criteria. |
-| `UNNECESSARY_COLUMNS` | Builds a string using concatenation and inspects several incoming reference collections. |
-| `USE_THE_DIVIDE_FUNCTION_FOR_DIVISION` | Uses .NET negative lookahead in a regular expression. |
 
-On the checked-in AdventureWorks Sales model, 61 rules have complete coverage. Seven more run with partial coverage because offline metadata omits some required facts. The regression test compares the exact affected object names for each of the 68 runnable rules, including those with zero findings. Normal tests read the checked-in capture and need only Rust.
+The original `UNNECESSARY_COLUMNS` uses ripbi’s existing hidden-column evaluator, including DAX uses, relationships, hierarchies, sort-by columns, RLS filters and OLS permissions. The imported division check evaluates Microsoft’s two text patterns. A slash after a field or closing parenthesis qualifies when followed by the end of the expression or a character other than `/` or `*`. This can match inside quoted DAX text. The bundled division check uses DAX tokens.
+
+On the checked-in AdventureWorks Sales model, 63 rules have complete coverage. Seven more run with partial coverage because offline metadata omits some required facts. The regression test compares the exact affected object names for each of the 70 runnable rules, including those with zero findings. Normal tests read the checked-in capture and need only Rust.
 
 ```sh
 cargo test --locked -p ripbi --test lint imported_microsoft_rules_match_the_adventureworks_tabular_editor_capture

@@ -267,11 +267,15 @@ fn endpoints(t: &Table, c: &Column, r: &Relationship) -> (bool, bool) {
 struct DaxUses {
     referenced: HashSet<ObjectId>,
     aggregated: HashSet<ObjectId>,
+    unreadable_expression: bool,
 }
 
 impl DaxUses {
     fn read(db: &TabularDatabase) -> Self {
-        let mut uses = Self::default();
+        let mut uses = Self {
+            unreadable_expression: super::expression_rules::has_unreadable_expression(db),
+            ..Self::default()
+        };
         let index = ModelIndex::build(db);
         for expression in db.dax_expressions() {
             let mut tokens = dax::tokenize(expression.text);
@@ -709,15 +713,15 @@ impl Inputs<'_> {
             return Some(false);
         }
         let id = column_id(&self.table.name, &self.column.name);
-        if self
-            .dax
-            .get_or_init(|| DaxUses::read(self.db))
-            .referenced
-            .contains(&id)
-        {
+        let uses = self.dax.get_or_init(|| DaxUses::read(self.db));
+        if uses.referenced.contains(&id) {
             return Some(false);
         }
-        all([self.hidden(), self.protected().map(|protected| !protected)])
+        all([
+            self.hidden(),
+            self.protected().map(|protected| !protected),
+            (!uses.unreadable_expression).then_some(true),
+        ])
     }
 }
 

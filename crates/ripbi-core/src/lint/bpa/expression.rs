@@ -260,7 +260,15 @@ impl<'a> Parser<'a> {
             let expr = if name == "regex" {
                 self.expect(",")?;
                 let pattern = self.literal()?;
-                let regex = Regex::new(&pattern)
+                // IsMatch needs only a boolean. For these complete Microsoft patterns,
+                // consuming one non-comment character or matching EOF is equivalent to
+                // the two zero-width assertions. Other patterns keep their own semantics.
+                let pattern = match pattern.as_str() {
+                    r"\]\s*\/(?!\/)(?!\*)" => r"\]\s*/(?:[^/*]|\z)",
+                    r"\)\s*\/(?!\/)(?!\*)" => r"\)\s*/(?:[^/*]|\z)",
+                    other => other,
+                };
+                let regex = Regex::new(pattern)
                     .map_err(|e| format!("unsupported regular expression: {e}"))?;
                 Expr::Regex(Box::new(arg), regex)
             } else {

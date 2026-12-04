@@ -129,7 +129,6 @@ pub fn import_bpa(definitions: Vec<BpaDefinition>) -> Result<RulePack, String> {
             && !matches!(
                 row.id.as_str(),
                 "AVOID_DUPLICATE_MEASURES"
-                    | "UNNECESSARY_COLUMNS"
                     | "USE_THE_DIVIDE_FUNCTION_FOR_DIVISION"
                     | "FILTER_COLUMN_VALUES"
                     | "FILTER_MEASURE_VALUES_BY_COLUMNS"

@@ -169,3 +169,19 @@ fn udf_iterator_references_and_security_keep_hidden_columns_in_use() {
         ["'Other'[Fee]"]
     );
 }
+
+#[test]
+fn an_unreadable_dax_expression_cannot_establish_a_hidden_column_is_unused() {
+    let db = from_bim(&json!({"model":{"tables":[{"name":"Sales",
+        "columns":[{"name":"Candidate","isHidden":true}],
+        "measures":[{"name":"Unparsed","expression":42}]
+    }]}}));
+    let rules = catalog();
+    let rule = rules
+        .iter()
+        .find(|r| r.id == "UNNECESSARY_COLUMNS")
+        .unwrap();
+    let result = evaluate(rule, &db);
+    assert_eq!(result.status, CoverageStatus::Incomplete);
+    assert!(result.findings.is_empty());
+}
