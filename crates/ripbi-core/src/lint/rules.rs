@@ -51,6 +51,9 @@ pub enum Scope {
     /// A model DAX expression owner (measure, column, table, calculation item, KPI or RLS filter).
     #[serde(rename = "model.dax_object")]
     DaxObject,
+    /// An object in the model dependency graph.
+    #[serde(rename = "model.graph_object")]
+    GraphObject,
     /// A named TOM object.
     #[serde(rename = "model.object")]
     Object,
@@ -108,6 +111,7 @@ impl Scope {
         matches!(
             self,
             Self::DaxObject
+                | Self::GraphObject
                 | Self::Column
                 | Self::Object
                 | Self::Measure
@@ -130,6 +134,7 @@ impl fmt::Display for Scope {
             Self::DaxObject => "model.dax_object",
             Self::Column => "model.column",
             Self::Object => "model.object",
+            Self::GraphObject => "model.graph_object",
             Self::Model => "model",
             Self::Table => "model.table",
             Self::Relationship => "model.relationship",
@@ -361,10 +366,19 @@ pub fn curated_rules() -> Vec<Rule> {
             "Review the number of desktop pages in this report.",
             "ripbi",
         ),
+        (
+            "RIPBI_MODEL_INTERNAL_ORPHAN",
+            "No reference within the semantic model",
+            Scope::GraphObject,
+            Severity::Info,
+            Predicate::boolean(super::Field::NoInternalReferences, true),
+            "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
+            "ripbi",
+        ),
     ]
     .into_iter()
     .map(|row| {
-        let profile = if row.0 == PAGE_BUDGET {
+        let profile = if row.6 == "ripbi" {
             Profile::Full
         } else {
             Profile::Minimal

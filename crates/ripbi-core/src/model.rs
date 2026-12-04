@@ -222,7 +222,8 @@ pub struct StorageStats {
 }
 
 /// How [`StorageStats::bytes`] was measured.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SizeBasis {
     /// The exact sum of every file the storage catalog attributes to the object.
     #[default]

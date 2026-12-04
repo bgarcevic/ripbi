@@ -13,7 +13,7 @@ The CLI and desktop implement the four delivery increments below. The [command g
 | CLI exit codes, pack validation, JSON and SARIF | [CLI integration tests](../crates/ripbi-cli/tests/lint.rs) |
 | The desktop setup button, saving policies, stale selections and exported findings | [Desktop workflow tests](../desktop-egui/src/lint/tests.rs) |
 
-The shipped profiles are Minimal (3 rules), Essential (default, 22) and Full (83). Full includes 71 Microsoft model rules, 11 Fab Inspector report rules and ripbi's configurable page budget. The [full-catalog comparison](#reproduce-the-full-catalog-comparison) checks both report fixtures and 11 model fixtures against upstream captures. The CLI and desktop suites also exercise the checked-in Microsoft Revenue Opportunities sample.
+The shipped profiles are Minimal (3 rules), Essential (default, 22) and Full (85). Full includes 71 Microsoft model rules, 11 Fab Inspector report rules and ripbi’s configurable page budget, unused DAX variable and model-internal orphan checks. The [full-catalog comparison](#reproduce-the-full-catalog-comparison) checks both report fixtures and 11 model fixtures against upstream captures. The CLI and desktop suites also exercise the checked-in Microsoft Revenue Opportunities sample.
 
 ## Parser capabilities at the start of the plan
 

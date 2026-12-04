@@ -19,12 +19,24 @@ pub struct LintArgs {
     #[arg(long = "report", value_name = "PATH")]
     pub reports: Vec<PathBuf>,
 
+    /// Attach storage sizes from an ABF, PBIX or VPAX. Use none to disable discovery.
+    #[arg(long, value_name = "PATH")]
+    pub stats_from: Option<PathBuf>,
+
+    /// Enable a rule after applying profile and project settings (repeatable).
+    #[arg(long = "enable-rule", global = true, value_name = "ID")]
+    pub enable_rules: Vec<String>,
+
+    /// Disable a rule after applying profile and project settings (repeatable).
+    #[arg(long = "disable-rule", global = true, value_name = "ID")]
+    pub disable_rules: Vec<String>,
+
     /// Add a local YAML or JSON rule pack (repeatable).
     #[arg(long = "pack", global = true, value_name = "PATH")]
     pub packs: Vec<PathBuf>,
 
     /// Select bundled rules (minimal, essential, full). Defaults to essential unless configured.
-    #[arg(long, global = true, value_name = "PROFILE")]
+    #[arg(long, visible_alias = "ruleset", global = true, value_name = "PROFILE")]
     pub profile: Option<Profile>,
 
     /// Ignore a rule for this invocation (repeatable).
@@ -40,7 +52,7 @@ pub struct LintArgs {
     pub show_suppressed: bool,
 
     /// Exit 1 for findings at or above this severity (info, warning, error).
-    #[arg(long, value_name = "LEVEL")]
+    #[arg(long, visible_alias = "min-severity", value_name = "LEVEL")]
     pub fail_on: Option<Severity>,
 
     /// Exit 2 if an applicable rule has incomplete coverage.

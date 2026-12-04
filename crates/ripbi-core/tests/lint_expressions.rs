@@ -241,3 +241,38 @@ fn malformed_expressions_preserve_known_hits_and_independent_format_checks() {
         ["'Sales'[Broken]", "'Sales'[Missing]"]
     );
 }
+
+#[test]
+fn unsupported_var_syntax_marks_only_that_owner_unknown() {
+    let model = read(
+        json!([{"name":"Sales", "measures":[
+            measure("Known", "VAR a = 1 VAR b = 2 RETURN 3"),
+            measure("Used", "VAR a = 1 RETURN ABS(a)"),
+            measure("Malformed", "VAR a = 1 RETURN (a"),
+            measure("Unsupported", "VAR a = 1 RETURN @user")
+        ]}]),
+        json!([]),
+    );
+    let out = evaluate("RIPBI_UNUSED_DAX_VARIABLE", &model);
+    assert_eq!(
+        (out.status, out.checked, out.unknown),
+        (lint::CoverageStatus::Incomplete, 2, 2)
+    );
+    assert_eq!(out.findings.len(), 1);
+    assert_eq!(out.findings[0].label, "'Sales'[Known] · VAR a, b");
+}
+
+#[test]
+fn an_unreadable_expression_cannot_establish_the_absence_of_consumers() {
+    let model = read(
+        json!([{"name":"Sales", "measures":[
+            measure("Base", "1"), measure("UsesBase", "[Base]"),
+            {"name":"Opaque", "expression":42}
+        ]}]),
+        json!([]),
+    );
+    let out = evaluate("RIPBI_MODEL_INTERNAL_ORPHAN", &model);
+    assert_eq!(out.status, lint::CoverageStatus::Incomplete);
+    assert!(out.unknown > 0);
+    assert!(out.findings.is_empty());
+}

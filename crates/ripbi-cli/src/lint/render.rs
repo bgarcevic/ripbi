@@ -67,6 +67,9 @@ pub(super) fn human(
             write_owner(out, f, rule.map_or("", |r| r.scope.as_str()))?;
         }
         writeln!(out, "  {}", f.message)?;
+        if let Some(size) = f.reclaimable {
+            writeln!(out, "  Potential saving if removed: {size}")?;
+        }
         if verbose {
             writeln!(out, "  Rule    {}", f.rule_id)?;
         }

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Minimal or Full to narrow or expand the checks. Desktop findings show the affected object and suggested fix, with
   source locations under Details. Both interfaces support custom YAML or JSON
   packs, Tabular Editor ignore annotations, and JSON or SARIF exports.
+- Full also checks for unused DAX variables and objects with no model-internal
+  references. Removal candidates show measured storage when available.
 
 ### Changed
 

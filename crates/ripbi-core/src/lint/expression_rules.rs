@@ -24,6 +24,7 @@ pub(super) enum Check {
     UnqualifiedColumn,
     QualifiedMeasure,
     DuplicateMeasure,
+    UnusedVariable,
     IntersectCall,
     DivisionOperator,
     IferrorCall,
@@ -72,6 +73,14 @@ const RULES: &[(Check, &str, &str, Severity, Profile, &str)] = &[
         Severity::Warning,
         Profile::Essential,
         "Review the shared DAX and consolidate measures that serve the same purpose.",
+    ),
+    (
+        UnusedVariable,
+        "RIPBI_UNUSED_DAX_VARIABLE",
+        "Unused DAX variable",
+        Severity::Warning,
+        Profile::Full,
+        "Remove the unused VAR declaration or reference it in the expression.",
     ),
     (
         IntersectCall,
@@ -187,7 +196,11 @@ pub(super) fn catalog() -> Vec<Rule> {
                     severity,
                     Predicate::boolean(Field::DaxCheck(field), true),
                     message,
-                    super::rules::MICROSOFT_BPA,
+                    if field == UnusedVariable {
+                        "ripbi"
+                    } else {
+                        super::rules::MICROSOFT_BPA
+                    },
                 ),
                 profile,
             )
@@ -207,6 +220,13 @@ impl Check {
                     | Kind::KpiTrend
                     | Kind::KpiStatus
                     | Kind::RlsFilter
+            ),
+            UnusedVariable => matches!(
+                k,
+                Kind::Measure
+                    | Kind::CalculationItem
+                    | Kind::CalculatedColumn
+                    | Kind::CalculatedTable
             ),
             QualifiedMeasure => matches!(
                 k,
@@ -342,6 +362,25 @@ fn direct_query(db: &TabularDatabase) -> Option<bool> {
     result
 }
 
+pub(super) fn has_unreadable_expression(db: &TabularDatabase) -> bool {
+    db.bpa_objects.values().any(|o| {
+        [
+            "expression",
+            "formatStringDefinition",
+            "targetExpression",
+            "trendExpression",
+            "statusExpression",
+            "filterExpression",
+        ]
+        .iter()
+        .any(|key| {
+            o.properties
+                .get(key)
+                .is_some_and(serde_json::Value::is_null)
+        })
+    })
+}
+
 struct Context<'a> {
     db: &'a TabularDatabase,
     index: OnceCell<ModelIndex>,
@@ -376,22 +415,7 @@ impl<'a> Context<'a> {
                     }
                 }
             }
-            let incomplete = self.db.bpa_objects.values().any(|o| {
-                [
-                    "expression",
-                    "formatStringDefinition",
-                    "targetExpression",
-                    "trendExpression",
-                    "statusExpression",
-                    "filterExpression",
-                ]
-                .iter()
-                .any(|key| {
-                    o.properties
-                        .get(key)
-                        .is_some_and(serde_json::Value::is_null)
-                })
-            });
+            let incomplete = has_unreadable_expression(self.db);
             (used, incomplete)
         })
     }
@@ -450,6 +474,7 @@ impl<'a> Context<'a> {
             }
             DivisionOperator => syntax::division_operator(text()?),
             DuplicateMeasure => self.duplicate(target)?,
+            UnusedVariable => !dax::variables::unused_variables(text()?)?.is_empty(),
             DirectMeasureReference => syntax::direct_measure_reference(text()?, self.index()),
             UnqualifiedColumn | QualifiedMeasure => self.qualification(check, text()?),
             UnreferencedHiddenMeasure => {
@@ -515,24 +540,39 @@ pub(super) fn evaluate(rule: &Rule, db: &TabularDatabase) -> Evaluation {
         let Some(target) = Target::new(db, expr) else {
             continue;
         };
-        let matched = rule.when.evaluate(&|field| match field {
-            Field::Name => Some(Fact::Text(target.name)),
-            Field::Expression => target.text().map(Fact::Text),
-            Field::DaxCheck(check) => cx.check(check, &target).map(Fact::Boolean),
-            _ => None,
-        });
-        let (status, _) = owners.entry(target.owner).or_insert((
+        let (matched, unused_names) = if builtin == Some(UnusedVariable) {
+            let names = target.text().and_then(dax::variables::unused_variables);
+            (
+                names.as_ref().map(|names| !names.is_empty()),
+                names.unwrap_or_default(),
+            )
+        } else {
+            let matched = rule.when.evaluate(&|field| match field {
+                Field::Name => Some(Fact::Text(target.name)),
+                Field::Expression => target.text().map(Fact::Text),
+                Field::DaxCheck(check) => cx.check(check, &target).map(Fact::Boolean),
+                _ => None,
+            });
+            (matched, Vec::new())
+        };
+        let (status, _, names) = owners.entry(target.owner).or_insert((
             Some(false),
             target.object.map_or(&[][..], |o| o.ignores.as_slice()),
+            Vec::new(),
         ));
+        names.extend(unused_names);
         if matched == Some(true) || (*status == Some(false) && matched.is_none()) {
             *status = matched;
         }
     }
     let mut result = Evaluation::new(CoverageStatus::Evaluated);
-    for (owner, (matched, ignores)) in owners {
+    for (owner, (matched, ignores, names)) in owners {
         result.record(matched, || {
-            semantic_hit(owner, rule, &db.bpa_ignored_rules, ignores)
+            let mut hit = semantic_hit(owner, rule, &db.bpa_ignored_rules, ignores);
+            if !names.is_empty() {
+                hit.label = format!("{} · VAR {}", hit.label, names.join(", "));
+            }
+            hit
         });
     }
     result

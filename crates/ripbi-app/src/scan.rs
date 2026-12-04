@@ -2126,7 +2126,7 @@ fn model_name(model_path: &Path) -> Option<String> {
 /// cannot be read fails the scan; an auto-detected cache only earns a note, so
 /// a stale or foreign `.pbi/` folder never blocks the analysis. Coverage and
 /// staleness notes are informational — `--strict` does not gate on them.
-fn attach_storage(
+pub(crate) fn attach_storage(
     model: &mut ripbi_core::TabularDatabase,
     model_path: &Path,
     setting: Option<config::StatsSetting>,

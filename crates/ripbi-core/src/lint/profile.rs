@@ -9,8 +9,10 @@ pub enum Profile {
     Minimal,
     /// Common correctness and maintainability checks.
     #[default]
+    #[serde(alias = "default")]
     Essential,
     /// Every bundled rule, including formatting conventions and budgets.
+    #[serde(alias = "strict")]
     Full,
 }
 
@@ -29,8 +31,8 @@ impl FromStr for Profile {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "minimal" => Ok(Self::Minimal),
-            "essential" => Ok(Self::Essential),
-            "full" => Ok(Self::Full),
+            "essential" | "default" => Ok(Self::Essential),
+            "full" | "strict" => Ok(Self::Full),
             _ => Err(format!(
                 "unknown profile '{value}' (choose minimal, essential or full)"
             )),

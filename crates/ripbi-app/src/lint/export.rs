@@ -109,6 +109,9 @@ fn sarif_result(f: &Finding, root: &Path) -> Value {
         }],
         "properties": {"member": f.location.member, "jsonPointer": f.location.pointer}
     });
+    if let Some(size) = f.reclaimable {
+        row["properties"]["reclaimable"] = json!(size);
+    }
     if let Some(group) = f.duplicate_group {
         row["properties"]["duplicateGroup"] = json!(group);
     }

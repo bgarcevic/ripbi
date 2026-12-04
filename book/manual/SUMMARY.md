@@ -32,6 +32,7 @@
   - [SARIF, Markdown, Azure DevOps](scan/ci-formats.md)
   - [Validation and known boundaries](scan/boundaries.md)
 - [ripbi lint — check best practices](lint.md)
+  - [Lint JSON output](output.md)
 - [ripbi deps — trace dependencies](deps.md)
 - [ripbi filter-paths — follow a filter between tables](filter-paths.md)
 - [ripbi search — find expressions](search.md)

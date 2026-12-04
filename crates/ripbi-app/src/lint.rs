@@ -35,6 +35,12 @@ pub struct LintRequest {
     pub path: Option<PathBuf>,
     /// Explicit semantic model.
     pub model: Option<PathBuf>,
+    /// Storage evidence for a metadata-only model (or "none" to bypass discovery).
+    pub stats_from: Option<PathBuf>,
+    /// Explicit rule enable/disable overrides for this invocation.
+    pub enable_rules: Vec<String>,
+    /// Rules disabled for this invocation.
+    pub disable_rules: Vec<String>,
     /// Additional report inputs.
     pub reports: Vec<PathBuf>,
     /// Additional YAML or JSON rule packs.
@@ -91,6 +97,9 @@ pub struct RuleInfo {
     pub severity: Severity,
     /// Type of object this rule checks.
     pub scope: String,
+    /// Object identity globs suppressed for this rule.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignore_objects: Vec<String>,
     /// Whether the rule is evaluated.
     pub enabled: bool,
     /// Smallest bundled profile containing this rule, absent for custom rules.
@@ -170,9 +179,33 @@ pub struct Finding {
     pub location: Location,
     /// Sources of matching suppressions, empty for an active finding.
     pub suppressions: Vec<String>,
+    /// Measured object size potentially reclaimable if removal is appropriate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reclaimable: Option<ReclaimableSize>,
     /// The matching DAX group, indexed in the outcome's duplicate groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duplicate_group: Option<usize>,
+}
+
+/// Size attributed to one removal candidate, on the same basis as scan.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ReclaimableSize {
+    /// Attributed bytes. Estimates across overlapping findings must not be added.
+    pub bytes: u64,
+    /// Storage catalog files, a lower bound, or an engine measurement.
+    pub basis: ripbi_core::SizeBasis,
+}
+
+impl std::fmt::Display for ReclaimableSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use ripbi_core::SizeBasis;
+        let size = crate::output::format_bytes(self.bytes);
+        match self.basis {
+            SizeBasis::Files => write!(f, "{size} on disk"),
+            SizeBasis::LowerBound => write!(f, "at least {size} on disk"),
+            SizeBasis::Engine => write!(f, "{size} in memory"),
+        }
+    }
 }
 
 /// One definition in a group of measures sharing DAX.
@@ -409,8 +442,21 @@ fn load_inputs(
     observer.stage(Stage::Model);
     let mut locations = BTreeMap::new();
     let model = if let Some(path) = model_path {
-        let value = ingest::semantic_model_for_lint(&path)
+        let mut value = ingest::semantic_model_for_lint(&path)
             .map_err(|e| ScanError::new(format!("cannot read {}: {e}", path.display())))?;
+        let setting = request
+            .stats_from
+            .as_deref()
+            .map(|p| config::StatsSetting::parse(&request.cwd, p))
+            .or_else(|| cfg.and_then(|c| c.stats_from.clone()));
+        scan::attach_storage(
+            &mut value.value,
+            &path,
+            setting,
+            request.stats_from.is_some(),
+            false,
+            observer,
+        )?;
         let source = |obj: &ripbi_core::model::BpaObject| Location {
             path: obj.path.clone(),
             line: obj.line,
@@ -442,6 +488,13 @@ fn load_inputs(
             }
         }
         Some((path, value))
+    } else if request.stats_from.as_deref().is_some_and(|p| {
+        matches!(
+            config::StatsSetting::parse(&request.cwd, p),
+            config::StatsSetting::Path(_)
+        )
+    }) {
+        return Err(ScanError::new("--stats-from requires a semantic model"));
     } else {
         None
     };
@@ -515,17 +568,19 @@ impl LintSession {
         if let Some((path, data)) = &self.model {
             out.notices
                 .extend(data.skips.iter().map(scan::skip_notice_out));
+            let storage = data.value.storage_by_object();
             for (rule, info) in &policy.rules {
                 if info.enabled && rule.scope.is_model() && !rule.checks_duplicate_measures() {
                     out.record(
                         request,
                         Evidence {
                             path,
+                            storage: Some(&storage),
                             kind: "semantic_model",
                             skips: &data.skips,
                         },
                         rule,
-                        lint::evaluate_model(rule, &data.value),
+                        lint::evaluate_ingested_model(rule, data),
                         |owner| self.model_location(path, owner),
                     );
                 }
@@ -540,6 +595,7 @@ impl LintSession {
                         request,
                         Evidence {
                             path,
+                            storage: None,
                             kind: report_kind(&data.value),
                             skips: &data.skips,
                         },
@@ -722,6 +778,7 @@ struct Evidence<'a> {
     path: &'a Path,
     kind: &'static str,
     skips: &'a [ingest::SkipNotice],
+    storage: Option<&'a std::collections::HashMap<ObjectId, ripbi_core::StorageStats>>,
 }
 
 fn report_kind(report: &ReportModel) -> &'static str {
@@ -752,6 +809,7 @@ impl LintOutcome {
             path: artifact,
             kind,
             skips,
+            storage,
         } = evidence;
         let mut status = evaluation.status;
         let mut unknown = evaluation.unknown;
@@ -807,8 +865,28 @@ impl LintOutcome {
             checked: evaluation.checked,
             unknown,
         });
+        let ignore_objects = self
+            .rules
+            .iter()
+            .find(|r| r.id == rule.id)
+            .map_or(&[][..], |r| r.ignore_objects.as_slice());
+        let removal = rule.source().is_some()
+            && matches!(
+                rule.id.as_str(),
+                "RIPBI_MODEL_INTERNAL_ORPHAN"
+                    | "INACTIVE_RELATIONSHIPS_THAT_ARE_NEVER_ACTIVATED"
+                    | "REMOVE_AUTO-DATE_TABLE"
+                    | "UNNECESSARY_COLUMNS"
+                    | "REMOVE_REDUNDANT_COLUMNS_IN_RELATED_TABLES"
+            );
         for hit in evaluation.findings {
+            let owner = hit.owner.to_string();
             let mut suppressions = hit.suppressions;
+            for pattern in ignore_objects {
+                if crate::glob::matches(pattern, &owner) {
+                    suppressions.push(format!("object pattern {pattern}"));
+                }
+            }
             for setting in &self.ignores {
                 if setting.rule_id.eq_ignore_ascii_case(&rule.id)
                     && (kind == "semantic_model" || !matches!(setting.scope, IgnoreScope::Model(_)))
@@ -833,7 +911,16 @@ impl LintOutcome {
                 rule_id: rule.id.clone(),
                 severity: rule.severity,
                 artifact: artifact.into(),
-                owner: hit.owner.to_string(),
+                reclaimable: match (&hit.owner, storage) {
+                    (Owner::Model(id), Some(sizes)) if removal => sizes.get(id).and_then(|s| {
+                        Some(ReclaimableSize {
+                            bytes: s.bytes?,
+                            basis: s.basis,
+                        })
+                    }),
+                    _ => None,
+                },
+                owner,
                 label: hit.label,
                 message: rule.message.clone(),
                 location: location(&hit.owner),

@@ -89,6 +89,7 @@ impl App {
             .into(),
             path: Some(target.to_owned()),
             reports: self.reports.clone(),
+            stats_from: self.scan_options.stats_from.clone(),
             no_input: true,
             no_user_config: self.lint.no_user_config,
             strict: self.lint.strict,
@@ -464,6 +465,9 @@ fn finding_header(
         ignore_menu(ui, request, &finding.rule_id, model, action);
     });
     ui.label(&finding.message);
+    if let Some(size) = finding.reclaimable {
+        ui.label(format!("Potential saving if removed: {size}"));
+    }
 }
 
 fn duplicate_evidence(

@@ -454,7 +454,7 @@ fn profiles_select_the_pinned_catalogs_and_preserve_explicit_overrides() {
     assert_eq!(essential, documented, "give each default rule a rationale");
     assert!(essential.is_subset(&full) && essential.len() < full.len());
     assert_eq!(full, pinned);
-    assert_eq!(full.len(), 83);
+    assert_eq!(full.len(), 85);
     dir.write("personal/ripbi/lint.toml", "[lint]\nprofile='minimal'\n");
     let personal = document(cli(&dir, &["rules", "--json"], 0));
     assert_eq!(personal["profile"], "minimal");
@@ -504,4 +504,84 @@ fn every_bundled_rule_can_be_expressed_in_the_published_pack_schema() {
             "pack schema rejects bundled rule {id}: {data}"
         );
     }
+}
+
+#[test]
+fn model_only_cleanup_matches_the_golden_with_storage_and_scoped_suppressions() {
+    const VAR: &str = "RIPBI_UNUSED_DAX_VARIABLE";
+    const ORPHAN: &str = "RIPBI_MODEL_INTERNAL_ORPHAN";
+    let dir = TempDir::new("lint-cleanup");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    dir.copy_tree(&fixtures.join("lint-cleanup"));
+    std::fs::copy(
+        fixtures.join("../../../ripbi-core/tests/fixtures/vpax/tiny.vpax"),
+        dir.0.join("tiny.vpax"),
+    )
+    .unwrap();
+    let args = [
+        "--model",
+        "model.bim",
+        "--enable-rule",
+        VAR,
+        "--stats-from",
+        "tiny.vpax",
+        "--show-suppressed",
+        "--json",
+    ];
+    let mut result = document(cli(&dir, &args, 1));
+    validate_result(&result);
+    assert_eq!(document(cli(&dir, &args, 1)), result);
+    assert_eq!(result["suppressed"], 1);
+    // Keep only the machine-dependent prefix out of the committed golden.
+    for row in result["findings"].as_array_mut().unwrap() {
+        for pointer in ["/artifact", "/location/path"] {
+            let path = row.pointer_mut(pointer).unwrap();
+            assert!(Path::new(path.as_str().unwrap()).ends_with("model.bim"));
+            *path = json!("model.bim");
+        }
+    }
+    let golden: Value =
+        serde_json::from_str(include_str!("fixtures/lint-cleanup/findings.json")).unwrap();
+    assert_eq!(result["findings"], golden);
+
+    let defaults = document(cli(
+        &dir,
+        &[
+            "--model",
+            "model.bim",
+            "--ruleset",
+            "default",
+            "--disable-rule",
+            VAR,
+            "--min-severity",
+            "error",
+            "--json",
+        ],
+        0,
+    ));
+    assert_eq!(defaults["profile"], "essential");
+    assert!(
+        defaults["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["rule_id"] != VAR && r.get("reclaimable").is_none())
+    );
+    let disabled = document(cli(
+        &dir,
+        &["--model", "model.bim", "--disable-rule", ORPHAN, "--json"],
+        0,
+    ));
+    assert!(disabled["findings"].as_array().unwrap().is_empty());
+    assert!(
+        String::from_utf8_lossy(
+            &cli(
+                &dir,
+                &["--model", "model.bim", "--stats-from", "missing.vpax"],
+                2
+            )
+            .stderr
+        )
+        .contains("cannot read stats")
+    );
 }

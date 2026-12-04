@@ -32,6 +32,7 @@ struct ModelPolicy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RuleOptions {
+    ignore: Vec<String>,
     enabled: Option<bool>,
     severity: Option<Severity>,
     max_pages: Option<u64>,
@@ -214,6 +215,7 @@ impl Policy {
                 else {
                     return Err(unknown(&id, &path));
                 };
+                info.ignore_objects.extend(options.ignore);
                 if let Some(value) = options.enabled {
                     info.enabled = value;
                 }
@@ -240,6 +242,19 @@ impl Policy {
                 for id in model_policy.ignore {
                     policy.add_ignore(&id, &path, IgnoreScope::Model(key.clone()))?;
                 }
+            }
+        }
+        for (ids, enabled, flag) in [
+            (&request.enable_rules, true, "--enable-rule"),
+            (&request.disable_rules, false, "--disable-rule"),
+        ] {
+            for id in ids {
+                let info = policy
+                    .rules
+                    .iter_mut()
+                    .find(|(r, _)| r.id.eq_ignore_ascii_case(id))
+                    .ok_or_else(|| ScanError::new(format!("unknown {flag} {id}")))?;
+                info.1.enabled = enabled;
             }
         }
         for id in &request.ignore_rules {
@@ -273,6 +288,7 @@ impl Policy {
             scope: rule.scope.to_string(),
             enabled,
             profile: rule.profile(),
+            ignore_objects: Vec::new(),
             max_pages: rule.max_pages(),
             max_visuals: rule.max_visuals(),
             source,

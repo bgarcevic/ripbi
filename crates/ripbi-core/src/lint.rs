@@ -9,6 +9,7 @@ pub use duplicates::{DuplicateEvaluation, evaluate_duplicate_measures};
 mod expression_rules;
 mod model_rules;
 mod object_rules;
+mod orphans;
 mod predicate;
 mod profile;
 mod report_eval;
@@ -203,6 +204,24 @@ fn semantic_hit(
     }
 }
 
+/// Evaluate with reader diagnostics. A skipped model subtree may contain references
+/// to any object, so it prevents conclusions based on their absence.
+#[must_use]
+pub fn evaluate_ingested_model(
+    rule: &Rule,
+    input: &crate::ingest::Ingested<TabularDatabase>,
+) -> Evaluation {
+    use crate::ingest::SkipKind;
+    if rule.scope == Scope::GraphObject {
+        let complete = !input
+            .skips
+            .iter()
+            .any(|s| matches!(s.kind, SkipKind::UnknownObject | SkipKind::MalformedValue));
+        return orphans::evaluate(rule, &input.value, complete);
+    }
+    evaluate_model(rule, &input.value)
+}
+
 /// Evaluate a model rule over the normalized model. Use
 /// [`crate::ingest::semantic_model_for_lint`] to retain authored properties
 /// and source evidence for the full catalog. Report rules are inapplicable here.
@@ -210,6 +229,9 @@ fn semantic_hit(
 pub fn evaluate_model(rule: &Rule, model: &TabularDatabase) -> Evaluation {
     if rule.checks_duplicate_measures() {
         return evaluate_duplicate_measures(rule, Some(model), &[]).model;
+    }
+    if rule.scope == Scope::GraphObject {
+        return orphans::evaluate(rule, model, true);
     }
     if rule.scope == Scope::Object {
         return object_rules::evaluate(rule, model);

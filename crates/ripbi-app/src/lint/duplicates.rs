@@ -66,6 +66,7 @@ impl LintSession {
             out.record(
                 request,
                 Evidence {
+                    storage: None,
                     path,
                     kind: "semantic_model",
                     skips: &data.skips,
@@ -79,6 +80,7 @@ impl LintSession {
             out.record(
                 request,
                 Evidence {
+                    storage: None,
                     path,
                     kind: report_kind(&data.value),
                     skips: &data.skips,

@@ -156,6 +156,35 @@
         {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["height", "visible_visual_count", "top_n_visual_count", "advanced_filter_visual_count"]}}}]}
       ]
     },
+    "graph_object": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/graph_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/graph_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/graph_object"}}
+        },
+        {
+          "allOf": [
+            {"$ref": "#/$defs/text"},
+            {"properties": {"field": {"enum": ["name"]}}}
+          ]
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["no_internal_references"]}}}]}
+      ]
+    },
     "dax_object": {
       "oneOf": [
         {
@@ -182,7 +211,7 @@
             {"properties": {"field": {"enum": ["name"]}}}
           ]
         },
-        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["time_intelligence_direct_query", "unqualified_column", "qualified_measure", "duplicate_measure", "intersect_call", "division_operator", "iferror_call", "direct_measure_reference", "table_filter_on_column", "table_filter_on_measure", "offset_ratio", "missing_expression", "unreferenced_hidden_measure", "missing_measure_format", "percentage_format", "integer_format"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["unused_variable", "time_intelligence_direct_query", "unqualified_column", "qualified_measure", "duplicate_measure", "intersect_call", "division_operator", "iferror_call", "direct_measure_reference", "table_filter_on_column", "table_filter_on_measure", "offset_ratio", "missing_expression", "unreferenced_hidden_measure", "missing_measure_format", "percentage_format", "integer_format"]}}}]},
         {"allOf": [{"$ref": "#/$defs/dax"}, {"properties": {"field": {"enum": ["expression"]}}}]}
       ]
     },
@@ -516,13 +545,14 @@
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^[A-Za-z0-9._/()'-]+$"},
-        "scope": {"enum": ["model.column", "model.dax_object", "model.measure", "model.calculation_group", "report", "report.page", "report.visual", "report.custom_visual", "model", "model.table", "model.relationship", "model.partition", "model.role", "model.table_permission", "model.data_source", "model.perspective","model.object"]},
+        "scope": {"enum": ["model.graph_object", "model.column", "model.dax_object", "model.measure", "model.calculation_group", "report", "report.page", "report.visual", "report.custom_visual", "model", "model.table", "model.relationship", "model.partition", "model.role", "model.table_permission", "model.data_source", "model.perspective","model.object"]},
         "title": {"type": "string", "pattern": "\\S"},
         "message": {"type": "string", "pattern": "\\S"},
         "severity": {"enum": ["info", "warning", "error"]},
         "when": {"type": "object"}
       },
       "allOf": [
+        {"if":{"properties":{"scope":{"const":"model.graph_object"}}},"then":{"properties":{"when":{"$ref":"#/$defs/graph_object"}}}},
         {"if":{"properties":{"scope":{"const":"model.dax_object"}}},"then":{"properties":{"when":{"$ref":"#/$defs/dax_object"}}}},
         {"if":{"properties":{"scope":{"const":"model.object"}}},"then":{"properties":{"when":{"$ref":"#/$defs/model_object"}}}},
         {"if": {"properties": {"scope": {"const": "model.perspective"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_perspective"}}}},

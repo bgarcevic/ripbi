@@ -140,6 +140,7 @@
           "enum": [
             "model",
             "model.object",
+            "model.graph_object",
             "model.measure",
             "model.column",
             "model.table",
@@ -158,6 +159,7 @@
             "report.custom_visual"
           ]
         },
+        "ignore_objects": {"type": "array", "items": {"type": "string"}},
         "enabled": {
           "type": "boolean"
         },
@@ -317,6 +319,15 @@
         },
         "location": {
           "$ref": "#/$defs/location"
+        },
+        "reclaimable": {
+          "type": "object",
+          "required": ["bytes", "basis"],
+          "additionalProperties": false,
+          "properties": {
+            "bytes": {"type": "integer", "minimum": 0},
+            "basis": {"enum": ["files", "lower_bound", "engine"]}
+          }
         },
         "duplicate_group": {
           "description": "Zero-based index into duplicate_groups for a measure sharing a DAX expression.",

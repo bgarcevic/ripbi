@@ -34,7 +34,7 @@ Combine `--severity` with `--enabled` or `--disabled` to narrow the list. Severi
 | --- | --- |
 | **Minimal** (3) | Debugging calls in measures, empty calculation groups and visible tooltip or drillthrough pages. |
 | **Essential** (default, 22) | Includes Minimal and adds checks for model definitions, DAX maintenance, relationship and row-security behavior, and unused custom visuals. |
-| **Full** (83) | All 71 Microsoft model BPA rules, the 11 executable rules in Fab Inspector's Power BI base catalog and ripbi's configurable report page budget. |
+| **Full** (85) | All 71 Microsoft model BPA rules, the 11 executable rules in Fab Inspector's Power BI base catalog and three ripbi rules for the report page budget, unused DAX variables and model-internal orphans. |
 
 ```sh
 ripbi lint "samples/Revenue Opportunities.pbip" --profile minimal
@@ -104,6 +104,20 @@ The check uses ripbi's DAX tokens. `SUM('Sales'[Amount])` matches `sum ( Sales[A
 
 The lint result contains one finding per affected measure so each keeps its source and ignore settings. JSON links those findings to the shared formula and members in `duplicate_groups`. Existing integrations can still read the advisory duplicate records from `ripbi scan --json` and `ripbi scan --plain`.
 
+### Review model cleanup candidates
+
+Full includes two additional model checks. Enable either on its own with Essential:
+
+```sh
+ripbi lint Finance.pbip --enable-rule RIPBI_UNUSED_DAX_VARIABLE
+ripbi lint Finance.pbip --enable-rule RIPBI_MODEL_INTERNAL_ORPHAN --stats-from Finance.vpax
+```
+
+- **Unused DAX variable** names unused declarations in measures, calculated columns, calculated tables and calculation items. It follows nested `VAR`/`RETURN` scopes. Comments, string literals and bracketed field names cannot use a variable. Expressions with unsupported variable syntax appear under incomplete coverage.
+- **No reference within the semantic model** identifies an object with no incoming model reference, including DAX, relationships, security filters, hierarchy levels, sort columns and Power Query references. A role or a deliberately kept object is exempt. External reports and Excel clients may still use the object. Supply reports to `ripbi scan --report <path>` to check observed usage before removing it. This informational rule falls below the usual warning threshold.
+
+For removal candidates, CLI and desktop show the object's measured storage when available. Lint reads embedded statistics and accepts the same `--stats-from` sources and project setting as scan. A lower bound means the catalog lists only part of the storage. In-memory measurements come from VPAX. Different rules may identify the same bytes. Editing a DAX variable has no estimated storage saving.
+
 ## Add a rule
 
 Save the following as `quality/team.yaml`. The condition describes an object that should produce a finding.
@@ -130,6 +144,7 @@ Each `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule schema](lint-
 | --- | --- |
 | `model.column` | `name`, `hidden` and the [column checks in the rule schema](lint-rule-pack.schema.json#/$defs/model_column), including `floating_point`, `missing_source_column` and `visible_foreign_key` |
 | `model` | `name`, `marked_date_table`, `calculated_column_count`, `excessive_complex_relationships`, `direct_query_without_aggregations` |
+| `model.graph_object` | `name`, `no_internal_references` |
 | `model.object` | `name` and cross-object naming and description checks, such as `missing_description` and `name_has_outer_spaces` |
 | `model.table` | `name`, `hidden`, `relationship_count` and the table checks listed in the schema |
 | `model.relationship` | `name`, `cross_filter`, `from_cardinality`, `to_cardinality`, `invalid_rows` and relationship checks |
@@ -166,9 +181,15 @@ enabled = true
 max_pages = 15
 severity = "info"
 
+[lint.rules.RIPBI_MODEL_INTERNAL_ORPHAN]
+enabled = true
+ignore = ["'Sales'[Draft*]"]
+
 [lint.models."models/Finance.SemanticModel"]
 ignore = ["EVALUATEANDLOG_SHOULD_NOT_BE_USED_IN_PRODUCTION_MODELS"]
 ```
+
+Per-rule `ignore` patterns match the stable finding owner using the same case-insensitive `*` and `?` globs as scan. Use `--enable-rule ID` or `--disable-rule ID` to override rule selection for one run. `--ruleset default|strict` selects Essential or Full, and `--min-severity` aliases `--fail-on`.
 
 Set `defaults = false` to load only team packs. User, project and invocation settings apply in that order. A rule override can set severity or enablement. `RIPBI_REPORT_PAGE_BUDGET` accepts `max_pages`, and `REDUCE_VISUALS_ON_PAGE` accepts `max_visuals`.
 
@@ -188,7 +209,7 @@ The semantic model reader also recognizes the Tabular Editor model or object ann
 
 ## Automation
 
-Use `--json` for the [version 1 result](lint-result.schema.json), `--sarif` for SARIF 2.1.0, or `--plain` for tab-separated findings. JSON includes effective rules, packs, selected artifacts, findings and their locations, suppression counts, parser notices and coverage per rule and artifact. Diagnostics go to stderr. Choose `--fail-on info|warning|error` to change the default threshold of warning.
+Use `--json` for the [version 1 result contract](output.md), `--sarif` for SARIF 2.1.0, or `--plain` for tab-separated findings. JSON includes effective rules, packs, selected artifacts, findings and their locations, suppression counts, parser notices and coverage per rule and artifact. Diagnostics go to stderr. Choose `--fail-on info|warning|error` to change the default threshold of warning.
 
 | Exit | Meaning |
 | --- | --- |

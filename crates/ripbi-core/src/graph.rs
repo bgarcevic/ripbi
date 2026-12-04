@@ -280,6 +280,15 @@ impl DependencyGraph {
         self.graph.node_indices().map(|index| &self.graph[index])
     }
 
+    pub(crate) fn has_incoming_reference(&self, id: &ObjectId) -> bool {
+        self.nodes.get(id).is_some_and(|&index| {
+            self.graph
+                .neighbors_directed(index, Direction::Incoming)
+                .next()
+                .is_some()
+        })
+    }
+
     /// The objects that use `id`, with what kind of use each edge records —
     /// the query the `ripbi deps` view is built on. Report bindings are not
     /// object-to-object edges; they are answered by

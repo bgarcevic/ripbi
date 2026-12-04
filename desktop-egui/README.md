@@ -75,6 +75,8 @@ how ripbi chose its checks. Open **Run settings → Project profile** to choose
 affected object, severity and suggested action. Expand **Details** for its
 rule ID, source file, line or JSON pointer, and any matching exceptions.
 
+Full includes **Unused DAX variable** and **No reference within the semantic model**. Enable either individually under **Rules** to keep using Essential. Removal candidates show potential savings when the model or the selected storage source supplies measurements.
+
 The **Duplicate measures** rule appears alongside the other semantic-model
 findings. Its card lists the measures that share each expression, including
 measures defined in reports. Expand **Shared DAX** to read the expression or

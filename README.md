@@ -93,7 +93,7 @@ broken filters, or pair it with a model to trace DAX and MDX queries.
 
 ## Check model and report best practices
 
-Run `ripbi lint "samples/Revenue Opportunities.pbip"` or choose **Lint project** in the desktop app. **Essential** is the default. Its 22 checks include duplicate measures, mismatched relationship data types and visible drillthrough pages such as **Detail** in this sample. Choose **Minimal** for three checks, or **Full** for the complete Microsoft BPA and Fab Inspector catalogs plus ripbi’s page budget. Add team rules in YAML or JSON, keep project exceptions in `ripbi.toml`, and export findings as JSON or SARIF. [Profiles and rule selection](https://bgarcevic.github.io/ripbi/lint.html)
+Run `ripbi lint "samples/Revenue Opportunities.pbip"` or choose **Lint project** in the desktop app. **Essential** is the default. Its 22 checks include duplicate measures, mismatched relationship data types and visible drillthrough pages such as **Detail** in this sample. Choose **Minimal** for three checks, or **Full** for the complete Microsoft BPA and Fab Inspector catalogs plus ripbi’s checks for unused DAX variables, model-internal orphans and report page budgets. Add team rules in YAML or JSON, keep project exceptions in `ripbi.toml`, and export findings as JSON or SARIF. [Profiles and rule selection](https://bgarcevic.github.io/ripbi/lint.html)
 
 ## Gate pull requests on new findings
 
