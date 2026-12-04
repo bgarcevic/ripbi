@@ -444,12 +444,9 @@ fn profiles_select_the_pinned_catalogs_and_preserve_explicit_overrides() {
     assert!(minimal.is_subset(&essential));
     assert_eq!(essential.len(), 22);
     let guide = include_str!("../docs/lint.md");
-    let rationale = guide
-        .split_once("### Why these rules are Essential\n")
-        .unwrap()
-        .1;
-    let documented: BTreeSet<_> = rationale
-        .lines()
+    let mut lines = guide.lines();
+    assert!(lines.any(|line| line == "### Why these rules are Essential"));
+    let documented: BTreeSet<_> = lines
         .take_while(|line| !line.starts_with("## "))
         .filter_map(|line| line.strip_prefix("| `")?.split_once("` |"))
         .map(|(id, _)| id.to_owned())

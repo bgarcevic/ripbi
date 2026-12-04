@@ -72,7 +72,9 @@ cp "$MANUAL"/*.md "$SRC"/
 cp -R docs/media "$SRC"/media
 cp crates/ripbi-cli/docs/lint-*.schema.json "$SRC"/
 cp CHANGELOG.md "$SRC"/changelog.md
-sed 's|](\.\./docs/media/|](media/|g' desktop-egui/README.md > "$SRC/desktop.md"
+sed -e 's|](\.\./docs/media/|](media/|g' \
+    -e 's|](\.\./crates/ripbi-cli/docs/|](|g' \
+    desktop-egui/README.md > "$SRC/desktop.md"
 
 # The brand mark as the site favicon. mdBook reads it from book/theme/, which
 # is generated like book/src.
