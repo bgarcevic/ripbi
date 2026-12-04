@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
 use eframe::egui;
@@ -152,9 +153,9 @@ pub enum Event {
 
 /// UI → worker.
 pub enum Answer {
-    /// `None` cancels the fetch.
-    Pick(Option<usize>),
-    Confirm(bool),
+    Pick(usize),
+    Confirm,
+    Cancel,
 }
 
 /// A fetched project and its analysis.
@@ -176,6 +177,7 @@ pub fn run(
     events: &Sender<Event>,
     answers: &Receiver<Answer>,
     ctx: &egui::Context,
+    cancelled: Arc<AtomicBool>,
 ) {
     let mut observer = GuiObserver {
         events,
@@ -185,12 +187,15 @@ pub fn run(
         reviewed,
         tenant: None,
     };
-    let done = fetch_and_scan(&mut observer).map(Box::new);
+    let done = fetch_and_scan(&mut observer, cancelled).map(Box::new);
     _ = events.send(Event::Done(done));
     ctx.request_repaint();
 }
 
-fn fetch_and_scan(observer: &mut GuiObserver<'_>) -> Result<Fetched, String> {
+fn fetch_and_scan(
+    observer: &mut GuiObserver<'_>,
+    cancelled: Arc<AtomicBool>,
+) -> Result<Fetched, String> {
     let form = observer.form;
     let reviewed = observer.reviewed;
     if reviewed.is_some_and(|preview| !preview.matches(form)) {
@@ -223,7 +228,7 @@ fn fetch_and_scan(observer: &mut GuiObserver<'_>) -> Result<Fetched, String> {
         force: form.force,
         interactive: true,
     };
-    let service = service(form)?;
+    let service = service(form)?.with_cancellation(Arc::clone(&cancelled));
     observer.status("Signing in…");
     let outcome = fetch::run(&request, &service, observer).map_err(|error| error.to_string())?;
     let FetchOutcome::Written {
@@ -294,7 +299,7 @@ fn fetch_and_scan(observer: &mut GuiObserver<'_>) -> Result<Fetched, String> {
 
     let model = Some(root.join(&manifest.model.path)).filter(|path| path.exists());
     observer.status("Analyzing the fetched project…");
-    let analysis = analysis::run_project(&root)?;
+    let analysis = analysis::run_project(&root, &cancelled)?;
     Ok(Fetched {
         root,
         model,
@@ -342,7 +347,7 @@ impl Observer for GuiObserver<'_> {
             labels: labels.to_vec(),
         });
         match self.answers.recv() {
-            Ok(Answer::Pick(Some(index))) if index < labels.len() => Ok(index),
+            Ok(Answer::Pick(index)) if index < labels.len() => Ok(index),
             _ => Err(ScanError::new("cancelled; nothing was downloaded")),
         }
     }
@@ -374,7 +379,7 @@ impl Observer for GuiObserver<'_> {
 
     fn confirm_incomplete(&mut self, unreadable: usize, total: usize) -> Result<bool, ScanError> {
         self.send(Event::ConfirmIncomplete { unreadable, total });
-        Ok(matches!(self.answers.recv(), Ok(Answer::Confirm(true))))
+        Ok(matches!(self.answers.recv(), Ok(Answer::Confirm)))
     }
 
     fn exporting(&mut self, done: usize, total: usize) {
@@ -545,7 +550,11 @@ mod tests {
             .build_eframe(|_| app);
 
         let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 560.0));
-        assert!(viewport.contains_rect(harness.get_by_label("Fetch & analyze").rect()));
+        let fetch = harness.get_by_label("Fetch & analyze").rect();
+        let refresh = harness.get_by_label("Refresh preview").rect();
+        assert!(viewport.contains_rect(fetch) && viewport.contains_rect(refresh));
+        assert_eq!(fetch.y_range(), refresh.y_range());
+        assert_eq!(fetch.width(), refresh.width());
         harness.get_by_label("Store sales");
         harness.get_by_label("Returns");
         harness.get_by_label("Will fetch");
@@ -582,6 +591,47 @@ mod tests {
                 .is_disabled()
         );
         assert!(harness.state().fetch.is_none());
+    }
+
+    #[test]
+    fn cancel_during_preview_or_export_returns_to_the_tenant_selection() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        use std::sync::atomic::Ordering;
+        use std::sync::mpsc::channel;
+
+        for preview_only in [true, false] {
+            let mut app = sample_tenant();
+            let (send, events) = channel();
+            let (answers, receive_answer) = channel();
+            let cancelled = Arc::new(AtomicBool::new(false));
+            app.fetch = Some(crate::FetchJob {
+                cancelled: Arc::clone(&cancelled),
+                preview_only,
+                answers,
+                events,
+                status: "Exporting definitions… 6/75".into(),
+                prompt: None,
+            });
+            let mut harness = Harness::builder().build_eframe(|_| app);
+            harness.get_by_label("Cancel").click();
+            harness.step();
+            assert!(cancelled.load(Ordering::Acquire));
+            assert!(matches!(receive_answer.try_recv(), Ok(Answer::Cancel)));
+            send.send(Event::ConfirmIncomplete {
+                unreadable: 1,
+                total: 75,
+            })
+            .unwrap();
+            harness.step();
+            harness.get_by_label("Cancelling…");
+            assert!(harness.state().fetch.as_ref().unwrap().prompt.is_none());
+            send.send(Event::Done(Err("cancelled".into()))).unwrap();
+            harness.run_ok();
+            harness.get_by_label("Fetch & analyze");
+            harness.get_by_label("Tenant operation cancelled.");
+            assert!(harness.state().tenant.error.is_none());
+            assert!(harness.state().analysis.is_none());
+        }
     }
 
     #[test]

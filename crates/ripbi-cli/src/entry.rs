@@ -24,6 +24,7 @@ pub fn run() -> std::process::ExitCode {
     let cli = Cli::parse();
     let quiet = match &cli.command {
         Command::Scan(args) => args.quiet,
+        Command::Lint(args) => args.quiet,
         Command::Deps(args) => args.quiet,
         Command::Search(args) => args.quiet,
         Command::FilterPaths(args) => args.quiet,
@@ -48,6 +49,7 @@ pub fn run() -> std::process::ExitCode {
     };
     let code = match &cli.command {
         Command::Scan(args) => scan::run(args, &mut streams),
+        Command::Lint(args) => crate::lint::run(args, &mut streams),
         Command::Deps(args) => deps::run(args, &mut streams),
         Command::Search(args) => search::run(args, &mut streams),
         Command::FilterPaths(args) => crate::filter_paths::run(args, &mut streams),

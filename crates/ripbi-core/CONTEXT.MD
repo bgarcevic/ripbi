@@ -14,6 +14,13 @@ build. Native orchestration belongs in `ripbi-app`.
 
 ## Responsibilities
 
+- **Lint** (`src/lint.rs`) checks each rule against a model or report. The
+  evaluator returns matched owners, annotation suppressions and coverage.
+  Custom rules use the same predicates and scope-specific fields as the
+  curated catalog. `model::BpaObject` retains authored TOM metadata and source
+  coordinates for lint owners. The bundled profiles cover the pinned Microsoft
+  model BPA and Fab Inspector PBIR catalogs. The app layer loads packs and
+  applies external policy.
 - **Semantic model** (`src/model.rs`, `src/identity.rs`): the normalized `TabularDatabase`
   AST and the case-insensitive object identity every other layer refers to objects by.
   Columns carry their `variations` (the date-variation declarations report bindings
@@ -49,7 +56,9 @@ build. Native orchestration belongs in `ripbi-app`.
     sites. Each reader is described in the [formats guide](docs/formats.md).
   - `ingest::source_locations` is a separate pass. It finds TMDL declaration
     files and header lines for diagnostics. Single-file formats return an
-    empty map. The AST stays independent of source locations.
+    empty map. Lint uses `ingest::semantic_model_for_lint` to collect TOM
+  properties and locations as declarations are read. Ordinary scans use
+  `ingest::semantic_model` and skip that metadata index.
 - **DAX lexing** (`src/dax/`): tokenize DAX expressions to extract object references
   (fields, bare table uses, function calls) and resolve them against the model as data.
   Zero-copy `&str` tokens; a conservative port of SQLBI Whiteboard's lexer.

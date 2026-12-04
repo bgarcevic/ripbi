@@ -102,6 +102,9 @@ fn dead_chain() -> (TabularDatabase, ReportModel) {
     // one live report filter on `Status`, and one deliberately unbound report
     // measure.
     let report = ReportModel {
+        incomplete_pages: false,
+        public_custom_visuals: None,
+        kind: ripbi_core::report::ReportKind::Unknown,
         paginated: None,
         name: Some("Chain Report".to_string()),
         dataset: DatasetReference::Unresolved,
@@ -113,6 +116,7 @@ fn dead_chain() -> (TabularDatabase, ReportModel) {
             ..Default::default()
         }],
         pages: vec![Page {
+            metadata: Default::default(),
             name: NameKey::new("P1"),
             display_name: None,
             is_hidden: false,
@@ -142,6 +146,7 @@ fn dead_chain() -> (TabularDatabase, ReportModel) {
         }],
         mobile_pages: Vec::new(),
         bookmarks: Vec::new(),
+        measure_positions: Default::default(),
         measures: vec![ReportMeasure {
             name: NameKey::new("Local Total"),
             expression: "SUM('Sales'[Old Amount])".to_string(),

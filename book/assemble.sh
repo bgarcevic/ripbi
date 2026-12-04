@@ -45,6 +45,10 @@ for f in \
   crates/ripbi-cli/docs/scan/tx-rm.md \
   crates/ripbi-cli/docs/deps.md \
   crates/ripbi-cli/docs/filter-paths.md \
+  crates/ripbi-cli/docs/lint.md \
+  crates/ripbi-cli/docs/output.md \
+  crates/ripbi-cli/docs/lint-rule-pack.schema.json \
+  crates/ripbi-cli/docs/lint-result.schema.json \
   crates/ripbi-cli/docs/search.md \
   crates/ripbi-cli/docs/report.md \
   crates/ripbi-cli/docs/fetch.md \
@@ -67,8 +71,11 @@ cp "$MANUAL"/*.md "$SRC"/
 # Terminal recordings (scripts/record_demos.py). The canonical docs reach them
 # at ../../../docs/media/; the book serves them from media/.
 cp -R docs/media "$SRC"/media
+cp crates/ripbi-cli/docs/lint-*.schema.json "$SRC"/
 cp CHANGELOG.md "$SRC"/changelog.md
-sed 's|](\.\./docs/media/|](media/|g' desktop-egui/README.md > "$SRC/desktop.md"
+sed -e 's|](\.\./docs/media/|](media/|g' \
+    -e 's|](\.\./crates/ripbi-cli/docs/|](|g' \
+    desktop-egui/README.md > "$SRC/desktop.md"
 
 # The brand mark as the site favicon. mdBook reads it from book/theme/, which
 # is generated like book/src.
@@ -83,10 +90,14 @@ cp desktop-egui/assets/ripbi.png book/theme/favicon.png
 # crates; in the book they become relative again, so the link check covers them.
 for doc in crates/ripbi-cli/docs/*.md; do
   sed -e "s|](\.\./tests/fixtures/|]($FIXTURES/|g" \
+      -e 's|](output\.md)|](lint-output.md)|g' \
       -e "s|](\.\./\.\./\.\./docs/media/|](media/|g" \
       -e "s|]($SITE\([^)#]*\)\.html|](\1.md|g" \
     "$doc" > "$SRC/$(basename "$doc")"
 done
+
+# The historic output.html redirects old scan and SARIF links.
+mv "$SRC/output.md" "$SRC/lint-output.md"
 
 for doc in crates/ripbi-cli/docs/scan/*.md; do
   sed -e "s|](\.\./\.\./tests/fixtures/|]($FIXTURES/|g" \

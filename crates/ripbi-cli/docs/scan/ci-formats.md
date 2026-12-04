@@ -51,10 +51,10 @@ code: without `--broken`, breakage is reported but does not gate.
 - **PBIP and TMDL:** the `.tmdl` file that declares the object, with `region.startLine`
   on its declaration line. An object with no recorded declaration points at `model.tmdl`.
 - **`.pbix`, `.pbit`, `.abf`, `model.bim`:** the model file, with no region.
-- **Report-side findings** (broken visual bindings, report measures, bookmarks, and
-  report-level broken artifacts): the report's `definition/report.json`, or the report
-  archive or Excel workbook itself. A workbook's broken binding names its sheet and
-  PivotTable, slicer, or CUBE cell in the message (`… in report 'book.xlsx'`).
+- For a PBIR folder, a report measure points to its `reportExtensions.json` definition
+  when present. Broken visual bindings and bookmarks point to `report.json`.
+  Packaged reports and Excel workbooks point to the input file. A workbook's broken
+  binding names its sheet and PivotTable, slicer, or CUBE cell in the message.
 
 Every result also carries a `logicalLocations` entry: the finding's display id as
 `fullyQualifiedName` and its kind as `kind`. A path under the working directory is
@@ -170,9 +170,6 @@ GitHub job summary (`$GITHUB_STEP_SUMMARY`), an Azure DevOps build summary
   scan no longer detects, also capped at 50 rows, with the parse-damage caveat when it
   applies.
 - **Worst tables.** The tables with the most unused findings, as `--summary` ranks them.
-- **Duplicate measures.** One row per group of measures sharing an expression, with
-  the expression cut to 80 characters; capped at 50 rows. Advice: not part of the
-  headline count. SARIF and `##vso` do not carry duplicates.
 - **Notes.** `[scan].ignore` suppressions and parser skips, as counts. The skips
   themselves are on stderr.
 

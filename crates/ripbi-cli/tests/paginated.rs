@@ -32,6 +32,11 @@ fn report_local_scan_scopes_fields_and_locates_filters() {
     let temp = tempdir().unwrap();
     let dir = temp.path();
     fs::write(dir.join("Invoice.rdl"), RDL).unwrap();
+    fs::write(
+        dir.join("ripbi.toml"),
+        "queries_from = 'absent-model-log.csv'\nqueries_item = 'Unrelated'\n",
+    )
+    .unwrap();
     let scan = json(dir, &["scan", "Invoice.rdl", "--json"], 1);
     let unused = scan["unused"]
         .as_array()
@@ -58,6 +63,7 @@ fn report_local_scan_scopes_fields_and_locates_filters() {
     );
     run(dir, &["deps", "Invoice.rdl", "--json"], 0);
     let tx = run(dir, &["scan", "Invoice.rdl", "--emit", "tx-rm"], 1);
+    assert!(String::from_utf8_lossy(&tx.stderr).contains("check thin reports"));
     assert!(
         String::from_utf8(tx.stdout)
             .unwrap()
@@ -70,7 +76,7 @@ fn report_local_scan_scopes_fields_and_locates_filters() {
         RDL.replace("<DataSets>", "\n<DataSets>"),
     )
     .unwrap();
-    run(
+    let comparison = json(
         dir,
         &[
             "scan",
@@ -81,6 +87,27 @@ fn report_local_scan_scopes_fields_and_locates_filters() {
             "--json",
         ],
         0,
+    );
+    assert_eq!(comparison["compare"]["baseline"], "scanned");
+    fs::write(dir.join("explicit.csv"), "EventText\nEVALUATE 'Sales'\n").unwrap();
+    let explicit = run(
+        dir,
+        &["scan", "Invoice.rdl", "--queries-from", "explicit.csv"],
+        1,
+    );
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr)
+            .contains("check consumers outside the query log's window")
+    );
+    run(
+        dir,
+        &[
+            "deps",
+            "Invoice.rdl",
+            "--queries-from",
+            "absent-model-log.csv",
+        ],
+        2,
     );
 }
 

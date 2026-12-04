@@ -74,6 +74,8 @@ pub(super) struct ArtifactKey {
 /// written target plus the binding's provenance identify it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenBinding {
+    /// Position of the report containing this binding in the graph's report slice.
+    pub report_index: usize,
     /// The binding's site: report, page, visual, bookmark, layout, and what
     /// kind of binding it is.
     pub edge: BindingEdge,
@@ -84,9 +86,8 @@ pub struct BrokenBinding {
 }
 
 /// The sort key of a broken binding: where the binding lives (report, page,
-/// visual, bookmark, layout), then the written target, then the reason —
-/// display strings, not object identity, since there is no [`ObjectId`] to
-/// sort by.
+/// visual, bookmark, layout), then the written target and the reason. The
+/// report index breaks ties when different inputs have the same report name.
 type SortKey<'a> = (
     Option<&'a NameKey>,
     Option<&'a NameKey>,
@@ -95,6 +96,7 @@ type SortKey<'a> = (
     bool,
     String,
     &'a BrokenReason,
+    usize,
 );
 
 impl BrokenBinding {
@@ -108,6 +110,7 @@ impl BrokenBinding {
             self.edge.mobile,
             self.target.to_string(),
             &self.reason,
+            self.report_index,
         )
     }
 }

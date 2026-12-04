@@ -170,6 +170,101 @@ fn broken_targets(payload: &serde_json::Value) -> Vec<&str> {
         .collect()
 }
 
+#[test]
+fn matching_sites_in_same_named_reports_retain_their_owning_paths() {
+    let temp = TempDir::new("broken-report-locations");
+    temp.copy_tree(&broken_visual_pbip());
+    let model = temp.0.join("Broken.SemanticModel");
+    let reference = by_path("../../Broken.SemanticModel");
+    let reports = ["east/Monthly.Report", "west/Monthly.Report"]
+        .map(|name| report_into(&temp.0, name, Some(&reference)));
+    for path in &reports {
+        let visual = path.join("definition/pages/P1/visuals/V1/visual.json");
+        let contents = std::fs::read_to_string(&visual).unwrap();
+        std::fs::write(visual, contents.replace("Total", "Missing Measure")).unwrap();
+        std::fs::write(
+            path.join("definition/reportExtensions.json"),
+            r#"{"entities":[{"measures":[{"name":"Local","expression":"SUM('Sales'[Gone])"}]}]}"#,
+        )
+        .unwrap();
+    }
+
+    let request = ripbi_app::scan::ScanRequest {
+        cwd: temp.0.clone(),
+        model: Some(model),
+        reports: reports.to_vec(),
+        locate: true,
+        ..Default::default()
+    };
+    let ripbi_app::scan::Scan::Done(scan) = ripbi_app::scan::run(&request, &mut ()).unwrap() else {
+        panic!("expected report scan");
+    };
+    let origins: std::collections::BTreeSet<_> = scan
+        .output
+        .broken
+        .iter()
+        .filter(|binding| binding.target.contains("Missing Measure"))
+        .map(|binding| std::path::Path::new(&binding.report))
+        .collect();
+    assert_eq!(
+        origins,
+        reports.iter().map(|report| report.as_path()).collect()
+    );
+
+    let artifacts: Vec<_> = scan
+        .output
+        .broken_artifacts
+        .iter()
+        .filter(|a| a.kind == "report_measure")
+        .collect();
+    assert_eq!(artifacts.len(), 2);
+    for artifact in artifacts {
+        let report = std::path::Path::new(artifact.report.as_deref().unwrap());
+        assert_eq!(
+            artifact.source.as_ref().unwrap().path,
+            report.join("definition/reportExtensions.json")
+        );
+    }
+
+    let mut buffer = Vec::new();
+    ripbi_app::sarif::write(
+        &mut buffer,
+        &scan.output,
+        &scan.existing,
+        scan.locator.as_ref().unwrap(),
+        &temp.0,
+    )
+    .unwrap();
+    let sarif: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    for (rule, name, file) in [
+        ("RIPBI-BROKEN-VISUAL", "Missing Measure", "report.json"),
+        (
+            "RIPBI-BROKEN-ARTIFACT",
+            "report measure 'Local'",
+            "reportExtensions.json",
+        ),
+    ] {
+        let locations: std::collections::BTreeSet<_> = results
+            .iter()
+            .filter(|result| result["ruleId"] == rule)
+            .filter(|result| result["message"]["text"].as_str().unwrap().contains(name))
+            .map(|result| {
+                result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            locations,
+            ["east", "west"]
+                .map(|region| format!("{region}/Monthly.Report/definition/{file}"))
+                .into()
+        );
+    }
+}
+
 /// Exactly the two broken bindings, with their reasons: the dropped column,
 /// and the measure whose expression names a dropped column (the visual
 /// inherits the breakage with the artifact named). The KPI-style `Total

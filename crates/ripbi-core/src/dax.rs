@@ -37,6 +37,7 @@
 pub mod duplicates;
 pub mod lexer;
 pub mod refs;
+pub(crate) mod variables;
 
 pub use duplicates::{DuplicateGroup, DuplicateMember, duplicate_measures, fingerprint};
 pub use lexer::{Token, TokenKind, tokenize};
@@ -217,9 +218,13 @@ pub fn bind<'a>(
 /// ```
 #[must_use]
 pub fn structural_error(source: &str) -> Option<&'static str> {
+    tokens_structural_error(&tokenize(source))
+}
+
+fn tokens_structural_error(tokens: &[Token<'_>]) -> Option<&'static str> {
     let mut open: Vec<TokenKind> = Vec::new();
     let mut empty = true;
-    for token in tokenize(source) {
+    for token in tokens {
         let text = token.text;
         match token.kind {
             TokenKind::Eof => break,

@@ -1,0 +1,594 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ripbi lint pack v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "rules"],
+  "properties": {"version": {"const": 1}, "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}},
+  "$defs": {
+    "text": {
+      "type": "object",
+      "required": ["field"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {"field": {"type": "string"}, "eq": {"type": "string"}, "starts_with": {"type": "string"}}
+    },
+    "dax": {
+      "type": "object",
+      "required": ["field"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {
+        "field": {"type": "string"},
+        "eq": {"type": "string"},
+        "starts_with": {"type": "string"},
+        "calls": {"type": "string", "pattern": "\\S"}
+      }
+    },
+    "count": {
+      "type": "object",
+      "required": ["field"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {
+        "field": {"type": "string"},
+        "eq": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "gt": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "gte": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "lt": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "lte": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}
+      }
+    },
+    "boolean": {
+      "type": "object",
+      "required": ["field"],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {"field": {"type": "string"}, "eq": {"type": "boolean"}}
+    },
+    "measure": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/measure"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/measure"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/measure"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden", "duplicate_measure"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/dax"}, {"properties": {"field": {"enum": ["expression"]}}}]}
+      ]
+    },
+    "group": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/group"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/group"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/group"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["item_count"]}}}]}
+      ]
+    },
+    "report": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/report"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/report"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/report"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]},
+        {
+          "allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["desktop_page_count"]}}}]
+        }
+      ]
+    },
+    "page": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/page"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/page"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/page"}}
+        },
+        {
+          "allOf": [
+            {"$ref": "#/$defs/text"},
+            {"properties": {"field": {"enum": ["name", "display_name", "role"]}}}
+          ]
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["height", "visible_visual_count", "top_n_visual_count", "advanced_filter_visual_count"]}}}]}
+      ]
+    },
+    "graph_object": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/graph_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/graph_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/graph_object"}}
+        },
+        {
+          "allOf": [
+            {"$ref": "#/$defs/text"},
+            {"properties": {"field": {"enum": ["name"]}}}
+          ]
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["no_internal_references", "hidden_without_internal_references"]}}}]}
+      ]
+    },
+    "dax_object": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/dax_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/dax_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/dax_object"}}
+        },
+        {
+          "allOf": [
+            {"$ref": "#/$defs/text"},
+            {"properties": {"field": {"enum": ["name"]}}}
+          ]
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["unused_variable", "time_intelligence_direct_query", "unqualified_column", "qualified_measure", "duplicate_measure", "intersect_call", "division_operator", "iferror_call", "direct_measure_reference", "table_filter_on_column", "table_filter_on_measure", "offset_ratio", "missing_expression", "unreferenced_hidden_measure", "missing_measure_format", "percentage_format", "integer_format"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/dax"}, {"properties": {"field": {"enum": ["expression"]}}}]}
+      ]
+    },
+    "visual": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/visual"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/visual"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/visual"}}
+        },
+        {
+          "allOf": [
+            {"$ref": "#/$defs/text"},
+            {"properties": {"field": {"enum": ["name", "visual_type"]}}}
+          ]
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden", "has_alt_text", "has_hex_colour", "show_all_categories"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["projection_count"]}}}]}
+      ]
+    },
+    "custom_visual": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/custom_visual"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/custom_visual"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/custom_visual"}}
+        },
+        {
+          "allOf": [
+            {"$ref": "#/$defs/text"},
+            {"properties": {"field": {"enum": ["name"]}}}
+          ]
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["used"]}}}]}
+      ]
+    },
+    "model": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["marked_date_table", "excessive_complex_relationships", "direct_query_without_aggregations"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["calculated_column_count"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_table": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_table"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_table"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_table"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden", "is_calculated", "snowflake", "date_name_missing_mark", "auto_date_table", "complex_rls", "many_to_many_with_rls", "pivoted_months", "rls_with_userelationship", "single_partition_misnamed", "large_single_partition"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["relationship_count"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_relationship": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_relationship"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_relationship"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_relationship"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["bidirectional_many_to_many", "complex_relationship", "inactive_never_activated", "mismatched_types"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name", "cross_filter", "from_cardinality", "to_cardinality"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["invalid_rows"]}}}]}
+      ]
+    },
+    "model_partition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_partition"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_partition"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_partition"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["heavy_m_transformations", "query_on_structured_source"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_role": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_role"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_role"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_role"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["member_count"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_object": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_object"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_object"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["invalid_name_characters","invalid_description_characters","missing_description","name_contains_line_break_or_tab","name_has_outer_spaces","name_starts_lowercase"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_column": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_column"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_column"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_column"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": [
+              "hidden",
+              "floating_point",
+              "unused_mdx_attribute",
+              "bidirectional_high_cardinality",
+              "many_long_values",
+              "time_in_date",
+              "calculated_with_related",
+              "redundant_related_column",
+              "missing_source_column",
+              "required_mdx_attribute_disabled",
+              "unused_hidden_column",
+              "flag_needs_value_format",
+              "date_needs_format",
+              "month_needs_format",
+              "visible_numeric_summarized",
+              "noninteger_relationship_key",
+              "missing_geography_category",
+              "visible_foreign_key",
+              "unmarked_primary_key",
+              "visible_fact_column",
+              "unsorted_month_name"
+            ]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_table_permission": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_table_permission"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_table_permission"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_table_permission"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["dynamic_rls"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_data_source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_data_source"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_data_source"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_data_source"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["unused_source"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "model_perspective": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "additionalProperties": false,
+          "properties": {"all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_perspective"}}}
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "additionalProperties": false,
+          "properties": {"any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/model_perspective"}}}
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": {"not": {"$ref": "#/$defs/model_perspective"}}
+        },
+        {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["perspective_table_count"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/text"}, {"properties": {"field": {"enum": ["name"]}}}]}
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "scope", "title", "message", "severity", "when"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9._/()'-]+$"},
+        "scope": {"enum": ["model.graph_object", "model.column", "model.dax_object", "model.measure", "model.calculation_group", "report", "report.page", "report.visual", "report.custom_visual", "model", "model.table", "model.relationship", "model.partition", "model.role", "model.table_permission", "model.data_source", "model.perspective","model.object"]},
+        "title": {"type": "string", "pattern": "\\S"},
+        "message": {"type": "string", "pattern": "\\S"},
+        "severity": {"enum": ["info", "warning", "error"]},
+        "when": {"type": "object"}
+      },
+      "allOf": [
+        {"if":{"properties":{"scope":{"const":"model.graph_object"}}},"then":{"properties":{"when":{"$ref":"#/$defs/graph_object"}}}},
+        {"if":{"properties":{"scope":{"const":"model.dax_object"}}},"then":{"properties":{"when":{"$ref":"#/$defs/dax_object"}}}},
+        {"if":{"properties":{"scope":{"const":"model.object"}}},"then":{"properties":{"when":{"$ref":"#/$defs/model_object"}}}},
+        {"if": {"properties": {"scope": {"const": "model.perspective"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_perspective"}}}},
+        {"if": {"properties": {"scope": {"const": "model.data_source"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_data_source"}}}},
+        {"if": {"properties": {"scope": {"const": "model.column"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_column"}}}},
+        {"if": {"properties": {"scope": {"const": "model.table_permission"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_table_permission"}}}},
+        {"if": {"properties": {"scope": {"const": "model.role"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_role"}}}},
+        {"if": {"properties": {"scope": {"const": "model.partition"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_partition"}}}},
+        {"if": {"properties": {"scope": {"const": "model.relationship"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_relationship"}}}},
+        {"if": {"properties": {"scope": {"const": "model.table"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model_table"}}}},
+        {"if": {"properties": {"scope": {"const": "model"}}}, "then": {"properties": {"when": {"$ref": "#/$defs/model"}}}},
+        {
+          "if": {"properties": {"scope": {"const": "model.measure"}}},
+          "then": {"properties": {"when": {"$ref": "#/$defs/measure"}}}
+        },
+        {
+          "if": {"properties": {"scope": {"const": "model.calculation_group"}}},
+          "then": {"properties": {"when": {"$ref": "#/$defs/group"}}}
+        },
+        {
+          "if": {"properties": {"scope": {"const": "report"}}},
+          "then": {"properties": {"when": {"$ref": "#/$defs/report"}}}
+        },
+        {
+          "if": {"properties": {"scope": {"const": "report.page"}}},
+          "then": {"properties": {"when": {"$ref": "#/$defs/page"}}}
+        },
+        {
+          "if": {"properties": {"scope": {"const": "report.visual"}}},
+          "then": {"properties": {"when": {"$ref": "#/$defs/visual"}}}
+        },
+        {
+          "if": {"properties": {"scope": {"const": "report.custom_visual"}}},
+          "then": {"properties": {"when": {"$ref": "#/$defs/custom_visual"}}}
+        }
+      ]
+    }
+  }
+}

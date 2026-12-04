@@ -1,3 +1,5 @@
+mod options;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -11,30 +13,44 @@ struct ReportRow {
     label: String,
 }
 
-fn report_rows(paths: Vec<PathBuf>) -> Vec<ReportRow> {
+pub(super) fn repeated_report_names(paths: &[impl AsRef<Path>]) -> HashSet<String> {
     let mut seen = HashSet::new();
     let mut repeated = HashSet::new();
-    for path in &paths {
-        let name = file_name(path);
+    for path in paths {
+        let name = file_name(path.as_ref());
         if !seen.insert(name.clone()) {
             repeated.insert(name);
         }
     }
+    repeated
+}
+
+pub(super) fn report_label(path: &Path, repeated: &HashSet<String>) -> String {
+    let name = file_name(path);
+    if repeated.contains(&name) {
+        path.display().to_string()
+    } else {
+        name
+    }
+}
+
+fn report_rows(paths: Vec<PathBuf>) -> Vec<ReportRow> {
+    let repeated = repeated_report_names(&paths);
     paths
         .into_iter()
         .map(|path| {
-            let name = file_name(&path);
-            let label = if repeated.contains(&name) {
-                path.display().to_string()
-            } else {
-                name
-            };
+            let label = report_label(&path, &repeated);
             ReportRow { path, label }
         })
         .collect()
 }
 
-type Reports = Result<Vec<ReportRow>, String>;
+struct ReportPlan {
+    folder: PathBuf,
+    rows: Vec<ReportRow>,
+}
+
+type Reports = Result<ReportPlan, String>;
 
 pub(super) struct Preview {
     inputs: Vec<PathBuf>,
@@ -52,7 +68,12 @@ impl Preview {
         let ctx = ctx.clone();
         let reports = inputs.clone();
         std::thread::spawn(move || {
-            let _ = send.send(analysis::preview_reports(&model, &reports).map(report_rows));
+            let plan =
+                analysis::preview_reports(&model, &reports).map(|(folder, paths)| ReportPlan {
+                    folder,
+                    rows: report_rows(paths),
+                });
+            let _ = send.send(plan);
             ctx.request_repaint();
         });
         Self {
@@ -65,7 +86,7 @@ impl Preview {
         if self.inputs != inputs {
             return false;
         }
-        let Discovery::Ready(Ok(rows)) = &self.state else {
+        let Discovery::Ready(Ok(ReportPlan { rows, .. })) = &self.state else {
             return false;
         };
         if rows.len() != last.report_coverage.len() {
@@ -106,10 +127,12 @@ impl Discovery {
                 ui.label(error);
                 return ui.button("Retry discovery").clicked();
             }
-            Self::Ready(Ok(rows)) if rows.is_empty() => {
-                ui.label("No reports found. Add a report project or a folder to search before analyzing.");
+            Self::Ready(Ok(plan)) if plan.rows.is_empty() => {
+                ui.label(
+                    "No reports found. Add report files, Excel workbooks or a folder to search.",
+                );
             }
-            Self::Ready(Ok(rows)) => {
+            Self::Ready(Ok(ReportPlan { rows, .. })) => {
                 let noun = if rows.len() == 1 { "report" } else { "reports" };
                 ui.weak(format!("{} {noun} will be checked", rows.len()));
                 ScrollArea::vertical()
@@ -128,10 +151,41 @@ impl Discovery {
 }
 
 impl App {
+    /// Setup and the sidebar use the scan's own discovery to enable Analyze model.
+    pub(super) fn scan_readiness(&mut self, ctx: &egui::Context) -> Result<(), &'static str> {
+        if self.busy() {
+            return Err("Wait for the current operation to finish.");
+        }
+        let model = self
+            .model
+            .as_ref()
+            .ok_or("Select a local semantic model in Edit inputs.")?;
+        if self
+            .setup_preview
+            .as_ref()
+            .is_some_and(|p| p.inputs != self.reports)
+        {
+            self.setup_preview = None;
+        }
+        let preview = self
+            .setup_preview
+            .get_or_insert_with(|| Preview::start(ctx, model.clone(), self.reports.clone()));
+        preview.poll();
+        match &preview.state {
+            Discovery::Finding(_) => Err("Looking for connected reports…"),
+            Discovery::Ready(Err(_)) => Err("Check the model and reports in Edit inputs."),
+            Discovery::Ready(Ok(plan)) if plan.rows.is_empty() => {
+                Err("Add a connected report in Edit inputs to analyze this model.")
+            }
+            Discovery::Ready(Ok(_)) => Ok(()),
+        }
+    }
+
     pub(super) fn setup_form(&mut self, ui: &mut egui::Ui) {
         let Some(model) = self.model.clone() else {
             return;
         };
+        let standalone_rdl = ripbi_core::ingest::is_rdl(&model);
         ui.heading(
             RichText::new(model_display_name(&model))
                 .size(30.0)
@@ -140,19 +194,13 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.weak(file_name(&model))
                 .on_hover_text(model.display().to_string());
-            self.model_picker(ui, true);
+            self.model_picker(ui, !standalone_rdl);
         });
         if self.model.as_ref() != Some(&model) {
             return;
         }
         ui.add_space(16.0);
-        let preview = self
-            .setup_preview
-            .get_or_insert_with(|| Preview::start(ui.ctx(), model.clone(), self.reports.clone()));
-        if preview.inputs != self.reports {
-            *preview = Preview::start(ui.ctx(), model.clone(), self.reports.clone());
-        }
-        preview.poll();
+        let scan_ready = self.scan_readiness(ui.ctx()).is_ok();
         let card = egui::Frame::group(ui.style())
             .fill(ui.visuals().panel_fill)
             .inner_margin(16)
@@ -175,20 +223,30 @@ impl App {
         if retry {
             self.setup_preview = None;
         }
-        let ready = self.setup_preview.as_ref().is_some_and(|p| {
-            p.inputs == self.reports
-                && matches!(&p.state, Discovery::Ready(Ok(rows)) if !rows.is_empty())
-        });
+        let plan = self
+            .setup_preview
+            .as_ref()
+            .and_then(|preview| match &preview.state {
+                Discovery::Ready(Ok(plan)) if preview.inputs == self.reports => Some(plan),
+                _ => None,
+            });
+        let ready = scan_ready && plan.is_some();
+        options::show(
+            ui,
+            plan.map(|plan| plan.folder.as_path()),
+            standalone_rdl,
+            &mut self.scan_options,
+        );
         let after_scan = self.analysis.is_some();
         if after_scan {
             ui.add_space(8.0);
-            if self.reports_changed() {
+            if let Some(change) = self.pending_input_change() {
                 ui.colored_label(
                     crate::hue(ui, crate::Tone::Warn),
-                    "Reports changed. Analyze again to update your results.",
+                    format!("{change}. Analyze again to update your results."),
                 );
             } else if ready {
-                ui.weak("The report selection matches the last scan.");
+                ui.weak("The scan inputs match the last scan.");
             }
         }
         ui.add_space(14.0);
@@ -196,38 +254,57 @@ impl App {
             let primary = egui::Button::new(
                 RichText::new(if after_scan {
                     "Analyze again"
+                } else if standalone_rdl {
+                    "Analyze reports"
                 } else {
                     "Analyze model"
                 })
                 .color(Color32::WHITE),
             )
-            .min_size(egui::vec2(128.0, 34.0))
+            .min_size(crate::SETUP_ACTION_SIZE)
             .fill(Color32::from_rgb(35, 105, 66));
             if ui.add_enabled(ready, primary).clicked() {
                 self.start(ui.ctx());
             }
             if ui
-                .add(egui::Button::new("Explore filter paths").min_size(egui::vec2(0.0, 34.0)))
-                .on_hover_text("Explore model relationships without scanning reports")
+                .add(egui::Button::new("Lint project").min_size(crate::SETUP_ACTION_SIZE))
                 .clicked()
             {
-                if after_scan {
-                    self.tab = crate::Tab::FilterPaths;
-                    self.editing_inputs = false;
-                    return;
-                }
-                let (send, receive) = channel();
-                let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
-                    let result =
-                        ripbi_app::filter_paths::load(Path::new("."), Some(&model), true, &mut ())
-                            .map_err(|error| error.to_string());
-                    let _ = send.send(result);
-                    ctx.request_repaint();
-                });
-                self.path_job = Some(receive);
-                self.error = None;
+                self.open_lint(ui.ctx());
+            }
+            if !standalone_rdl
+                && ui
+                    .add(
+                        egui::Button::new("Explore filter paths")
+                            .min_size(crate::SETUP_ACTION_SIZE),
+                    )
+                    .on_hover_text("Explore model relationships without scanning reports")
+                    .clicked()
+            {
+                self.open_filter_paths(ui.ctx());
             }
         });
+    }
+
+    pub(super) fn open_filter_paths(&mut self, ctx: &egui::Context) {
+        self.tab = crate::Tab::FilterPaths;
+        self.editing_inputs = false;
+        if self.analysis.is_some() || self.model_paths.is_some() || self.path_job.is_some() {
+            return;
+        }
+        let Some(model) = self.lint.resolved_model().or(self.model.as_deref()) else {
+            return;
+        };
+        let model = model.to_owned();
+        let (send, receive) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = ripbi_app::filter_paths::load(Path::new("."), Some(&model), true, &mut ())
+                .map_err(|error| error.to_string());
+            let _ = send.send(result);
+            ctx.request_repaint();
+        });
+        self.path_job = Some(receive);
+        self.error = None;
     }
 }

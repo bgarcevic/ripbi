@@ -241,6 +241,10 @@ pub struct UsedByOut {
 /// expression no longer resolves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenOut {
+    /// Path of the report or other consumer that contains the broken binding.
+    pub report: String,
+    /// Physical source when source locations were requested.
+    pub source: Option<crate::locate::Site>,
     /// The written field reference, e.g. `'Sales'[Color]`.
     pub target: String,
     /// Why it does not resolve — a snake_case code, the `--plain`/JSON form.
@@ -263,6 +267,8 @@ pub struct BrokenOut {
 /// One DAX-owning artifact with unresolved references.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenArtifactOut {
+    /// Declaration file and optional line when source locations were requested.
+    pub source: Option<crate::locate::Site>,
     /// Display identifier of the artifact that owns the DAX expression.
     pub id: String,
     /// Object kind used in scan output.
@@ -331,7 +337,7 @@ impl DuplicateOut {
 }
 
 /// One parser skip notice, shaped for output.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkipNoticeOut {
     /// The file the skip was found in.
     pub path: String,

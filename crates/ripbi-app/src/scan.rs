@@ -5,7 +5,7 @@
 //! supplies, so the CLI and a desktop UI each present them their own way.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use ripbi_core::graph::{BrokenReason, DependencyGraph};
 use ripbi_core::ingest::{self, SkipKind, SkipNotice};
@@ -105,6 +105,14 @@ pub struct Target<'a> {
 /// default, so `&mut ()` runs a scan with no observer at all. Calls arrive in
 /// pipeline order; a returned error aborts the scan with it.
 pub trait Observer {
+    /// Allow a caller to stop between scan stages and individual report reads.
+    ///
+    /// # Errors
+    /// Return an error to end the scan.
+    fn check_cancelled(&self) -> Result<(), ScanError> {
+        Ok(())
+    }
+
     /// The scan entered `stage`.
     fn stage(&mut self, _stage: Stage) {}
 
@@ -208,6 +216,65 @@ pub struct CompareRequest {
     pub before: Box<ScanRequest>,
 }
 
+impl CompareRequest {
+    /// Repeat a scan in another checkout. Relative target and report paths
+    /// move with the checkout. A file-picker front end can supply the current
+    /// project folder to also move absolute selections inside that folder.
+    /// External selections and an explicit query log are shared by both runs.
+    #[must_use]
+    pub fn for_checkout(
+        current: &ScanRequest,
+        root: &Path,
+        label: Option<String>,
+        project_folder: Option<&Path>,
+    ) -> Self {
+        let dir = current.cwd.join(root);
+        let rebase = |path: &PathBuf| {
+            let relative = project_folder.and_then(|folder| project_relative(path, folder));
+            dir.join(relative.as_deref().unwrap_or(path))
+        };
+        let before = ScanRequest {
+            path: current.path.as_ref().map(rebase),
+            model: current.model.as_ref().map(rebase),
+            reports: current.reports.iter().map(rebase).collect(),
+            cwd: dir,
+            quiet: true,
+            no_input: true,
+            // Sizes never change whether a finding is new or fixed.
+            stats_from: Some(PathBuf::from("none")),
+            locate: false,
+            keep_existing: false,
+            compare: None,
+            ..current.clone()
+        };
+        Self {
+            root: root.into(),
+            label,
+            before: Box::new(before),
+        }
+    }
+}
+
+/// A path under the project may arrive from a file picker while the project
+/// itself was opened through `..` or a symlink. Keep its relative identity
+/// across checkouts and preserve the original spelling of external paths.
+fn project_relative(path: &Path, folder: &Path) -> Option<PathBuf> {
+    if let Ok(relative) = path.strip_prefix(folder)
+        && !relative
+            .components()
+            .any(|part| part == Component::ParentDir)
+    {
+        return Some(relative.to_owned());
+    }
+    if path.is_absolute() && folder.is_absolute() {
+        return discover::canonical_key(path)
+            .strip_prefix(discover::canonical_key(folder))
+            .ok()
+            .map(Path::to_owned);
+    }
+    None
+}
+
 /// Why a scan ran no analysis, under [`ScanRequest::allow_no_reports`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
@@ -253,6 +320,8 @@ pub struct ScanOutcome {
     pub config: Option<Config>,
     /// The kinds selected for reporting; `None` reports everything.
     pub selected: Option<HashSet<&'static str>>,
+    /// Whether a query log was read for this target.
+    pub query_logged: bool,
     /// Whether an Excel workbook was among the reports read (issue #172):
     /// the consumer hint then names only the workbooks that were not.
     pub workbooks: bool,
@@ -260,7 +329,8 @@ pub struct ScanOutcome {
 
 /// What a finished scan means for a gate: the CLI's exit code, a GUI's
 /// pass/fail badge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Verdict {
     /// Nothing reported needs action.
     Clean,
@@ -269,6 +339,16 @@ pub enum Verdict {
     /// Under `strict`, ingestion or the report walk skipped something, so the
     /// result cannot be trusted as complete.
     Incomplete,
+}
+
+impl std::fmt::Display for Verdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Clean => "clean",
+            Self::Findings => "findings",
+            Self::Incomplete => "incomplete",
+        })
+    }
 }
 
 impl ScanOutcome {
@@ -320,6 +400,7 @@ impl ScanOutcome {
 /// Discovery, pairing, ingestion, an invalid selection, an unreadable query
 /// log or explicit stats source, and whatever the observer fails with.
 pub fn run(request: &ScanRequest, observer: &mut dyn Observer) -> Result<Scan, ScanError> {
+    observer.check_cancelled()?;
     let config = config::find_in(&request.cwd)?.map(|loaded| loaded.config);
     let before = match &request.compare {
         Some(compare) => Some(baseline(compare, observer)?),
@@ -420,6 +501,7 @@ fn analyze(
     let input = request.target_input(config.as_ref());
     let extras = input.extras;
     let resolved = analysis_inputs(input, observer)?;
+    observer.check_cancelled()?;
     observer.stage(Stage::Model);
     let target = resolved.anchor.path();
     let model_scan = resolved.walk.as_ref();
@@ -478,10 +560,12 @@ fn analyze(
     } else {
         None
     };
+    observer.check_cancelled()?;
     observer.stage(Stage::Reports);
     let mut skips: Vec<SkipNoticeOut> = model.skips.iter().map(skip_notice_out).collect();
     let mut reports = Vec::new();
     for path in report_paths {
+        observer.check_cancelled()?;
         let ingested = crate::scan::read_report(
             path,
             cwd,
@@ -527,28 +611,14 @@ fn analyze(
         // notices like any parser skip: stderr, the JSON `skips` array, and
         // `--strict` all see them. Bound-elsewhere reports deliberately stay
         // out, so a healthy multi-model folder can still pass `--strict`.
-        skips.extend(
-            scan.bound
-                .unresolved
-                .iter()
-                .map(|(path, detail)| SkipNoticeOut {
-                    path: path.display().to_string(),
-                    location: None,
-                    kind: discover::unresolved_kind(path),
-                    detail: detail.clone(),
-                }),
-        );
-        skips.extend(scan.bound.malformed.iter().map(|path| SkipNoticeOut {
-            path: path.display().to_string(),
-            location: None,
-            kind: "malformed_report_item",
-            detail: "missing report.json".to_string(),
-        }));
-        skips.extend(scan.bound.parse_skips.iter().map(skip_notice_out));
+        skips.extend(scan.skip_notices());
     }
+    let model_config = resolved.anchor.model().and(config.as_ref());
+    let queries_path = query_log_path(request.queries_from.as_deref(), model_config);
+    let query_logged = queries_path.is_some();
     let query_log = load_query_log(
-        query_log_path(request.queries_from.as_deref(), config.as_ref()),
-        query_log_item(request.queries_item.as_deref(), config.as_ref()),
+        queries_path,
+        query_log_item(request.queries_item.as_deref(), model_config),
         target,
         observer,
         &mut skips,
@@ -559,6 +629,7 @@ fn analyze(
     dedupe_opaque_skips(&mut skips);
 
     // Analysis: entirely core's job.
+    observer.check_cancelled()?;
     observer.stage(Stage::Graph);
     let report_refs: Vec<&ReportModel> = reports.iter().collect();
     let graph = DependencyGraph::build_with_queries(&model.value, &report_refs, &query_log);
@@ -577,6 +648,7 @@ fn analyze(
     // table — verdict, the date column it serves, and the dead table's own
     // chain — is the deliberate surface; a table only ever goes away with its
     // members.
+    observer.check_cancelled()?;
     observer.stage(Stage::Findings);
     let machinery: HashSet<NameKey> = model
         .value
@@ -846,10 +918,12 @@ fn analyze(
                 broken_hidden += 1;
                 continue;
             }
-            if let Some(locator) = &mut locator {
-                locator.line(&entry, path, r.line);
-            }
+            let source = locator
+                .as_mut()
+                .map(|loc| loc.line(&entry, path, r.line).clone());
             let out = BrokenOut {
+                source,
+                report: path.display().to_string(),
                 target,
                 reason,
                 bound_artifact: None,
@@ -897,9 +971,9 @@ fn analyze(
                 continue;
             }
         }
-        if let Some(locator) = &mut locator {
-            locator.binding(&entry, binding.edge.report.as_ref());
-        }
+        let source = locator
+            .as_mut()
+            .map(|loc| loc.binding_at(&entry, binding.report_index).clone());
         let reason = reason_code(&binding.reason);
         let (bound_artifact, bound_artifact_report) = match &binding.reason {
             BrokenReason::BoundArtifactBroken {
@@ -912,6 +986,8 @@ fn analyze(
             _ => (None, None),
         };
         let out = BrokenOut {
+            source,
+            report: report_paths[binding.report_index].display().to_string(),
             target,
             reason,
             bound_artifact,
@@ -959,10 +1035,12 @@ fn analyze(
                 continue;
             }
         }
-        if let Some(locator) = &mut locator {
-            locator.object(&entry, &artifact.id, artifact.report_index);
-        }
+        let source = locator.as_mut().map(|loc| {
+            loc.record_object(&entry, &artifact.id, artifact.report_index)
+                .clone()
+        });
         let out = BrokenArtifactOut {
+            source,
             id,
             kind: output::kind_of(&artifact.id),
             report: artifact
@@ -1081,6 +1159,7 @@ fn analyze(
         model: model.value,
         config,
         selected,
+        query_logged,
         workbooks,
     }))))
 }
@@ -1094,6 +1173,32 @@ pub struct ModelScan {
     pub bound: discover::BoundReports,
     /// The folders actually walked, for the refusal message.
     pub search_roots: Vec<PathBuf>,
+}
+
+impl ModelScan {
+    /// Diagnostics for candidate reports omitted by the pairing walk.
+    pub(crate) fn skip_notices(&self) -> Vec<SkipNoticeOut> {
+        let mut skips = Vec::new();
+        skips.extend(
+            self.bound
+                .unresolved
+                .iter()
+                .map(|(path, detail)| SkipNoticeOut {
+                    path: path.display().to_string(),
+                    location: None,
+                    kind: discover::unresolved_kind(path),
+                    detail: detail.clone(),
+                }),
+        );
+        skips.extend(self.bound.malformed.iter().map(|path| SkipNoticeOut {
+            path: path.display().to_string(),
+            location: None,
+            kind: "malformed_report_item",
+            detail: "missing report.json".to_string(),
+        }));
+        skips.extend(self.bound.parse_skips.iter().map(skip_notice_out));
+        skips
+    }
 }
 
 /// What a command names as its scan inputs, for [`resolve_target`]: the
@@ -1554,15 +1659,14 @@ fn discover_target(
     observer: &mut dyn Observer,
 ) -> Result<(discover::Paired, Discovered), ScanError> {
     let candidates = discover::discover(cwd);
-    match candidates.as_slice() {
-        [] => Err(
-            ScanError::new(format!("no Power BI projects found in {}", cwd.display()))
-                .with_hint("run inside a .pbip project folder, or pass a PATH"),
-        ),
-        [only] => {
-            let paired = discover::pair(only)?;
-            Ok((paired, Discovered::Only(only.label.clone())))
+    let (candidate, discovered) = match candidates.as_slice() {
+        [] => {
+            return Err(
+                ScanError::new(format!("no Power BI projects found in {}", cwd.display()))
+                    .with_hint("run inside a .pbip project folder, or pass a PATH"),
+            );
         }
+        [only] => (only, Discovered::Only(only.label.clone())),
         many => {
             if no_input || quiet {
                 return Err(ambiguous_error(cwd, many));
@@ -1571,10 +1675,16 @@ fn discover_target(
             else {
                 return Err(ambiguous_error(cwd, many));
             };
-            let paired = discover::pair(candidate)?;
-            Ok((paired, Discovered::Selected(candidate.label.clone())))
+            (candidate, Discovered::Selected(candidate.label.clone()))
         }
-    }
+    };
+    let paired = discover::pair(candidate).map_err(|mut error| {
+        if error.is_no_model() {
+            error.unpaired_candidate = Some(candidate.path.clone());
+        }
+        error
+    })?;
+    Ok((paired, discovered))
 }
 
 /// A model fetched by `ripbi fetch` whose manifest (`.ripbi/source.json`
@@ -1666,6 +1776,15 @@ pub(crate) struct AnalysisInputs {
 }
 
 impl AnalysisInputs {
+    pub(crate) fn report_only(anchor: PathBuf, reports: Vec<PathBuf>) -> Self {
+        Self {
+            anchor: AnalysisAnchor::Report(anchor),
+            reports: dedupe(reports),
+            walk: None,
+            discovered: None,
+        }
+    }
+
     pub(crate) fn announce(&self, observer: &mut dyn Observer) -> Result<(), ScanError> {
         match self.anchor.model() {
             None => observer.unpaired(&self.reports),
@@ -1703,12 +1822,7 @@ pub(crate) fn analysis_inputs(
                 invalid.display()
             )));
         }
-        return Ok(AnalysisInputs {
-            anchor: AnalysisAnchor::Report(path.into()),
-            reports: dedupe(reports),
-            walk: None,
-            discovered: None,
-        });
+        return Ok(AnalysisInputs::report_only(path.into(), reports));
     }
     let resolved = resolve_target(input, observer)?;
     Ok(AnalysisInputs {
@@ -1730,7 +1844,8 @@ pub(crate) fn read_report(
     let mut input = ingest::report(path)?;
     if let Some(rdl) = &mut input.value.paginated {
         input.value.name = Some(
-            path.strip_prefix(cwd)
+            project_relative(path, cwd)
+                .as_deref()
                 .unwrap_or(path)
                 .to_string_lossy()
                 .replace('\\', "/"),
@@ -2011,7 +2126,7 @@ fn model_name(model_path: &Path) -> Option<String> {
 /// cannot be read fails the scan; an auto-detected cache only earns a note, so
 /// a stale or foreign `.pbi/` folder never blocks the analysis. Coverage and
 /// staleness notes are informational — `--strict` does not gate on them.
-fn attach_storage(
+pub(crate) fn attach_storage(
     model: &mut ripbi_core::TabularDatabase,
     model_path: &Path,
     setting: Option<config::StatsSetting>,
@@ -2312,7 +2427,7 @@ pub fn skip_kind_out(kind: SkipKind) -> &'static str {
     match kind {
         SkipKind::UnknownObject => "unknown_object",
         SkipKind::UnknownProperty => "unknown_property",
-        SkipKind::MalformedValue => "malformed_value",
+        SkipKind::MalformedValue | SkipKind::UnavailableProperty => "malformed_value",
         SkipKind::UnresolvedAlias => "unresolved_alias",
         SkipKind::StaleState => "stale_state",
         SkipKind::OpaqueSource => "opaque_source",
@@ -2327,8 +2442,28 @@ mod tests {
     use ripbi_core::{NameKey, ObjectId, SizeBasis, StorageStats};
 
     use super::{
-        SkipNoticeOut, UnusedStorage, dedupe_opaque_skips, partition_report_value, unused_storage,
+        CompareRequest, ScanRequest, SkipNoticeOut, UnusedStorage, dedupe_opaque_skips,
+        partition_report_value, unused_storage,
     };
+
+    #[test]
+    fn checkout_rebases_project_selections_and_preserves_explicit_external_paths() {
+        let files = crate::test_support::TempDir::new("compare-paths");
+        let current = files.mkdir("head");
+        let base = files.mkdir("baseline");
+        let selected = files.write("head/Report.rdl", "");
+        files.write("external/Report.rdl", "");
+        let external = current.join("../external/Report.rdl");
+        let request = ScanRequest {
+            cwd: current.clone(),
+            reports: vec![selected, external.clone()],
+            ..ScanRequest::default()
+        };
+        let picked = CompareRequest::for_checkout(&request, &base, None, Some(&current));
+        assert_eq!(picked.before.reports, [base.join("Report.rdl"), external]);
+        let cli = CompareRequest::for_checkout(&request, &base, None, None);
+        assert_eq!(cli.before.reports, request.reports);
+    }
 
     /// A thin report project (`byConnection`, no model beside it) passed to
     /// `--report` expands to its report, not a "no semantic model" error.

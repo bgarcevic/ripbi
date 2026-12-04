@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Run `ripbi lint` or choose **Lint project** in the desktop app to check
+  semantic models and reports. Essential enables 22 rules by default. Choose
+  Minimal or Full to narrow or expand the checks. Desktop findings show the affected object and suggested fix, with
+  source locations under Details. Both interfaces support custom YAML or JSON
+  packs, Tabular Editor ignore annotations, and JSON or SARIF exports.
+- Import Tabular Editor `BPARules.json` files through `ripbi lint --bpa-rules`
+  or **Lint → Rules → Add rule pack…**. Both clients report unsupported expressions
+  and honor existing BPA ignore annotations.
+- Full also checks for unused DAX variables and hidden tables, columns and
+  measures with no model-internal consumers. Removal candidates show measured storage when available.
+
+### Changed
+
+- Desktop **Broken references** shows the report and location of each broken
+  binding. Broken DAX definitions show their source file, declaration line when
+  available, and any affected visuals found by the scan.
+- **Duplicate measures** appears alongside the other semantic-model lint rules.
+  Its finding lists model and report measures with their shared DAX. The scan JSON and plain
+  formats retain their duplicate records for existing integrations.
+
 ## [0.15.0] - 2026-12-02
 
 ### Added

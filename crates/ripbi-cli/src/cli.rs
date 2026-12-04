@@ -2,6 +2,9 @@
 //! per `docs/cli-ux-guidelines.md`. Parsing only; behavior lives in
 //! [`crate::scan`], [`crate::deps`], and [`crate::report`].
 
+mod lint;
+pub use lint::{IgnoreArgs, LintAction, LintArgs};
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -22,6 +25,12 @@ pub enum Command {
     /// Report the objects no report reaches: the dead measures, columns, and tables.
     #[command(after_help = EXAMPLES)]
     Scan(ScanArgs),
+
+    /// Lint a Power BI project using curated or custom best-practice rules.
+    #[command(
+        after_help = "Examples:\n  ripbi lint Sales.pbip\n  ripbi lint --pack quality/team.yaml --json\n  ripbi lint validate --pack quality/team.yaml\n  ripbi lint rules\n  ripbi lint ignore TEAM_RULE --model Sales.SemanticModel"
+    )]
+    Lint(LintArgs),
 
     /// Print what ripbi sees in a report: pages → visuals → fields.
     #[command(after_help = REPORT_EXAMPLES)]

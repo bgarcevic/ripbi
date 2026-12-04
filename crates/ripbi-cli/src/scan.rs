@@ -171,6 +171,7 @@ fn scan(
         removable,
         model,
         config,
+        query_logged,
         workbooks,
         ..
     } = outcome;
@@ -225,11 +226,7 @@ fn scan(
                 .as_ref()
                 .is_some_and(|config| config.no_external_consumers);
             if !vouched {
-                let hint = consumer_hint(
-                    query_log_path(args.queries_from.as_deref(), config.as_ref()).is_some(),
-                    workbooks,
-                    "removing",
-                );
+                let hint = consumer_hint(query_logged, workbooks, "removing");
                 writeln!(streams.err, "  {}", notes.0.dim(&hint))?;
             }
             if output.compare.is_some() {
@@ -249,42 +246,7 @@ fn scan(
 /// every relative flag path rebased onto the other checkout.
 fn request(args: &ScanArgs, cwd: &Path) -> ScanRequest {
     let wants_sarif = args.sarif || args.sarif_file.is_some();
-    let compare = args.compare_root.as_ref().map(|root| {
-        let dir = cwd.join(root);
-        let rebase = |path: &PathBuf| {
-            if path.is_absolute() {
-                path.clone()
-            } else {
-                dir.join(path)
-            }
-        };
-        let before = ScanRequest {
-            cwd: dir.clone(),
-            path: args.path.as_ref().map(rebase),
-            model: args.model.as_ref().map(rebase),
-            reports: args.reports.iter().map(rebase).collect(),
-            quiet: true,
-            no_input: true,
-            // Sizes never change a verdict; skip the storage source entirely.
-            stats_from: Some(PathBuf::from("none")),
-            locate: false,
-            keep_existing: false,
-            compare: None,
-            ..request(
-                &ScanArgs {
-                    compare_root: None,
-                    ..args.clone()
-                },
-                &dir,
-            )
-        };
-        CompareRequest {
-            root: root.clone(),
-            label: args.compare_label.clone(),
-            before: Box::new(before),
-        }
-    });
-    ScanRequest {
+    let mut request = ScanRequest {
         cwd: cwd.to_path_buf(),
         model: args.model.clone(),
         path: args.path.clone(),
@@ -311,8 +273,13 @@ fn request(args: &ScanArgs, cwd: &Path) -> ScanRequest {
         // suppressed results (issue #142).
         locate: wants_sarif || args.azure_devops,
         keep_existing: wants_sarif,
-        compare,
-    }
+        compare: None,
+    };
+    request.compare = args
+        .compare_root
+        .as_deref()
+        .map(|root| CompareRequest::for_checkout(&request, root, args.compare_label.clone(), None));
+    request
 }
 
 /// The CLI side of a running scan: stages drive the ticker, notes and the

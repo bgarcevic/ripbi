@@ -21,12 +21,37 @@ use crate::model::{DaxExpressionKind, DaxExpressionRef, ExpressionOwner};
 
 pub mod paginated;
 
+/// Which consumer the reader normalized into this report. Only canvas sources
+/// carry report page counts, and PBIR also carries complete page role metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReportKind {
+    /// An AST constructed without source metadata.
+    #[default]
+    Unknown,
+    /// Enhanced report definition.
+    Pbir,
+    /// Legacy report Layout.
+    Legacy,
+    /// Paginated report.
+    Paginated,
+    /// Excel workbook.
+    Workbook,
+    /// Code-first Fabric application.
+    FabricApp,
+}
+
 /// Normalized report definition, regardless of source format (PBIR, PBIR-Legacy
 /// Layout). One instance per report: an analysis runs one
 /// [`TabularDatabase`](crate::TabularDatabase) against the reports that share it,
 /// and each report's `name` completes its bindings' provenance.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReportModel {
+    /// One or more desktop page declarations could not be enumerated.
+    pub incomplete_pages: bool,
+    /// Public custom visual types declared by a canvas report, when readable.
+    pub public_custom_visuals: Option<Vec<String>>,
+    /// Consumer kind, including the underlying report layout for archives.
+    pub kind: ReportKind,
     /// Report-local declarations and expression references in a paginated report.
     pub paginated: Option<paginated::PaginatedReport>,
     /// Report identity for provenance: the `.platform` display name, or the report
@@ -51,6 +76,8 @@ pub struct ReportModel {
     /// Report-level measures (PBIR `reportExtensions.json`): DAX that lives in the
     /// report, not the model.
     pub measures: Vec<ReportMeasure>,
+    /// Entity and measure indices in the authored PBIR reportExtensions.json.
+    pub measure_positions: std::collections::BTreeMap<NameKey, (usize, usize)>,
     /// The string literals of a code-first consumer — a Fabric app whose
     /// TypeScript composes DAX at run time. Empty for PBIR and
     /// Layout reports. The graph resolves them against the model as soft
@@ -101,6 +128,8 @@ impl Default for DatasetReference {
 /// One page of a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
+    /// Source evidence for diagnostics about page roles and visibility.
+    pub metadata: PageMetadata,
     /// Page object name, e.g. `ReportSectionacd41c847407a998c130`. PBIR keys its
     /// folders and files by it, and bookmarks reference pages by it.
     pub name: NameKey,
@@ -115,6 +144,91 @@ pub struct Page {
     pub binding: Option<PageBinding>,
     /// Visuals on the page, in source order.
     pub visuals: Vec<Visual>,
+}
+
+/// Extra evidence retained for lint diagnostics. A missing optional PBIR
+/// property has its schema default. An unreadable value is unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PageMetadata {
+    /// Canvas height in authored pixels.
+    pub height: Option<u64>,
+    pub(crate) incomplete_visuals: bool,
+    /// Authored visual properties indexed by visual ID.
+    pub visual_facts: std::collections::BTreeMap<NameKey, VisualFacts>,
+    pub(crate) alternate_folder: Option<String>,
+    pub(crate) top_level_role: Option<PageBindingKind>,
+    pub(crate) unknown_name: bool,
+    pub(crate) unknown_role: bool,
+    pub(crate) unknown_visibility: bool,
+}
+
+/// Facts retained from the authored visual container for canvas rules.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VisualFacts {
+    /// Actual folder when it differs from the authored visual ID.
+    pub alternate_folder: Option<String>,
+    /// Visibility setting on the visual container.
+    pub hidden: Option<bool>,
+    /// Whether a nonempty literal or a field supplies alternative text.
+    pub has_alt_text: Option<bool>,
+    /// Count of authored query projections before expression normalization.
+    pub projection_count: Option<u64>,
+    /// Presence of a Top N filter on this visual.
+    pub top_n: Option<bool>,
+    /// Presence of an advanced filter on this visual.
+    pub advanced: Option<bool>,
+    /// Whether the Category role requests items without data.
+    pub show_all_categories: Option<bool>,
+    /// Whether the authored container contains a literal hex color.
+    pub hex_colour: bool,
+}
+
+impl Page {
+    /// The authored page identifier, if its definition supplied one.
+    pub fn lint_name(&self) -> Option<&str> {
+        (!self.metadata.unknown_name).then_some(self.name.as_str())
+    }
+
+    /// Actual folder containing page.json; Power BI normally names it after the page.
+    pub fn source_folder(&self) -> &str {
+        self.metadata
+            .alternate_folder
+            .as_deref()
+            .unwrap_or_else(|| self.name.as_str())
+    }
+
+    /// The PBIR folder containing this visual, including nonstandard folder names.
+    pub fn visual_source_folder<'a>(&'a self, visual: &'a NameKey) -> &'a str {
+        self.metadata
+            .visual_facts
+            .get(visual)
+            .and_then(|facts| facts.alternate_folder.as_deref())
+            .unwrap_or_else(|| visual.as_str())
+    }
+
+    /// The authored role, including PBIR's default for an ordinary page.
+    pub fn lint_role(&self) -> Option<PageBindingKind> {
+        (!self.metadata.unknown_role).then(|| {
+            self.metadata
+                .top_level_role
+                .or_else(|| self.binding.as_ref().map(|b| b.kind))
+                .unwrap_or(PageBindingKind::Default)
+        })
+    }
+
+    /// Whether this page is hidden when visibility can be determined.
+    pub fn lint_hidden(&self) -> Option<bool> {
+        (!self.metadata.unknown_visibility).then_some(self.is_hidden)
+    }
+
+    /// JSON pointer to the recognized special role in an enhanced report page.
+    pub fn role_pointer(&self) -> Option<&'static str> {
+        match self.lint_role()? {
+            PageBindingKind::Default => None,
+            _ if self.metadata.top_level_role.is_some() => Some("/type"),
+            _ => Some("/pageBinding/type"),
+        }
+    }
 }
 
 /// The role a page plays in drillthrough and tooltips (PBIR `pageBinding.type`).
@@ -544,6 +658,11 @@ pub struct BindingRef<'a> {
 }
 
 impl ReportModel {
+    /// Count of desktop pages when the entire page collection could be read.
+    pub fn desktop_page_count(&self) -> Option<u64> {
+        (!self.incomplete_pages).then_some(self.pages.len() as u64)
+    }
+
     /// Every model-object reference the report makes, with its provenance — the
     /// reachability roots the graph's BFS starts from.
     ///
@@ -815,6 +934,7 @@ mod tests {
 
     fn page(name: &str) -> Page {
         Page {
+            metadata: Default::default(),
             name: NameKey::new(name),
             display_name: None,
             is_hidden: false,

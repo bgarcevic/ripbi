@@ -17,6 +17,8 @@
 //! Case-insensitive comparison is the job of [`crate::identity::NameKey`], which these
 //! names are converted into when they become graph nodes.
 
+mod bpa;
+pub use bpa::BpaObject;
 pub mod index;
 mod relationship;
 pub(crate) use relationship::RelationshipColumns;
@@ -47,6 +49,13 @@ pub(crate) fn is_keep_annotation(name: &str) -> bool {
 /// source format.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TabularDatabase {
+    /// Database compatibility level if the input supplies it.
+    pub compatibility_level: Option<u32>,
+    /// Authored metadata indexed by folded TOM kind, parent and name.
+    /// Populated by [`crate::ingest::semantic_model_for_lint`].
+    pub bpa_objects: std::collections::BTreeMap<(String, String, String), BpaObject>,
+    /// Best Practice Analyzer rule IDs suppressed at this exact TOM owner.
+    pub bpa_ignored_rules: Vec<String>,
     /// Model name, when the source format records one.
     pub name: Option<String>,
     /// Tables in source order.
@@ -73,6 +82,10 @@ pub struct TabularDatabase {
 /// them structurally from data columns.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Table {
+    /// A visibility value was supplied but could not be decoded.
+    pub unknown_visibility: bool,
+    /// Best Practice Analyzer rule IDs suppressed at this exact TOM owner.
+    pub bpa_ignored_rules: Vec<String>,
     /// Table name.
     pub name: String,
     /// Columns in source order.
@@ -121,6 +134,11 @@ pub struct Table {
 }
 
 impl Table {
+    /// Known table visibility, including the default for an omitted property.
+    pub fn lint_hidden(&self) -> Option<bool> {
+        (!self.unknown_visibility).then_some(self.is_hidden)
+    }
+
     /// A calculated table is a table whose partition source is DAX.
     ///
     /// There is no flag for this in TOM, and none here: the partition decides.
@@ -206,7 +224,8 @@ pub struct StorageStats {
 }
 
 /// How [`StorageStats::bytes`] was measured.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SizeBasis {
     /// The exact sum of every file the storage catalog attributes to the object.
     #[default]
@@ -272,6 +291,12 @@ pub enum ColumnKind {
 /// A DAX measure.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Measure {
+    /// The reader recovered only part of the authored expression.
+    pub incomplete_expression: bool,
+    /// A visibility value was supplied but could not be decoded.
+    pub unknown_visibility: bool,
+    /// Best Practice Analyzer rule IDs suppressed at this exact TOM owner.
+    pub bpa_ignored_rules: Vec<String>,
     /// Measure name; unique across the whole model, not just its home table.
     pub name: String,
     /// The measure's DAX expression.
@@ -290,6 +315,24 @@ pub struct Measure {
     /// object and everything it references stay live (issue #151). `Some`
     /// with an empty string when the annotation gives no reason.
     pub keep: Option<String>,
+}
+
+impl Measure {
+    /// Authored DAX, when the parser could read an expression.
+    pub fn lint_expression(&self) -> Option<&str> {
+        (!self.incomplete_expression && !self.expression.trim().is_empty())
+            .then_some(self.expression.as_str())
+    }
+
+    /// Effective visibility also accounts for a hidden home table.
+    pub fn lint_hidden(&self, table: &Table) -> Option<bool> {
+        let local = (!self.unknown_visibility).then_some(self.is_hidden);
+        match (table.lint_hidden(), local) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        }
+    }
 }
 
 /// KPI expressions are DAX and can be the sole reference keeping an object alive.
@@ -486,6 +529,8 @@ pub enum MetadataPermission {
 /// The calculation group defined on a table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CalculationGroup {
+    /// The calculation item collection was malformed in the source.
+    pub incomplete_items: bool,
     /// Calculation items in source order.
     pub items: Vec<CalculationItem>,
     /// DAX evaluated when no calculation item is selected (TOM noSelectionExpression).
@@ -497,6 +542,13 @@ pub struct CalculationGroup {
     pub multiple_or_empty_selection_expression: Option<String>,
     /// Dynamic format string (DAX) for the multiple-or-empty-selection case.
     pub multiple_or_empty_selection_format_string_expression: Option<String>,
+}
+
+impl CalculationGroup {
+    /// Item count when the reader could enumerate the collection.
+    pub fn lint_item_count(&self) -> Option<u64> {
+        (!self.incomplete_items).then_some(self.items.len() as u64)
+    }
 }
 
 /// One item of a calculation group.
@@ -1492,6 +1544,9 @@ mod tests {
                         },
                     ],
                     measures: vec![Measure {
+                        incomplete_expression: false,
+                        unknown_visibility: false,
+                        bpa_ignored_rules: Vec::new(),
                         keep: None,
                         name: "Total Sales".to_string(),
                         expression: "SUM('Sales'[Amount])".to_string(),
@@ -1537,6 +1592,7 @@ mod tests {
                 Table {
                     name: "Time Intelligence".to_string(),
                     calculation_group: Some(CalculationGroup {
+                        incomplete_items: false,
                         items: vec![CalculationItem {
                             keep: None,
                             name: "YTD".to_string(),

@@ -25,28 +25,24 @@ pub(super) fn has_member(path: &Path, member: &str) -> bool {
     zip.by_name(member).is_ok()
 }
 
-/// Whether the archive carries a semantic model: TMSL `DataModelSchema` or
-/// an ABF `DataModel`.
-pub(super) fn has_model(path: &Path) -> bool {
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
-    let Ok(mut zip) = ZipArchive::new(file) else {
-        return false;
-    };
-    zip.by_name("DataModelSchema").is_ok() || zip.by_name("DataModel").is_ok()
+/// The model member chosen by the reader, found from the central directory.
+pub(super) fn model_member(path: &Path) -> Option<&'static str> {
+    let zip = ZipArchive::new(File::open(path).ok()?).ok()?;
+    ["DataModelSchema", "DataModel"]
+        .into_iter()
+        .find(|name| zip.index_for_name(name).is_some())
 }
 
 /// Reads the archive's model. `DataModelSchema` (TMSL JSON) wins when both
 /// representations are present; otherwise the ABF `DataModel` is decoded.
-pub(super) fn model(path: &Path) -> Result<Ingested<TabularDatabase>> {
+pub(super) fn model(path: &Path, lint: bool) -> Result<Ingested<TabularDatabase>> {
     let mut zip = ZipArchive::new(File::open(path)?)?;
     let mut skips = Vec::new();
     let mut value = if let Some(bytes) = read_member(&mut zip, "DataModelSchema")? {
-        tmsl::load(&bytes, path, &mut skips)?
+        tmsl::load(&bytes, path, &mut skips, lint)?
     } else {
         match zip.by_name("DataModel") {
-            Ok(member) => abf::load(member, path, &mut skips)?,
+            Ok(member) => abf::load(member, path, &mut skips, lint)?,
             Err(ZipError::FileNotFound) => {
                 return Err(Error::UnsupportedFormat(format!(
                     "{} has no embedded semantic model (neither DataModelSchema nor DataModel);                      a thin report needs its model passed separately",
