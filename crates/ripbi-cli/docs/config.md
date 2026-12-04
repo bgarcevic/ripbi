@@ -13,6 +13,8 @@ ripbi looks in the current directory, then its parents, and uses the nearest
 configuration file. Relative paths start at the directory containing that file.
 Command-line flags take precedence. An unknown key produces an error.
 
+Lint accepts the same project target and reports. Put rule packs, severities, thresholds and lint ignores under `[lint]`. [Lint settings and examples](lint.md#save-team-settings)
+
 ## Optional settings
 
 Add the following entries only when they apply to your project. The filenames
@@ -35,14 +37,15 @@ external_consumers = "none"
 
 | Key | Flag it stands in for | Read by |
 |---|---|---|
-| `target` | Project path or `--model` | `scan`, `deps`, `report`, `search`, `filter-paths` |
-| `reports` | `--report` | `scan`, `deps`, `report`, `search` |
+| `target` | Project path or `--model` | `scan`, `deps`, `report`, `search`, `filter-paths`, `lint` |
+| `reports` | `--report` | `scan`, `deps`, `report`, `search`, `lint` |
 | `queries_from` | `--queries-from` | `scan`, `deps` |
 | `queries_item` | `--queries-item` | `scan`, `deps` |
 | `[scan].ignore` | — | `scan` |
 | `[scan].stats_from` | `--stats-from` | `scan` |
 | `[scan].external_consumers` | — | `scan` |
-| `[apps]` | — | `scan`, `deps`, `report`, `search` |
+| `[apps]` | — | `scan`, `deps`, `report`, `search`, `lint` |
+| `[lint]` | `--pack`, `--fail-on`, `--ignore-rule` and saved rule and model settings | `lint` |
 
 For commands that accept reports, see [how ripbi pairs inputs](scan/overview.md#inputs-and-pairing). Pass `--model` to override `target`, or `--report` to replace the configured report list.
 

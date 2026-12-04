@@ -100,6 +100,7 @@
 //! // One visual projecting the Total measure keeps it — and its column — alive.
 //! let report = ReportModel {
 //!     pages: vec![Page {
+//!         metadata: Default::default(),
 //!         name: NameKey::new("P1"),
 //!         display_name: None,
 //!         is_hidden: false,
@@ -823,6 +824,7 @@ mod tests {
         ReportModel {
             name: Some("Mini".to_string()),
             pages: vec![Page {
+                metadata: Default::default(),
                 name: NameKey::new(page),
                 display_name: None,
                 is_hidden: false,
@@ -3662,6 +3664,7 @@ mod tests {
             report.pages.insert(
                 0,
                 Page {
+                    metadata: Default::default(),
                     name: NameKey::new("P1"),
                     display_name: None,
                     is_hidden: false,

@@ -64,7 +64,7 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
     for (report_index, report) in reports.iter().enumerate() {
         builder.add_paginated_objects(report);
         builder.add_roots(db, &index, report, report_index);
-        builder.add_code_roots(db, &index, report);
+        builder.add_code_roots(db, &index, report, report_index);
         builder.add_query_roots(db, &index, report);
         builder.add_stale_bookmark_edges(db, &index, report, report_index);
     }
@@ -721,6 +721,7 @@ impl Builder {
                     &self.broken_artifacts,
                 ) {
                     self.broken.push(BrokenBinding {
+                        report_index,
                         edge: edge.clone(),
                         target,
                         reason,
@@ -730,6 +731,7 @@ impl Builder {
             }
             match &outcome.broken {
                 Some(reason) => self.broken.push(BrokenBinding {
+                    report_index,
                     edge,
                     target: binding.target.clone(),
                     reason: reason.clone(),
@@ -748,6 +750,7 @@ impl Builder {
                             report_index: artifact_report,
                         }) {
                             self.broken.push(BrokenBinding {
+                                report_index,
                                 edge: edge.clone(),
                                 target: binding.target.clone(),
                                 reason: BrokenReason::BoundArtifactBroken {
@@ -777,7 +780,13 @@ impl Builder {
     /// resolves to nothing is a UI label, never a broken binding. Breakage is
     /// claimed only inside a DAX literal anchored to the model by a reference
     /// that does resolve ([`broken::code_breakage`]).
-    fn add_code_roots(&mut self, db: &TabularDatabase, index: &ModelIndex, report: &ReportModel) {
+    fn add_code_roots(
+        &mut self,
+        db: &TabularDatabase,
+        index: &ModelIndex,
+        report: &ReportModel,
+        report_index: usize,
+    ) {
         if report.code.is_empty() {
             return;
         }
@@ -799,6 +808,7 @@ impl Builder {
         };
         for breakage in broken::code_breakage(db, index, report, &self.broken_artifacts) {
             self.broken.push(BrokenBinding {
+                report_index,
                 edge: code_edge(breakage.position),
                 target: breakage.target,
                 reason: breakage.reason,

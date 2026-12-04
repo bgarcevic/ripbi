@@ -3,6 +3,7 @@
 //! humans, with the fix"). Core errors convert losslessly via [`From`].
 
 use std::fmt;
+use std::path::PathBuf;
 
 /// A scan failure worth exactly two lines: what went wrong, and what to try.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,9 @@ pub struct ScanError {
     /// paired — the one failure `report --allow-no-model` may rescue. A
     /// mistyped path, a bad flag, or an unreadable model stays an error.
     no_model: bool,
+    /// The project chosen by cwd discovery if pairing failed after selection.
+    /// A report-only analysis can still open that exact project.
+    pub(crate) unpaired_candidate: Option<PathBuf>,
 }
 
 impl ScanError {
@@ -24,6 +28,7 @@ impl ScanError {
             message: message.into(),
             hint: None,
             no_model: false,
+            unpaired_candidate: None,
         }
     }
 
@@ -33,6 +38,7 @@ impl ScanError {
             message: message.into(),
             hint: None,
             no_model: true,
+            unpaired_candidate: None,
         }
     }
 

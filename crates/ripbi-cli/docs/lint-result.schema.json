@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ripbi lint result v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "model",
+    "reports",
+    "packs",
+    "rules",
+    "ignores",
+    "findings",
+    "suppressed",
+    "coverage",
+    "notices",
+    "fail_on",
+    "strict",
+    "verdict",
+    "profile"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reports": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "packs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "ignores": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ignore"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "duplicate_groups": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/duplicate_group" }
+    },
+    "suppressed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/coverage"
+      }
+    },
+    "notices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/notice"
+      }
+    },
+    "fail_on": {
+      "enum": [
+        "info",
+        "warning",
+        "error"
+      ]
+    },
+    "strict": {
+      "type": "boolean"
+    },
+    "verdict": {
+      "enum": [
+        "clean",
+        "findings",
+        "incomplete"
+      ]
+    },
+    "profile": {
+      "enum": [
+        "minimal",
+        "essential",
+        "full"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "source",
+        "severity",
+        "scope",
+        "enabled",
+        "max_pages",
+        "profile",
+        "max_visuals"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "scope": {
+          "description": "Object type checked by the rule. Older v1 results used project.measure for AVOID_DUPLICATE_MEASURES. Current results use model.measure.",
+          "enum": [
+            "model",
+            "model.object",
+            "model.measure",
+            "model.column",
+            "model.table",
+            "model.relationship",
+            "model.partition",
+            "model.role",
+            "model.perspective",
+            "model.table_permission",
+            "model.data_source",
+            "model.calculation_group",
+            "model.dax_object",
+            "project.measure",
+            "report",
+            "report.page",
+            "report.visual",
+            "report.custom_visual"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_pages": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "profile": {
+          "enum": [
+            "minimal",
+            "essential",
+            "full",
+            null
+          ]
+        },
+        "max_visuals": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "ignore": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "scope",
+        "path"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "scope": {
+          "oneOf": [
+            {
+              "enum": [
+                "user",
+                "project"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "model"
+              ],
+              "properties": {
+                "model": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "location": {
+      "type": "object",
+      "required": [
+        "path",
+        "line",
+        "pointer",
+        "member"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "pointer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "member": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "duplicate_group": {
+      "type": "object",
+      "required": ["members", "expression"],
+      "properties": {
+        "members": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["artifact", "owner"],
+            "properties": {
+              "artifact": { "type": "string" },
+              "owner": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "expression": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "severity",
+        "artifact",
+        "owner",
+        "label",
+        "message",
+        "location",
+        "suppressions"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "duplicate_group": {
+          "description": "Zero-based index into duplicate_groups for a measure sharing a DAX expression.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "suppressions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "artifact",
+        "status",
+        "checked",
+        "unknown",
+        "artifact_kind",
+        "reason"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string"
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "evaluated",
+            "incomplete",
+            "inapplicable"
+          ]
+        },
+        "checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "artifact_kind": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "notice": {
+      "type": "object",
+      "required": [
+        "path",
+        "location",
+        "kind",
+        "detail"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

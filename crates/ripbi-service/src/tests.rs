@@ -365,6 +365,47 @@ fn definitions_are_fired_first_then_polled_together() {
 }
 
 #[test]
+fn cancelling_a_batch_stops_queued_exports_and_pending_polls() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let transport = FakeTransport::new();
+    let clock = Rc::new(FakeClock::default());
+    let requests = [PRICES, HIDDEN, ROTA].map(|id| DefinitionRequest {
+        kind: DefinitionKind::Report,
+        workspace_id: MARKETING.into(),
+        item_id: id.into(),
+        format: None,
+    });
+    let url = |id| format!("{FABRIC}/workspaces/{MARKETING}/reports/{id}/getDefinition");
+    transport.reply_with(
+        "POST",
+        &url(PRICES),
+        202,
+        &[("Location", &format!("{REGIONAL}/pending"))],
+        "",
+    );
+    transport.reply(
+        "POST",
+        &url(HIDDEN),
+        200,
+        &definition_body("definition.pbir"),
+    );
+    let flag = Arc::new(AtomicBool::new(false));
+    let results = service(&transport, &clock)
+        .with_cancellation(Arc::clone(&flag))
+        .fetch_definitions(&requests, FetchOptions::default(), &mut |_, _| {
+            flag.store(true, Ordering::Release);
+        });
+    assert!(matches!(results[0], Err(Error::Cancelled)));
+    assert!(results[1].is_ok());
+    assert!(matches!(results[2], Err(Error::Cancelled)));
+    assert_eq!(transport.requests().len(), 2);
+    assert_eq!(clock.slept(), Duration::ZERO);
+}
+
+#[test]
 fn a_slow_export_backs_off_to_the_server_hint() {
     let transport = FakeTransport::new();
     let clock = Rc::new(FakeClock::default());

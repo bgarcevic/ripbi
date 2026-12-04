@@ -623,8 +623,12 @@ mod tests {
         harness.run_ok();
         let reports = harness.get_by_label("Reports to check").rect();
         let analyze = harness.get_by_label("Analyze model").rect();
+        let lint = harness.get_by_label("Lint project").rect();
         let explore = harness.get_by_label("Explore filter paths");
-        assert!(reports.bottom() < analyze.top() && analyze.right() <= explore.rect().left());
+        assert!(reports.bottom() < analyze.top());
+        assert!(analyze.right() <= lint.left() && lint.right() <= explore.rect().left());
+        assert_eq!(analyze.y_range(), lint.y_range());
+        assert_eq!(lint.y_range(), explore.rect().y_range());
         assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(explore.rect()));
         explore.click();
         harness.run_ok();

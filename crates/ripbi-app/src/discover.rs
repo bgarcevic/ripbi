@@ -29,7 +29,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use ripbi_core::DatasetReference;
 use ripbi_core::ingest::{self, SkipNotice};
@@ -78,6 +78,17 @@ pub enum Resolution {
     Archive(PathBuf),
     /// Nothing ripbi recognizes.
     Unrecognized(PathBuf),
+}
+
+/// True for a directory whose project items should be resolved from its contents.
+pub fn is_project_folder(path: &Path) -> bool {
+    path.is_dir()
+        && !path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("SemanticModel") || ext.eq_ignore_ascii_case("Report")
+        })
+        && !path.join("report.json").is_file()
+        && !ingest::is_fabric_app(path)
+        && ingest::locate_definition(path).is_err()
 }
 
 /// Resolves an existing PATH argument into a scan target.
@@ -479,7 +490,11 @@ fn model_target(item_root: &Path) -> Result<ModelTarget, ScanError> {
     }
     let definition = ingest::locate_definition(item_root)
         .map_err(|error| ScanError::new(error.to_string()).with_hint(MODEL_SHAPES_HINT))?;
-    let item_root = parent_of(&definition);
+    let item_root = if file_name(&definition).eq_ignore_ascii_case("definition") {
+        parent_of(&definition)
+    } else {
+        definition.clone()
+    };
     let stem = strip_suffix(&file_name(&item_root), ".SemanticModel");
     let display_name = ingest::platform_display_name(&item_root);
     Ok(ModelTarget {
@@ -925,6 +940,35 @@ fn initial_catalog(connection_string: &str) -> Option<String> {
 /// cannot be canonicalized (a missing path still gets a stable identity).
 pub fn canonical_key(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// `to` relative to the folder `from`, with forward slashes — the form PBIR
+/// writes in `byPath` and ripbi uses in project settings. Returns `None` for
+/// paths on different drives or shares.
+/// Both paths must be absolute and normalized.
+pub fn relative_path(from: &Path, to: &Path) -> Option<String> {
+    let from: Vec<Component> = from.components().collect();
+    let to: Vec<Component> = to.components().collect();
+    let same = |a: &Component, b: &Component| {
+        if cfg!(windows) {
+            a.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    if !matches!((from.first(), to.first()), (Some(a), Some(b)) if same(a, b)) {
+        return None;
+    }
+    let common = from.iter().zip(&to).take_while(|(a, b)| same(a, b)).count();
+    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - common];
+    parts.extend(
+        to[common..]
+            .iter()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+    );
+    Some(parts.join("/"))
 }
 
 /// The projects and archives directly inside `dir`, sorted by label.

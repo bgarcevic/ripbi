@@ -16,8 +16,8 @@ use crate::{App, Tab};
 
 const MIN_WINDOW: egui::Vec2 = egui::vec2(900.0, 560.0);
 
-pub(crate) fn analyze_model(model: &Path) -> Harness<'static, App> {
-    let mut harness = Harness::builder()
+fn desktop_harness() -> Harness<'static, App> {
+    Harness::builder()
         .with_size(MIN_WINDOW)
         .with_context_setup(|ctx| {
             ctx.add_font_provider(Arc::new(
@@ -25,11 +25,23 @@ pub(crate) fn analyze_model(model: &Path) -> Harness<'static, App> {
             ));
             crate::styled(ctx);
         })
-        .build_eframe(|_| App::default());
+        .build_eframe(|_| App::default())
+}
+
+pub(crate) fn analyze_model(model: &Path) -> Harness<'static, App> {
+    let mut harness = desktop_harness();
     harness.state_mut().set_model(model.to_owned());
     harness.run_ok();
+    wait_for_reports(&mut harness, "1 report will be checked");
+    harness.get_by_label("AdventureWorks Sales.Report");
+    harness.get_by_label("Analyze model").click();
+    finish_scan(&mut harness);
+    harness
+}
+
+fn wait_for_reports(harness: &mut Harness<'_, App>, label: &str) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while harness.query_by_label("1 report will be checked").is_none() {
+    while harness.query_by_label(label).is_none() {
         assert!(
             Instant::now() < deadline,
             "sample report discovery timed out"
@@ -37,10 +49,7 @@ pub(crate) fn analyze_model(model: &Path) -> Harness<'static, App> {
         std::thread::sleep(Duration::from_millis(5));
         harness.step();
     }
-    harness.get_by_label("AdventureWorks Sales.Report");
-    harness.get_by_label("Analyze model").click();
-    finish_scan(&mut harness);
-    harness
+    harness.run_ok();
 }
 
 fn finish_scan(harness: &mut Harness<'_, App>) {
@@ -108,15 +117,7 @@ fn findings_and_checked_reports_follow_the_last_completed_scan() {
 
     harness.get_by_label("Edit inputs").click();
     harness.run_ok();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while harness
-        .query_by_label("2 reports will be checked")
-        .is_none()
-    {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-        harness.step();
-    }
+    wait_for_reports(&mut harness, "2 reports will be checked");
     harness.get_by_label("Tenant");
     harness.get_by_label("Reports changed. Analyze again to update your results.");
     harness.get_by_label("Analyze again").click();
@@ -183,6 +184,276 @@ fn sidebar_keeps_scan_context_visible_across_results_views() {
     let restored = harness.get_by_role_and_label(Role::Button, "Filter paths");
     assert_eq!(restored.accesskit_node().toggled(), Some(Toggled::True));
     harness.get_by_role_and_label(Role::Heading, "Filter paths");
+}
+
+#[test]
+fn broken_references_show_where_each_binding_or_expression_is_defined() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../crates/ripbi-cli/tests/fixtures")
+        .canonicalize()
+        .unwrap();
+    let project = fixtures.join("broken-visual-pbip");
+    let extra = tempfile::tempdir().unwrap();
+    let report = extra.path().join("Quarterly.Report");
+    fs::create_dir_all(report.join("definition")).unwrap();
+    fs::write(report.join("definition/report.json"), "{}").unwrap();
+    fs::write(
+        report.join("definition.pbir"),
+        serde_json::json!({"datasetReference":{"byPath":{"path":project.join("Broken.SemanticModel")}}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        report.join("definition/reportExtensions.json"),
+        r#"{"entities":[{"name":"Sales","measures":[{"name":"Quarter target","expression":"SUM('Sales'[MissingTarget])"}]}]}"#,
+    )
+    .unwrap();
+
+    let mut harness = desktop_harness();
+    harness.set_size(egui::vec2(1100.0, 1150.0));
+    harness.state_mut().set_model(project.join("Broken.Report"));
+    harness
+        .state_mut()
+        .add_reports(vec![report, fixtures.join("rdl/Invoice.rdl")]);
+    wait_for_reports(&mut harness, "3 reports will be checked");
+    harness.get_by_label("Analyze model").click();
+    finish_scan(&mut harness);
+    harness
+        .get_by_role_and_label(Role::Button, "Broken references")
+        .click();
+    harness.run_ok();
+
+    for hint in [
+        "field not found in the model",
+        "field well 'Values'",
+        "card visual 'Colors sold' (id 'V2') on page 'Overview' (id 'P1')",
+        "card visual 'V3' on page 'Overview'",
+        "bound artifact 'Sales'[Broken Total] has unresolvable references",
+        "'Sales'[Nope]",
+        "Sales.tmdl:12",
+        "report measure 'Quarter target'",
+        "'Sales'[MissingTarget]",
+        "reportExtensions.json",
+        "field not found in the report dataset",
+        "FilterValue of InvoiceRows",
+        "Invoice.rdl:22",
+    ] {
+        assert!(
+            harness.query_all_by_label_contains(hint).next().is_some(),
+            "missing location or reason: {hint}"
+        );
+    }
+
+    // The scan header also lists the checked reports. Verify ownership in the
+    // finding itself, where someone following a broken reference needs it.
+    let visual = harness.get_by_label("'Sales'[Color]").rect();
+    let visual_site = harness
+        .get_by_label_contains("card visual 'Colors sold'")
+        .rect();
+    assert!(harness.query_all_by_label("Broken.Report").any(|name| {
+        let y = name.rect().center().y;
+        visual.bottom() <= y && y < visual_site.top()
+    }));
+    let local_measure = harness
+        .get_by_label("report measure 'Quarter target'")
+        .rect();
+    let definition = harness
+        .get_by_label_contains("reportExtensions.json")
+        .rect();
+    assert!(harness.query_all_by_label("Quarterly.Report").any(|name| {
+        let y = name.rect().center().y;
+        local_measure.bottom() <= y && y < definition.top()
+    }));
+
+    let inherited_site = "card visual 'V3' on page 'Overview'";
+    assert_eq!(
+        harness.query_all_by_label_contains(inherited_site).count(),
+        1
+    );
+    harness.get_by_label("Report locations (1)").click();
+    harness.run_ok();
+    assert_eq!(
+        harness.query_all_by_label_contains(inherited_site).count(),
+        2
+    );
+}
+
+#[test]
+fn largest_first_keeps_unknown_sizes_last_and_preserves_selection() {
+    use ripbi_app::output::UnusedStorage;
+    use ripbi_core::{SizeBasis, StorageStats};
+
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
+    let mut harness = analyze_model(&model);
+    let output = &mut harness.state_mut().analysis.as_mut().unwrap().output;
+    output.findings.truncate(3);
+    for finding in &mut output.findings {
+        finding.storage = None;
+    }
+    output.unused_storage = None;
+    harness.run_ok();
+    assert!(harness.query_by_label("Largest first").is_none());
+    assert!(harness.query_by_label("Unused storage").is_none());
+    let output = &mut harness.state_mut().analysis.as_mut().unwrap().output;
+    output.model_bytes = Some(4096);
+    output.unused_storage = Some(UnusedStorage {
+        bytes: 2048,
+        objects: 2,
+        lower_bound: true,
+        in_memory: false,
+    });
+    output.findings[1].storage = Some(StorageStats {
+        bytes: Some(0),
+        ..Default::default()
+    });
+    output.findings[2].storage = Some(StorageStats {
+        bytes: Some(2048),
+        basis: SizeBasis::LowerBound,
+        ..Default::default()
+    });
+    let ids: Vec<_> = output.findings.iter().map(|f| f.id.clone()).collect();
+    harness.run_ok();
+    harness.get_by_label("at least 2.0 KB of 4.0 KB on disk");
+    harness.get_by_label("≥ 2.0 KB");
+    harness.get_by_label(&ids[2]).click();
+    harness.run_ok();
+    harness.get_by_label("Largest first").click();
+    harness.run_ok();
+    assert_eq!(harness.state().unused.selected, Some(2));
+    let row_top = |id: &str| harness.get_by_role_and_label(Role::Button, id).rect().top();
+    assert!(row_top(&ids[2]) < row_top(&ids[1]));
+    assert!(row_top(&ids[1]) < row_top(&ids[0]));
+}
+
+#[test]
+fn comparison_and_evidence_edits_take_effect_on_the_next_scan() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../samples")
+        .canonicalize()
+        .unwrap();
+    let mut harness = analyze_model(&samples.join("AdventureWorks Sales.pbip"));
+    harness.set_size(egui::vec2(1000.0, 900.0));
+    harness.run_ok();
+    harness.get_by_label("Edit inputs").click();
+    harness.run_ok();
+    wait_for_reports(&mut harness, "1 report will be checked");
+    harness.get_by_label("Comparison and evidence").click();
+    harness.run_ok();
+    harness.get_by_label("Choose baseline…");
+    harness.get_by_label("Choose storage file…");
+    harness.get_by_label("Choose query log…");
+    harness
+        .get_by_label("Disable external storage statistics")
+        .click();
+    harness.run_ok();
+    assert_eq!(
+        harness.state().scan_options.stats_from.as_deref(),
+        Some(Path::new("none"))
+    );
+    let log_dir = tempfile::tempdir().unwrap();
+    let query_log = log_dir.path().join("queries.csv");
+    fs::write(&query_log, "EventText\nEVALUATE VALUES('Customer'[City])\n").unwrap();
+    let options = &mut harness.state_mut().scan_options;
+    options.compare_root = Some(samples);
+    options.queries_from = Some(query_log);
+    harness.run_ok();
+    harness.get_by_label("Back to results").click();
+    harness.run_ok();
+    harness.get_by_label_contains("Scan inputs changed");
+    harness.get_by_label("Export last scan");
+    let previous = harness.state().analysis.as_ref().unwrap();
+    assert!(previous.output.compare.is_none());
+    assert!(previous.unused_ids().contains("'Customer'[City]"));
+
+    harness.get_by_label("Analyze again").click();
+    finish_scan(&mut harness);
+    let last = harness.state().analysis.as_ref().unwrap();
+    assert_eq!(last.output.reported(), 0);
+    assert!(last.output.compare.as_ref().unwrap().existing > 0);
+    assert!(last.output.queried > 0);
+    assert!(!last.unused_ids().contains("'Customer'[City]"));
+    assert_eq!(last.options.stats_from.as_deref(), Some(Path::new("none")));
+    harness
+        .get_by_label_contains("0 new findings · 0 fixed")
+        .click();
+    harness.run_ok();
+    harness.get_by_label_contains("Baseline folder · ");
+    assert!(harness.query_by_label("Export last scan").is_none());
+}
+
+#[test]
+fn analyzing_from_lint_uses_the_selected_comparison_and_evidence() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../samples")
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("queries.csv");
+    fs::write(&log, "EventText\nEVALUATE VALUES('Customer'[City])\n").unwrap();
+    let mut harness = desktop_harness();
+    let app = harness.state_mut();
+    app.set_model(samples.join("AdventureWorks Sales.Report"));
+    app.scan_options.compare_root = Some(samples);
+    app.scan_options.queries_from = Some(log);
+    harness.run_ok();
+    harness.get_by_label("Lint project").click();
+    harness.step();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let analyze = harness.get_by_role_and_label(Role::Button, "Analyze model");
+        if harness.query_by_label("Rules").is_some() && !analyze.accesskit_node().is_disabled() {
+            analyze.click();
+            break;
+        }
+        assert!(Instant::now() < deadline, "analysis unavailable from lint");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    finish_scan(&mut harness);
+    let output = &harness.state().analysis.as_ref().unwrap().output;
+    assert!(output.compare.as_ref().unwrap().existing > 0);
+    assert!(output.queried > 0);
+    harness.get_by_role_and_label(Role::Button, "Lint").click();
+    harness.run_ok();
+    harness.get_by_label("Rules");
+}
+
+#[test]
+fn comparison_discloses_fixed_and_unverified_findings_and_parse_uncertainty() {
+    use ripbi_app::compare::{Coverage, Entry};
+    use ripbi_app::output::{CompareOut, SkipNoticeOut};
+
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
+    let mut harness = analyze_model(&model);
+    let scan = &mut harness.state_mut().analysis.as_mut().unwrap().output;
+    scan.compare = Some(CompareOut {
+        root: "baseline".into(),
+        label: "baseline".into(),
+        coverage: Coverage::Skipped,
+        coverage_detail: Some("Only stub reports found".into()),
+        existing: 0,
+        fixed: vec![Entry::broken_visual(
+            "Sales[Status]",
+            "field_not_found",
+            "chart filter",
+        )],
+        unverified: vec![Entry::unused("measure", "Sales[Total]")],
+    });
+    scan.skips.push(SkipNoticeOut {
+        path: "model.tmdl".into(),
+        location: None,
+        kind: "unknown_object",
+        detail: "Unknown model object".into(),
+    });
+    harness.run_ok();
+    harness.get_by_label_contains("Unverified usage findings · 1");
+    harness
+        .get_by_label_contains("1 fixed · 0 existing in baseline")
+        .click();
+    harness.run_ok();
+    harness.get_by_label("Only stub reports found");
+    harness.get_by_label_contains("Some findings may appear fixed");
+    harness.get_by_label_contains("Fixed · broken visual · Sales[Status]");
+    harness.get_by_label("Unverified · measure · Sales[Total]");
 }
 
 #[test]

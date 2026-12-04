@@ -10,7 +10,6 @@ pub mod json;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use ripbi_core::NameKey;
 use ripbi_core::graph::{BindingSite, BrokenBinding, BrokenReason, DependencyGraph};
 use ripbi_core::ingest::{self, SkipKind};
 use ripbi_core::report::{FieldTarget, Filter, Page, ReportModel, Visual};
@@ -235,19 +234,13 @@ pub fn run(
 
     observer.stage(Stage::Findings);
     let mut nodes = Vec::new();
-    for (path, report) in report_paths.iter().zip(&reports) {
-        // The report's broken *live* bindings. Attribution joins on the
-        // report name the edge recorded — name, not identity, so two
-        // same-named reports share attribution; benign for an informational
-        // listing. Bookmark-saved state is out of scope for v1 (bookmarks
-        // are a count line), so bindings a bookmark carries are skipped.
-        // Model-less there is nothing to resolve against: no claim is made.
+    for (index, (path, report)) in report_paths.iter().zip(&reports).enumerate() {
+        // The inventory lists live bindings. Bookmark-saved state is separate.
         let broken: Vec<&BrokenBinding> = match &graph {
             Some(graph) if !hides_a_name => graph
                 .broken_bindings()
                 .iter()
-                .filter(|binding| binding.edge.bookmark.is_none())
-                .filter(|binding| names_match(&binding.edge.report, report.name.as_deref()))
+                .filter(|binding| binding.report_index == index && binding.edge.bookmark.is_none())
                 .collect(),
             _ => Vec::new(),
         };
@@ -722,16 +715,6 @@ fn site_of(site: &BindingSite) -> String {
         BindingSite::Code { file, line } => format!("app_code:{file}:{line}"),
         BindingSite::Paginated { owner, property } => format!("{owner}/{property}"),
         BindingSite::Query { connection } => format!("query:{connection}"),
-    }
-}
-
-/// Whether an edge's recorded report name is this report's — `None` matches
-/// `None` (the edge recorded no name; the report carries none).
-fn names_match(edge_report: &Option<NameKey>, report_name: Option<&str>) -> bool {
-    match (edge_report, report_name) {
-        (Some(edge), Some(name)) => *edge == NameKey::new(name),
-        (None, None) => true,
-        _ => false,
     }
 }
 

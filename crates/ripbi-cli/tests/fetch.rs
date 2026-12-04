@@ -279,6 +279,47 @@ fn posts(transport: &FakeTransport) -> usize {
 }
 
 #[test]
+fn cancelling_at_the_end_of_export_preserves_the_existing_project() {
+    use ripbi_app::fetch::{FetchRequest, Observer};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct CancelAfterExport(Arc<AtomicBool>);
+    impl Observer for CancelAfterExport {
+        fn exporting(&mut self, done: usize, total: usize) {
+            if done == total {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    let dir = TempDir::new("fetch-cancel");
+    let root = dir.0.join("Mini");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("ripbi.toml"), "previous settings").unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let service = service(&tenant(false), &Rc::new(FakeClock::default()))
+        .with_cancellation(Arc::clone(&flag));
+    let request = FetchRequest {
+        cwd: dir.0.clone(),
+        workspace: Some("data".into()),
+        model_name: Some("Mini".into()),
+        force: true,
+        ..FetchRequest::default()
+    };
+    let error =
+        ripbi_app::fetch::run(&request, &service, &mut CancelAfterExport(flag)).unwrap_err();
+    assert!(error.to_string().contains("cancelled"));
+    assert_eq!(
+        fs::read_to_string(root.join("ripbi.toml")).unwrap(),
+        "previous settings"
+    );
+    assert_eq!(root.read_dir().unwrap().count(), 1);
+}
+
+#[test]
 fn fetches_the_model_and_its_reports_into_a_scannable_project() {
     let dir = TempDir::new("fetch-complete");
     let transport = tenant(false);

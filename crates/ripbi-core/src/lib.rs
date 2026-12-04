@@ -53,6 +53,7 @@ pub mod filter_paths;
 pub mod graph;
 pub mod identity;
 pub mod ingest;
+pub mod lint;
 pub mod lookup;
 pub mod m;
 pub mod model;

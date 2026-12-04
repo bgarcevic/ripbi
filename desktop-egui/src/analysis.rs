@@ -2,13 +2,16 @@
 //! runs, called with typed inputs and returning typed results. Notes the scan
 //! makes along the way are collected for the coverage tab.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ripbi_app::ScanError;
 use ripbi_app::deps::DepsRequest;
+use ripbi_app::discover::{self, Paired, Resolution};
 use ripbi_app::filter_paths::FilterGraph;
 use ripbi_app::output::ScanOutput;
-use ripbi_app::scan::{self, Note, NoteLevel, Observer, Scan, ScanRequest, Target};
+use ripbi_app::scan::{self, CompareRequest, Note, NoteLevel, Observer, Scan, ScanRequest, Target};
 use ripbi_core::report::{ReportMeasure, ReportModel};
 
 #[derive(Debug)]
@@ -24,11 +27,27 @@ pub struct ReportCoverage {
     pub stub: bool,
 }
 
+/// Explicit overrides chosen in setup. Empty selections defer to the project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanOptions {
+    pub compare_root: Option<PathBuf>,
+    pub stats_from: Option<PathBuf>,
+    pub queries_from: Option<PathBuf>,
+    pub queries_item: String,
+}
+
 #[derive(Debug)]
 pub struct Analysis {
     pub output: ScanOutput,
+    pub query_logged: bool,
+    pub options: ScanOptions,
+    /// Unused objects omitted from the findings list because they already
+    /// existed in the baseline. Inventory and lineage show the current model.
+    existing_unused: Vec<String>,
     pub filter_graph: std::sync::Arc<FilterGraph>,
     pub report_coverage: Vec<ReportCoverage>,
+    /// Additional report inputs chosen in setup, before discovery or config defaults.
+    pub selected_reports: Vec<PathBuf>,
     /// The pairing header and every note, in the order the scan made them.
     pub log: Vec<String>,
     /// The same target as a `ripbi deps` request, for the lineage view.
@@ -36,6 +55,24 @@ pub struct Analysis {
 }
 
 impl Analysis {
+    pub fn unused_ids(&self) -> HashSet<String> {
+        let unverified = self.output.compare.iter().flat_map(|compare| {
+            compare
+                .unverified
+                .iter()
+                .filter(|entry| entry.kind != "auto_date_time")
+                .map(|entry| &entry.id)
+        });
+        self.output
+            .findings
+            .iter()
+            .map(|finding| &finding.id)
+            .chain(&self.existing_unused)
+            .chain(unverified)
+            .cloned()
+            .collect()
+    }
+
     /// The `{ result, diagnostics }` export: `result` is exactly what
     /// `ripbi scan --json` prints.
     pub fn export(&self) -> Result<String, String> {
@@ -54,12 +91,31 @@ impl Analysis {
 /// Capture the diagnostic log and the report data used by the desktop views
 /// from the same read as the model scan.
 #[derive(Default)]
-struct ScanDetails {
+struct ScanDetails<'a> {
+    cancelled: Option<&'a AtomicBool>,
     log: Vec<String>,
     reports: Vec<(ReportCoverage, Vec<ReportMeasure>)>,
 }
 
-impl Observer for ScanDetails {
+impl Observer for ScanDetails<'_> {
+    fn check_cancelled(&self) -> Result<(), ScanError> {
+        if self
+            .cancelled
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Err(ScanError::new("Analysis cancelled."));
+        }
+        Ok(())
+    }
+
+    fn unpaired(&mut self, reports: &[PathBuf]) -> Result<(), ScanError> {
+        self.log.push(format!(
+            "Checking {} standalone paginated report(s).",
+            reports.len()
+        ));
+        Ok(())
+    }
+
     fn report_read(&mut self, path: &Path, report: &ReportModel) {
         let pages = report
             .pages
@@ -138,29 +194,91 @@ impl Observer for ScanDetails {
     }
 }
 
+#[cfg(test)]
 pub fn run(model: &Path, reports: &[PathBuf]) -> Result<Analysis, String> {
+    run_with_options(model, reports, &ScanOptions::default())
+}
+
+pub fn run_with_options(
+    model: &Path,
+    reports: &[PathBuf],
+    options: &ScanOptions,
+) -> Result<Analysis, String> {
     let deps = deps_request(model, reports)?;
-    scan_with(scan_request(&deps), deps)
+    scan_with(deps, reports, options, comparison_folder(model), None)
 }
 
 fn scan_request(deps: &DepsRequest) -> ScanRequest {
+    // A standalone RDL is also its own report. Supplying it explicitly keeps
+    // a nearby project's model-specific report list out of this scan.
+    let reports = if deps.reports.is_empty() {
+        deps.path.iter().cloned().collect()
+    } else {
+        deps.reports.clone()
+    };
     ScanRequest {
         cwd: deps.cwd.clone(),
         model: deps.model.clone(),
-        reports: deps.reports.clone(),
-        ..request()
+        path: deps.path.clone(),
+        reports,
+        queries_from: deps.queries_from.clone(),
+        queries_item: deps.queries_item.clone(),
+        no_input: true,
+        verbose: true,
+        with_tables: true,
+        ..ScanRequest::default()
     }
 }
 
-pub fn preview_reports(model: &Path, reports: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+pub fn preview_reports(
+    model: &Path,
+    reports: &[PathBuf],
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let deps = deps_request(model, reports)?;
-    scan::preview_reports(&scan_request(&deps)).map_err(|error| error.to_string())
+    let paths = scan::preview_reports(&scan_request(&deps)).map_err(|error| error.to_string())?;
+    Ok((comparison_folder(model).into(), paths))
 }
 
-/// The `ripbi deps` target matching [`run`]'s scan, for the lineage view.
+/// The project folder mirrored by the baseline selection. A local config
+/// identifies the project root even when models and reports live in separate
+/// subdirectories.
+fn comparison_folder(target: &Path) -> &Path {
+    let parent = target.parent().unwrap_or(target);
+    let start = if target.is_dir() { target } else { parent };
+    if let Some(config_dir) = start
+        .ancestors()
+        .find(|dir| dir.join("ripbi.toml").is_file())
+    {
+        return config_dir;
+    }
+    if discover::is_project_folder(target) {
+        return target;
+    }
+    if target
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("definition"))
+        && parent
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("SemanticModel"))
+    {
+        return parent.parent().unwrap_or(parent);
+    }
+    parent
+}
+
+/// When the selected project names its own target, leave the positional input
+/// empty so each pipeline (and each comparison checkout) reads its config.
+fn uses_configured_target(root: &Path) -> Result<bool, ScanError> {
+    if !discover::is_project_folder(root) || !root.join("ripbi.toml").is_file() {
+        return Ok(false);
+    }
+    Ok(ripbi_app::config::find_in(root)?.is_some_and(|loaded| loaded.config.target.is_some()))
+}
+
+/// The target matching the local scan, for the dependency and search views.
 pub fn deps_request(model: &Path, reports: &[PathBuf]) -> Result<DepsRequest, String> {
     if !model.is_absolute() || !model.exists() {
-        return Err("Select an existing model using its full path.".into());
+        return Err("Select an existing model or RDL report using its full path.".into());
     }
     if reports
         .iter()
@@ -175,43 +293,127 @@ pub fn deps_request(model: &Path, reports: &[PathBuf]) -> Result<DepsRequest, St
     } else {
         model.parent().ok_or("The model has no parent folder.")?
     };
+    // Opening a saved project runs its configured target, just as a bare scan
+    // in the project directory would. A comparison reads each checkout's config.
+    if uses_configured_target(model).map_err(|error| error.to_string())? {
+        return Ok(DepsRequest {
+            cwd: cwd.into(),
+            reports: reports.to_vec(),
+            no_input: true,
+            ..DepsRequest::default()
+        });
+    }
+    let standalone = ripbi_core::ingest::is_rdl(model);
+    let (resolved_model, reports) =
+        if let Some(paired) = paired_input(model).map_err(|error| error.to_string())? {
+            // The primary report must be scanned alongside the chosen extras, even
+            // when its paired model lives in another project.
+            let mut anchors = paired.reports;
+            if reports.is_empty() {
+                if let Some(loaded) =
+                    ripbi_app::config::find_in(cwd).map_err(|error| error.to_string())?
+                {
+                    anchors.extend(loaded.config.reports);
+                }
+            } else {
+                anchors.extend_from_slice(reports);
+            }
+            (paired.model, anchors)
+        } else {
+            (model.to_owned(), reports.to_vec())
+        };
     Ok(DepsRequest {
         cwd: cwd.to_path_buf(),
-        model: Some(model.to_path_buf()),
-        reports: reports.to_vec(),
+        model: (!standalone).then_some(resolved_model),
+        path: standalone.then(|| model.to_owned()),
+        reports,
         no_input: true,
         ..DepsRequest::default()
     })
 }
 
+/// Projects and reports contribute their paired reports as scan roots.
+fn paired_input(input: &Path) -> Result<Option<Paired>, ScanError> {
+    let ext = input.extension().unwrap_or_default();
+    if input.is_dir()
+        && (ext.eq_ignore_ascii_case("report")
+            || input.join("report.json").is_file()
+            || input.join("definition/report.json").is_file())
+    {
+        return discover::pair_report(input).map(Some);
+    }
+    if discover::is_project_folder(input) {
+        let project = scan::resolve_target(
+            scan::TargetInput {
+                model: None,
+                path: Some(input),
+                config_target: None,
+                app_mappings: &[],
+                extras: &[],
+                no_input: true,
+                quiet: true,
+                cwd: input,
+            },
+            &mut (),
+        )?;
+        return Ok(Some(project.paired));
+    }
+    if ext.eq_ignore_ascii_case("pbix")
+        && input.is_file()
+        && let Resolution::Paired(paired) = discover::resolve_path(input)?
+        && paired.model != input
+    {
+        return Ok(Some(paired));
+    }
+    Ok(None)
+}
+
 /// A bare `ripbi scan` inside `root`: its `ripbi.toml` names the model and
 /// reports, as in a fetched project.
-pub fn run_project(root: &Path) -> Result<Analysis, String> {
+pub fn run_project(root: &Path, cancelled: &AtomicBool) -> Result<Analysis, String> {
     scan_with(
-        ScanRequest {
-            cwd: root.to_path_buf(),
-            ..request()
-        },
         DepsRequest {
             cwd: root.to_path_buf(),
             no_input: true,
             ..DepsRequest::default()
         },
+        &[],
+        &ScanOptions::default(),
+        root,
+        Some(cancelled),
     )
 }
 
-fn request() -> ScanRequest {
-    ScanRequest {
-        no_input: true,
-        verbose: true,
-        with_tables: true,
-        ..ScanRequest::default()
+fn scan_with(
+    mut deps: DepsRequest,
+    selected_reports: &[PathBuf],
+    options: &ScanOptions,
+    project_folder: &Path,
+    cancelled: Option<&AtomicBool>,
+) -> Result<Analysis, String> {
+    deps.queries_from = options.queries_from.clone();
+    let item = options.queries_item.trim();
+    deps.queries_item = (!item.is_empty()).then(|| item.to_owned());
+    let mut request = scan_request(&deps);
+    request.locate = true;
+    request.stats_from = options.stats_from.clone();
+    if let Some(root) = &options.compare_root {
+        request.keep_existing = true;
+        request.compare = Some(CompareRequest::for_checkout(
+            &request,
+            root,
+            None,
+            Some(project_folder),
+        ));
     }
-}
-
-fn scan_with(request: ScanRequest, deps: DepsRequest) -> Result<Analysis, String> {
-    let mut details = ScanDetails::default();
+    let mut details = ScanDetails {
+        cancelled,
+        ..Default::default()
+    };
     let scanned = scan::run(&request, &mut details).map_err(|error| error.to_string())?;
+    details
+        .check_cancelled()
+        .map_err(|error| error.to_string())?;
     match scanned {
         Scan::Done(outcome) => {
             let mut graph = FilterGraph::build(&outcome.model);
@@ -224,8 +426,17 @@ fn scan_with(request: ScanRequest, deps: DepsRequest) -> Result<Analysis, String
                 })
                 .collect();
             Ok(Analysis {
+                query_logged: outcome.query_logged,
+                options: options.clone(),
+                existing_unused: outcome
+                    .existing
+                    .findings
+                    .into_iter()
+                    .map(|finding| finding.id)
+                    .collect(),
                 filter_graph: graph.into(),
                 report_coverage,
+                selected_reports: selected_reports.to_vec(),
                 output: outcome.output,
                 log: details.log,
                 deps,
@@ -241,6 +452,180 @@ fn scan_with(request: ScanRequest, deps: DepsRequest) -> Result<Analysis, String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    fn mini_project() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ripbi-cli/tests/fixtures/mini-pbip")
+            .canonicalize()
+            .unwrap()
+    }
+
+    fn copy_tree(source: &Path, destination: &Path) {
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            let to = destination.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                fs::create_dir(&to).unwrap();
+                copy_tree(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn opening_a_saved_project_uses_its_config_for_preview_scan_and_dependencies() {
+        let current = tempfile::tempdir().unwrap();
+        let before = tempfile::tempdir().unwrap();
+        let sample = mini_project();
+        for (root, name) in [(current.path(), "Current"), (before.path(), "Previous")] {
+            let model = format!("models/{name}.SemanticModel");
+            let report = "reports/Drift/Mini.Report";
+            fs::create_dir_all(root.join(&model)).unwrap();
+            fs::create_dir_all(root.join(report)).unwrap();
+            copy_tree(&sample.join("Mini.SemanticModel"), &root.join(&model));
+            copy_tree(&sample.join("Mini.Report"), &root.join(report));
+            fs::write(
+                root.join("ripbi.toml"),
+                format!("target = '{model}'\nreports = ['{report}']\n"),
+            )
+            .unwrap();
+        }
+        let root = current.path();
+        let configured = root.join("reports/Drift/Mini.Report");
+        let chosen = root.join("reports/Chosen.Report");
+        fs::create_dir(&chosen).unwrap();
+        copy_tree(&sample.join("Mini.Report"), &chosen);
+        assert_eq!(
+            preview_reports(root, &[]).unwrap(),
+            (root.to_owned(), vec![configured.clone()])
+        );
+        let options = ScanOptions {
+            compare_root: Some(before.path().into()),
+            ..ScanOptions::default()
+        };
+        let same = run_with_options(root, &[], &options).unwrap();
+        assert_eq!(same.report_coverage[0].path, configured);
+        assert_eq!(same.output.compare.unwrap().existing, 2);
+        assert!(
+            ripbi_app::deps::load(&same.deps, &mut ())
+                .unwrap()
+                .bindings()
+                .next()
+                .is_some()
+        );
+
+        let selection = std::slice::from_ref(&chosen);
+        assert_eq!(preview_reports(root, selection).unwrap().1, selection);
+        let selected = run(root, selection).unwrap();
+        assert_eq!(selected.selected_reports, selection);
+        assert_eq!(selected.report_coverage.len(), 1);
+        assert_eq!(selected.report_coverage[0].path, chosen);
+    }
+
+    #[test]
+    fn a_project_folder_without_a_configured_target_keeps_its_paired_report() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        copy_tree(&mini_project(), root);
+        let primary = root.join("Mini.Report");
+        assert_eq!(
+            preview_reports(root, &[]).unwrap(),
+            (root.to_owned(), vec![primary.clone()])
+        );
+
+        fs::write(root.join("ripbi.toml"), "[lint]\nprofile = 'essential'\n").unwrap();
+        let extra = root.join("picks/Extra.Report");
+        fs::create_dir_all(&extra).unwrap();
+        copy_tree(&primary, &extra);
+        assert_eq!(
+            preview_reports(root, std::slice::from_ref(&extra))
+                .unwrap()
+                .1,
+            [primary, extra]
+        );
+
+        fs::write(root.join("ripbi.toml"), "target = [").unwrap();
+        assert!(
+            preview_reports(root, &[])
+                .unwrap_err()
+                .contains("cannot parse")
+        );
+    }
+
+    #[test]
+    fn comparison_rebases_picked_project_files_and_preserves_current_inventory() {
+        let current = mini_project();
+        let before = tempfile::tempdir().unwrap();
+        copy_tree(&current, before.path());
+        // A launch argument can retain ".."; native file pickers return
+        // absolute report paths without it.
+        let model = current.join("../mini-pbip/Mini.SemanticModel");
+        let report = current.join("Mini.Report");
+        let options = ScanOptions {
+            compare_root: Some(before.path().into()),
+            ..ScanOptions::default()
+        };
+        let compare = || run_with_options(&model, std::slice::from_ref(&report), &options).unwrap();
+        let same = compare();
+        assert!(same.output.findings.is_empty());
+        assert_eq!(same.output.compare.as_ref().unwrap().existing, 2);
+        assert_eq!(same.unused_ids(), run(&model, &[]).unwrap().unused_ids());
+
+        let visual = before
+            .path()
+            .join("Mini.Report/definition/pages/P1/visuals/V1/visual.json");
+        let original = fs::read_to_string(&visual).unwrap();
+        fs::write(
+            visual,
+            original.replace("\"Property\": \"Total\"", "\"Property\": \"Legacy Total\""),
+        )
+        .unwrap();
+        let changed = compare();
+        assert!(changed.unused_ids().contains("'Sales'[Legacy Total]"));
+        let diff = changed.output.compare.unwrap();
+        assert_eq!(diff.existing, 0);
+        assert!(diff.fixed.iter().any(|entry| entry.id == "'Sales'[Total]"));
+    }
+
+    #[test]
+    fn explicit_evidence_overrides_project_sources_for_scan_and_lineage() {
+        let project = tempfile::tempdir().unwrap();
+        copy_tree(&mini_project(), project.path());
+        fs::write(project.path().join("ripbi.toml"), "queries_from = 'absent.csv'\nqueries_item = 'Mini'\n[scan]\nstats_from = 'absent.vpax'\n").unwrap();
+        let queries = project.path().join("workspace.csv");
+        fs::write(&queries, "ItemName,EventText\nMini,EVALUATE VALUES('Sales'[Amount])\nRenamed,SELECT {[Measures].[Legacy Total]} ON 0 FROM [Model]\n").unwrap();
+        let stats = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ripbi-core/tests/fixtures/vpax/tiny.vpax")
+            .canonicalize()
+            .unwrap();
+        let options = ScanOptions {
+            stats_from: Some(stats.clone()),
+            queries_from: Some(queries),
+            queries_item: "Renamed".into(),
+            ..ScanOptions::default()
+        };
+        let model = project.path().join("Mini.pbip");
+        let analysis = run_with_options(&model, &[], &options).unwrap();
+        assert!(analysis.output.findings.is_empty());
+        assert_eq!(analysis.output.stats_source.as_deref(), stats.to_str());
+        assert!(analysis.output.queried > 0);
+        let deps = ripbi_app::deps::run(
+            &DepsRequest {
+                object: Some("'Sales'[Legacy Total]".into()),
+                impact: true,
+                ..analysis.deps
+            },
+            &mut (),
+        )
+        .unwrap();
+        assert!(deps.query_logged);
+        assert!(
+            matches!(deps.output, ripbi_app::deps::DepsOutput::Focused(ref focused) if !focused.queried[0].is_empty())
+        );
+        assert!(run(&model, &[]).unwrap_err().contains("absent.vpax"));
+    }
 
     #[test]
     fn scans_sample_with_real_discovery_and_graph() {
@@ -266,6 +651,79 @@ mod tests {
         let model = root.join("AdventureWorks Sales.SemanticModel");
         let analysis = run(&model, &[]).unwrap();
         assert!(!analysis.output.reports.is_empty());
+    }
+
+    #[test]
+    fn a_paired_report_stays_in_scope_with_configured_or_selected_reports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let model = root.join("models/Shared.SemanticModel");
+        std::fs::create_dir_all(model.join("definition")).unwrap();
+        std::fs::write(model.join("definition/model.tmdl"), "model Model\n").unwrap();
+        let add_report = |name| {
+            let report = root.join(name);
+            std::fs::create_dir_all(report.join("definition")).unwrap();
+            std::fs::write(report.join("definition/report.json"), "{}").unwrap();
+            std::fs::write(
+                report.join("definition.pbir"),
+                serde_json::json!({"datasetReference":{"byPath":{"path":
+                    ripbi_app::discover::relative_path(&report, &model).unwrap()
+                }}})
+                .to_string(),
+            )
+            .unwrap();
+            report
+        };
+        let primary = add_report("Primary.Report");
+        let configured = add_report("Configured.Report");
+        let selected = add_report("search/Selected.Report");
+        std::fs::write(root.join("ripbi.toml"), "reports = ['Configured.Report']").unwrap();
+
+        for (selection, extra) in [(vec![], configured), (vec![root.join("search")], selected)] {
+            let (folder, preview) = preview_reports(&primary, &selection).unwrap();
+            assert_eq!(folder, root);
+            let analysis = run(&primary, &selection).unwrap();
+            assert_eq!(preview.len(), 2);
+            assert!(preview.contains(&primary) && preview.contains(&extra));
+            let checked: Vec<_> = analysis
+                .report_coverage
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            assert_eq!(checked, preview);
+            assert_eq!(analysis.deps.cwd, primary);
+            assert_eq!(analysis.deps.model.as_deref(), Some(model.as_path()));
+            assert_eq!(analysis.selected_reports, selection);
+        }
+    }
+
+    #[test]
+    fn a_thin_pbix_uses_its_sibling_model_and_an_embedded_pbix_uses_its_own_model() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let thin = root.join("Sales.pbix");
+        std::fs::copy(
+            repo.join("crates/ripbi-core/tests/fixtures/legacy/modern-report.pbix"),
+            &thin,
+        )
+        .unwrap();
+        let model = root.join("Sales.SemanticModel");
+        std::fs::create_dir_all(model.join("definition")).unwrap();
+        std::fs::write(model.join("definition/model.tmdl"), "model Model\n").unwrap();
+
+        assert_eq!(
+            preview_reports(&thin, &[]).unwrap().1,
+            std::slice::from_ref(&thin)
+        );
+        let checked = run(&thin, &[]).unwrap();
+        assert_eq!(checked.deps.model.as_deref(), Some(model.as_path()));
+        assert_eq!(checked.report_coverage[0].path, thin);
+
+        let embedded = repo.join("samples/Revenue Opportunities.pbix");
+        let deps = deps_request(&embedded, &[]).unwrap();
+        assert_eq!(deps.model.as_deref(), Some(embedded.as_path()));
+        assert!(deps.reports.is_empty());
     }
 
     #[test]
@@ -333,7 +791,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let analysis = run_project(&root);
+        let analysis = run_project(&root, &AtomicBool::new(false));
         std::fs::remove_dir_all(&root).unwrap();
         assert!(!analysis.unwrap().output.reports.is_empty());
     }

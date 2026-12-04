@@ -1,5 +1,8 @@
 //! TMSL (`model.bim` and archive `DataModelSchema`) to the shared model AST.
 
+mod catalog;
+mod catalog_extra;
+
 use std::path::Path;
 
 use serde_json::Value;
@@ -17,25 +20,40 @@ pub(super) fn load(
     bytes: &[u8],
     path: &Path,
     skips: &mut Vec<SkipNotice>,
+    lint: bool,
 ) -> Result<TabularDatabase> {
     let root: Value = serde_json::from_str(&super::decode_json_text(bytes, "TMSL JSON")?)?;
-    let database = root
-        .get("createOrReplace")
-        .and_then(|command| command.get("database"))
-        .unwrap_or(&root);
+    let (database, model_pointer) = root
+        .pointer("/createOrReplace/database")
+        .map_or((&root, "/model"), |db| {
+            (db, "/createOrReplace/database/model")
+        });
     let model = database.get("model").ok_or_else(|| {
         Error::UnsupportedFormat(format!("{} has no TMSL model object", path.display()))
     })?;
     let mut result = TabularDatabase {
+        bpa_ignored_rules: bpa_ignores(model, path, || model_pointer.to_string(), "model", skips),
         name: string(database, "name"),
         ..Default::default()
     };
+    if lint {
+        catalog::capture(&mut result, model, path, model_pointer, skips);
+    }
+    if !model.is_object() || model.get("tables").is_some_and(|v| !v.is_array()) {
+        skips.push(SkipNotice {
+            path: path.to_path_buf(),
+            location: Some(model_pointer.to_owned()),
+            kind: SkipKind::MalformedValue,
+            detail: "model or table collection could not be enumerated".into(),
+        });
+    }
     for (index, item) in array(model, "tables").iter().enumerate() {
-        if let Some(table) = table(item, path, skips, index) {
+        if let Some(table) = table(item, path, skips, index, model_pointer) {
             result.tables.push(table);
         }
     }
     for item in array(model, "relationships") {
+        let setting = |key| item.get(key).map(|v| v.as_str().unwrap_or_default());
         result.relationships.push(Relationship {
             name: string(item, "name"),
             from_table: string(item, "fromTable").unwrap_or_default(),
@@ -47,9 +65,9 @@ pub(super) fn load(
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
             filtering: crate::model::RelationshipFiltering::from_metadata(
-                string(item, "crossFilteringBehavior").as_deref(),
-                string(item, "fromCardinality").as_deref(),
-                string(item, "toCardinality").as_deref(),
+                setting("crossFilteringBehavior"),
+                setting("fromCardinality"),
+                setting("toCardinality"),
             ),
             storage: None,
             keep: keep(item),
@@ -109,17 +127,31 @@ pub(super) fn load(
     Ok(result)
 }
 
-fn table(item: &Value, path: &Path, skips: &mut Vec<SkipNotice>, index: usize) -> Option<Table> {
+fn table(
+    item: &Value,
+    path: &Path,
+    skips: &mut Vec<SkipNotice>,
+    index: usize,
+    model_pointer: &str,
+) -> Option<Table> {
     let Some(name) = string(item, "name") else {
         skips.push(SkipNotice {
             path: path.to_path_buf(),
-            location: Some(format!("/model/tables/{index}/name")),
+            location: Some(format!("{model_pointer}/tables/{index}/name")),
             kind: SkipKind::MalformedValue,
             detail: "table has no name".to_string(),
         });
         return None;
     };
     let mut table = Table {
+        unknown_visibility: item.get("isHidden").is_some_and(|v| !v.is_boolean()),
+        bpa_ignored_rules: bpa_ignores(
+            item,
+            path,
+            || format!("{model_pointer}/tables/{index}"),
+            &name,
+            skips,
+        ),
         is_hidden: bool_value(item, "isHidden"),
         is_private: bool_value(item, "isPrivate"),
         is_local_date_table: name.starts_with("LocalDateTable_")
@@ -168,10 +200,33 @@ fn table(item: &Value, path: &Path, skips: &mut Vec<SkipNotice>, index: usize) -
             });
         }
     }
-    for measure in array(item, "measures") {
+    if item.get("measures").is_some_and(|v| !v.is_array()) {
+        skips.push(SkipNotice {
+            path: path.to_path_buf(),
+            location: Some(format!("{model_pointer}/tables/{index}/measures")),
+            kind: SkipKind::MalformedValue,
+            detail: format!(
+                "measure collection could not be enumerated on '{}'",
+                table.name
+            ),
+        });
+    }
+    for (measure_index, measure) in array(item, "measures").iter().enumerate() {
         if let Some(name) = string(measure, "name") {
             table.measures.push(Measure {
+                unknown_visibility: measure.get("isHidden").is_some_and(|v| !v.is_boolean()),
+                bpa_ignored_rules: bpa_ignores(
+                    measure,
+                    path,
+                    || format!("{model_pointer}/tables/{index}/measures/{measure_index}"),
+                    &name,
+                    skips,
+                ),
                 name,
+                incomplete_expression: measure
+                    .get("expression")
+                    .and_then(Value::as_array)
+                    .is_some_and(|lines| lines.iter().any(|line| !line.is_string())),
                 expression: expression(measure, "expression").unwrap_or_default(),
                 is_hidden: bool_value(measure, "isHidden"),
                 format_string_expression: measure
@@ -186,6 +241,15 @@ fn table(item: &Value, path: &Path, skips: &mut Vec<SkipNotice>, index: usize) -
                     trend_expression: expression(v, "trendExpression"),
                 }),
                 keep: keep(measure),
+            });
+        } else {
+            skips.push(SkipNotice {
+                path: path.to_path_buf(),
+                location: Some(format!(
+                    "{model_pointer}/tables/{index}/measures/{measure_index}"
+                )),
+                kind: SkipKind::MalformedValue,
+                detail: format!("measure has no name on '{}'", table.name),
             });
         }
     }
@@ -224,8 +288,12 @@ fn table(item: &Value, path: &Path, skips: &mut Vec<SkipNotice>, index: usize) -
             });
         }
     }
-    if let Some(group) = item.get("calculationGroup") {
+    if let Some(group) = item.get("calculationGroup").filter(|v| v.is_object()) {
         table.calculation_group = Some(CalculationGroup {
+            incomplete_items: group.get("calculationItems").is_some_and(|v| !v.is_array())
+                || array(group, "calculationItems")
+                    .iter()
+                    .any(|item| item.get("name").and_then(Value::as_str).is_none()),
             items: array(group, "calculationItems")
                 .iter()
                 .map(|v| CalculationItem {
@@ -251,6 +319,13 @@ fn table(item: &Value, path: &Path, skips: &mut Vec<SkipNotice>, index: usize) -
                 .get("multipleOrEmptySelectionExpression")
                 .and_then(|v| v.get("formatStringDefinition"))
                 .and_then(|v| expression(v, "expression")),
+        });
+    } else if item.get("calculationGroup").is_some() {
+        skips.push(SkipNotice {
+            path: path.to_path_buf(),
+            location: Some(format!("{model_pointer}/tables/{index}/calculationGroup")),
+            kind: SkipKind::MalformedValue,
+            detail: format!("calculation group on '{}' is not an object", table.name),
         });
     }
     if let Some(policy) = item.get("refreshPolicy") {
@@ -311,6 +386,33 @@ fn expression(value: &Value, key: &str) -> Option<String> {
         ),
         _ => None,
     }
+}
+
+fn bpa_ignores(
+    object: &Value,
+    path: &Path,
+    pointer: impl FnOnce() -> String,
+    owner: &str,
+    skips: &mut Vec<SkipNotice>,
+) -> Vec<String> {
+    let selected = array(object, "annotations")
+        .iter()
+        .enumerate()
+        .filter_map(|(index, a)| Some((super::bpa::priority(a.get("name")?.as_str()?)?, index, a)))
+        .max_by_key(|(priority, _, _)| *priority);
+    selected.map_or_else(Vec::new, |(_, index, annotation)| {
+        let raw = match annotation.get("value") {
+            Some(value @ Value::Object(_)) => value.to_string(),
+            _ => expression(annotation, "value").unwrap_or_default(),
+        };
+        super::bpa::decode(
+            &raw,
+            path,
+            format!("{}/annotations/{index}/value", pointer()),
+            owner,
+            skips,
+        )
+    })
 }
 
 fn has_annotation(value: &Value, name: &str) -> bool {

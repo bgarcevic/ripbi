@@ -35,11 +35,15 @@ fn obscured_model() -> TabularDatabase {
 /// A visual on one page projecting one column.
 fn report_binding(table: &str, column: &str) -> ReportModel {
     ReportModel {
+        incomplete_pages: false,
+        public_custom_visuals: None,
+        kind: ripbi_core::report::ReportKind::Unknown,
         paginated: None,
         name: Some("Obscured".to_string()),
         dataset: Default::default(),
         filters: Vec::new(),
         pages: vec![Page {
+            metadata: Default::default(),
             name: NameKey::new("P1"),
             display_name: None,
             is_hidden: false,
@@ -70,6 +74,7 @@ fn report_binding(table: &str, column: &str) -> ReportModel {
         mobile_pages: Vec::new(),
         bookmarks: Vec::new(),
         measures: Vec::new(),
+        measure_positions: Default::default(),
         code: Vec::new(),
         queries: Vec::new(),
         stub: false,

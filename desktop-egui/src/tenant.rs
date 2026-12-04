@@ -179,11 +179,8 @@ impl App {
         if let Some(error) = &self.tenant.error {
             ui.colored_label(hue(ui, Tone::Bad), error);
         }
-        if let Some(job) = &self.fetch {
-            ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label(&job.status);
-            });
+        if let Some(job) = &mut self.fetch {
+            ui.horizontal_wrapped(|ui| job.progress(ui));
             return;
         }
         if let Some(preview) = self.tenant.preview.as_deref() {
@@ -215,7 +212,10 @@ impl App {
                 ) {
                     self.start_fetch(ui.ctx(), false);
                 }
-                if ui.button("Refresh preview").clicked() {
+                if ui
+                    .add(egui::Button::new("Refresh preview").min_size(crate::SETUP_ACTION_SIZE))
+                    .clicked()
+                {
                     self.start_fetch(ui.ctx(), true);
                 }
             });
@@ -281,7 +281,7 @@ fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
     ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(label).color(egui::Color32::WHITE))
-            .min_size(egui::vec2(128.0, 34.0))
+            .min_size(crate::SETUP_ACTION_SIZE)
             .fill(egui::Color32::from_rgb(35, 105, 66)),
     )
     .clicked()

@@ -70,21 +70,26 @@ pub fn paint(painter: &egui::Painter, rect: Rect) {
 
 pub fn window_icon() -> egui::IconData {
     if cfg!(target_os = "macos") {
-        // eframe supplies this image to the Dock while the app is running.
-        icon(256)
+        // eframe sends these pixels directly to the Dock. Finder applies this
+        // 25-pixel inset itself when rendering the bundle icon at 256 pixels.
+        icon(256, 25)
     } else {
-        icon(64)
+        icon(64, 0)
     }
 }
 
-fn icon(size: u32) -> egui::IconData {
-    let pixel = GRID / size as f32;
+fn icon(size: u32, inset: u32) -> egui::IconData {
+    let pixel = GRID / (size - 2 * inset) as f32;
+    let inset = inset as f32;
     let cover = |distance: f32| (0.5 - distance / pixel).clamp(0.0, 1.0);
     let marks = marks();
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let p = pos2((x as f32 + 0.5) * pixel, (y as f32 + 0.5) * pixel);
+            let p = pos2(
+                (x as f32 + 0.5 - inset) * pixel,
+                (y as f32 + 0.5 - inset) * pixel,
+            );
             let alpha = cover(rounded_square(p));
             let mut rgb = [TILE.r(), TILE.g(), TILE.b()].map(f32::from);
             for (mark, opacity) in &marks {
@@ -130,7 +135,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let files = [
             ("ripbi.ico", ico(&[16, 24, 32, 48, 64, 256])),
-            ("ripbi.png", png(icon(256))),
+            ("ripbi.png", png(icon(256, 0))),
         ];
         let write = std::env::var_os("RIPBI_WRITE_ICONS").is_some();
         for (name, bytes) in files {
@@ -159,7 +164,7 @@ mod tests {
 
     /// An ICO of PNG images, which Windows reads since Vista.
     fn ico(sizes: &[u32]) -> Vec<u8> {
-        let images: Vec<_> = sizes.iter().map(|&size| png(icon(size))).collect();
+        let images: Vec<_> = sizes.iter().map(|&size| png(icon(size, 0))).collect();
         let mut out = Vec::new();
         out.extend(0u16.to_le_bytes());
         out.extend(1u16.to_le_bytes()); // icon
@@ -212,7 +217,7 @@ mod tests {
         let bundle_icon = if write {
             std::fs::create_dir(&iconset).unwrap();
             for (name, size) in slots.clone() {
-                std::fs::write(iconset.join(name), png(icon(size))).unwrap();
+                std::fs::write(iconset.join(name), png(icon(size, 0))).unwrap();
             }
             run_iconutil("icns", &iconset, &generated);
             &generated
@@ -227,7 +232,7 @@ mod tests {
         for (name, size) in slots {
             let actual = image::open(decoded.join(&name)).unwrap().to_rgba8();
             assert_eq!(actual.dimensions(), (size, size), "{name}");
-            let expected = icon(size);
+            let expected = icon(size, 0);
             for (i, (pixel, reference)) in actual
                 .pixels()
                 .zip(expected.rgba.as_chunks::<4>().0)
@@ -255,7 +260,7 @@ mod tests {
 
     #[test]
     fn icon_is_a_green_tile_with_a_white_live_node() {
-        let icon = icon(64);
+        let icon = icon(64, 0);
         assert_eq!(icon.rgba.len(), 64 * 64 * 4);
         assert_eq!(
             pixel(&icon, pos2(0.5, 0.5))[3],
@@ -270,7 +275,7 @@ mod tests {
 
     #[test]
     fn finder_tile_reaches_all_four_edges() {
-        let icon = icon(16);
+        let icon = icon(16, 0);
         for point in [
             pos2(0.0, 32.0),
             pos2(63.0, 32.0),
@@ -278,6 +283,19 @@ mod tests {
             pos2(32.0, 63.0),
         ] {
             assert_eq!(pixel(&icon, point), [0x2e, 0xa0, 0x43, 255]);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dock_tile_matches_finders_visible_size() {
+        let icon = window_icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        let alpha = |x: usize, y: usize| icon.rgba[(y * 256 + x) * 4 + 3];
+        for i in 0..256 {
+            let expected = if (25..231).contains(&i) { 255 } else { 0 };
+            assert_eq!(alpha(i, 128), expected, "horizontal center at {i}");
+            assert_eq!(alpha(128, i), expected, "vertical center at {i}");
         }
     }
 }

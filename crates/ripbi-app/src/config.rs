@@ -40,6 +40,8 @@ use crate::error::ScanError;
 /// directory the file lives in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    /// Settings for best-practice rules and their suppressions.
+    pub lint: crate::lint::LintConfig,
     /// Scan target for a bare `ripbi scan`, as an absolute or config-relative path.
     pub target: Option<PathBuf>,
     /// Report roots for a scan that discovers none of its own.
@@ -110,6 +112,8 @@ pub struct Loaded {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileFormat {
+    #[serde(default)]
+    lint: crate::lint::LintConfig,
     target: Option<String>,
     #[serde(default)]
     reports: Vec<String>,
@@ -195,6 +199,7 @@ pub fn find_in(start: &Path) -> Result<Option<Loaded>, ScanError> {
         return Ok(Some(Loaded {
             root,
             config: Config {
+                lint: file.lint,
                 target,
                 reports,
                 ignore: scan.ignore,

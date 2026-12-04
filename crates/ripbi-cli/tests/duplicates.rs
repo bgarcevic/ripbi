@@ -1,6 +1,4 @@
-//! Integration tests for duplicate-measure detection in `ripbi scan`: measures
-//! whose DAX differs only in layout are listed as advice — in every output
-//! mode, never in the finding count, never in the exit code.
+//! Lint owns the duplicate review. Scan retains its advisory machine-readable records.
 
 #[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
@@ -37,16 +35,78 @@ fn args(temp: &TempDir) -> ScanArgs {
 }
 
 #[test]
-fn a_measure_repeating_another_is_listed_with_the_shared_expression() {
+fn lint_groups_the_measures_and_scan_has_no_second_review_section() {
     let temp = project("duplicates-human");
-    let (_, stdout, _) = run_scan(&args(&temp), &temp.0, "");
-    assert!(
-        stdout.contains(
-            "Duplicate measures (1)\n  'Sales'[Total]\n    = 'Sales'[Total Copy]\n    \
-             ← SUM('Sales'[Amount])\n"
-        ),
-        "{stdout}"
-    );
+    let markdown = temp.0.join("scan.md");
+    for summary in [false, true] {
+        let (_, stdout, _) = run_scan(
+            &ScanArgs {
+                summary,
+                markdown_file: Some(markdown.clone()),
+                ..args(&temp)
+            },
+            &temp.0,
+            "",
+        );
+        assert!(!stdout.contains("Duplicate measures"), "{stdout}");
+        assert!(
+            !std::fs::read_to_string(&markdown)
+                .unwrap()
+                .contains("Duplicate measures")
+        );
+    }
+
+    let lint = |flags: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ripbi"))
+            .current_dir(&temp.0)
+            .env("RIPBI_NO_UPDATE_CHECK", "1")
+            .args(["lint", "Mini.pbip", "--no-user-config", "--no-color"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let human = lint(&[]);
+    assert_eq!(human.matches("Duplicate measures").count(), 1);
+    for expected in [
+        "'Sales'[Total]",
+        "'Sales'[Total Copy]",
+        "Shared DAX  SUM('Sales'[Amount])",
+    ] {
+        assert!(human.contains(expected), "{human}");
+    }
+    let result = json_payload(&lint(&["--json"]));
+    let schema = serde_json::from_str(include_str!("../docs/lint-result.schema.json")).unwrap();
+    jsonschema::validator_for(&schema)
+        .unwrap()
+        .validate(&result)
+        .unwrap();
+    assert_eq!(result["profile"], "essential");
+    let rule = result["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "AVOID_DUPLICATE_MEASURES")
+        .unwrap();
+    assert_eq!(rule["scope"], "model.measure");
+    let groups = result["duplicate_groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["expression"], "SUM('Sales'[Amount])");
+    assert_eq!(groups[0]["members"].as_array().unwrap().len(), 2);
+    let hits: Vec<_> = result["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule_id"] == "AVOID_DUPLICATE_MEASURES")
+        .collect();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().all(|f| f["duplicate_group"] == 0));
 }
 
 #[test]

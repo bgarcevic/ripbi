@@ -3,12 +3,15 @@
 
 mod analysis;
 mod brand;
+mod broken;
+mod comparison;
 #[cfg(test)]
 mod demo;
 mod fetching;
 mod filter_paths;
 mod inventory;
 mod lineage;
+mod lint;
 mod navigation;
 #[cfg(test)]
 mod results_tests;
@@ -21,6 +24,8 @@ mod update;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use analysis::Analysis;
@@ -30,7 +35,10 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use fetching::{Answer, Event, Tone};
 use ripbi_app::fetch::AuthMode;
-use ripbi_app::output::Finding;
+use ripbi_app::output::{Finding, ScanOutput, format_bytes};
+use ripbi_core::{SizeBasis, ingest};
+
+const SETUP_ACTION_SIZE: egui::Vec2 = egui::vec2(128.0, 34.0);
 
 /// A tone's colour in the current theme: darker on a light background so
 /// coloured text stays legible.
@@ -165,6 +173,7 @@ enum Tab {
     #[default]
     Unused,
     Broken,
+    Lint,
     Dates,
     Coverage,
     Inventory,
@@ -180,13 +189,44 @@ enum Source {
     Tenant,
 }
 
+#[derive(Default)]
+struct UnusedView {
+    query: String,
+    kind: Option<String>,
+    largest_first: bool,
+    /// Index into `analysis.output.findings`, independent of the display order.
+    selected: Option<usize>,
+}
+
 /// A fetch in flight, and the question it is waiting on.
 struct FetchJob {
+    cancelled: Arc<AtomicBool>,
     preview_only: bool,
     events: Receiver<Event>,
     answers: Sender<Answer>,
     status: String,
     prompt: Option<Prompt>,
+}
+
+impl FetchJob {
+    fn progress(&mut self, ui: &mut egui::Ui) {
+        ui.spinner();
+        if self.cancelled.load(Ordering::Acquire) {
+            ui.label("Cancelling…");
+        } else {
+            ui.label(&self.status);
+            if ui.button("Cancel").clicked() {
+                self.cancel();
+            }
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.prompt = None;
+        // Wake a worker waiting for either kind of prompt, including one still queued.
+        let _ = self.answers.send(Answer::Cancel);
+    }
 }
 
 enum Prompt {
@@ -212,25 +252,25 @@ struct App {
     fetch: Option<FetchJob>,
     /// The last forecast, then the fetch's closing notes.
     fetch_log: Vec<(Tone, String)>,
+    /// Local scan target, either a model/project or a standalone RDL.
     model: Option<PathBuf>,
     reports: Vec<PathBuf>,
+    scan_options: analysis::ScanOptions,
     setup_preview: Option<setup::Preview>,
     editing_inputs: bool,
+    lint: lint::View,
     job: Option<Receiver<Result<Analysis, String>>>,
     analysis: Option<Analysis>,
     paths: filter_paths::View,
     // Applied once, when the launch scan completes.
-    pending_filter_path: Option<startup::FilterPathPreset>,
+    pending_scan_destination: Option<startup::ScanDestination>,
     // Local models can be explored before a report-backed scan.
     model_paths: Option<ripbi_app::filter_paths::LoadedGraph>,
     path_job: Option<Receiver<Result<ripbi_app::filter_paths::LoadedGraph, String>>>,
     error: Option<String>,
     notice: Option<String>,
     tab: Tab,
-    query: String,
-    kind: Option<String>,
-    /// Index into `analysis.output.findings`.
-    selected: Option<usize>,
+    unused: UnusedView,
     /// The Lineage tab for the current analysis.
     lineage: Option<lineage::Lineage>,
     /// The Search tab for the current analysis.
@@ -257,6 +297,8 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_sign_in(ctx);
         self.poll_fetch();
+        self.sync_lint_inputs();
+        self.lint.poll();
         if let Some(lineage) = &mut self.lineage {
             lineage.poll();
         }
@@ -298,13 +340,13 @@ impl eframe::App for App {
             Ok(Err(error)) => {
                 self.error = Some(error);
                 self.job = None;
-                self.pending_filter_path = None;
+                self.pending_scan_destination = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.error = Some("Analysis worker stopped unexpectedly.".into());
                 self.job = None;
-                self.pending_filter_path = None;
+                self.pending_scan_destination = None;
             }
         }
     }
@@ -320,8 +362,8 @@ impl eframe::App for App {
             )
             .show(ui, |ui| self.header(ui));
 
-        if let Some(analysis) = &self.analysis
-            && !self.editing_inputs
+        if !self.editing_inputs
+            && (self.analysis.is_some() || matches!(self.tab, Tab::Lint | Tab::FilterPaths))
         {
             egui::Panel::left("workspace-navigation")
                 .resizable(false)
@@ -330,9 +372,7 @@ impl eframe::App for App {
                     egui::Frame::side_top_panel(ui.style())
                         .inner_margin(egui::Margin::symmetric(8, 12)),
                 )
-                .show(ui, |ui| {
-                    navigation::show(ui, &mut self.tab, &analysis.output)
-                });
+                .show(ui, |ui| navigation::show(ui, self));
         }
 
         let frame = egui::Frame::central_panel(ui.style())
@@ -353,22 +393,25 @@ impl eframe::App for App {
             {
                 self.notice = None;
             }
-            if self.analysis.is_some() && !self.editing_inputs {
-                self.results(ui);
-            } else if let Some(fetch) = &self.fetch {
-                if fetch.preview_only {
-                    self.landing(ui);
-                } else {
-                    waiting(ui, &fetch.status);
-                }
-            } else if self.job.is_some() {
+            if self.job.is_some() && (self.analysis.is_none() || self.editing_inputs) {
                 waiting(
                     ui,
                     "Discovering connected reports and tracing dependencies…",
                 );
-            } else if self.path_job.is_some() {
-                waiting(ui, "Reading model relationships…");
-            } else if self.source == Source::Local && self.model.is_some() {
+            } else if self.tab == Tab::Lint && !self.editing_inputs {
+                self.lint_workspace(ui);
+            } else if self.analysis.is_some() && !self.editing_inputs {
+                self.results(ui);
+            } else if let Some(fetch) = &mut self.fetch {
+                if fetch.preview_only {
+                    self.landing(ui);
+                } else {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height() * 0.25);
+                        fetch.progress(ui);
+                    });
+                }
+            } else if self.tab == Tab::FilterPaths && !self.editing_inputs {
                 self.model_workspace(ui);
             } else {
                 self.landing(ui);
@@ -382,7 +425,7 @@ impl eframe::App for App {
 
 impl App {
     fn header(&mut self, ui: &mut egui::Ui) {
-        let changed = self.reports_changed();
+        let changed = self.pending_input_change().is_some();
         let running = self.job.is_some();
         let mut rerun = false;
         let mut export = false;
@@ -393,7 +436,24 @@ impl App {
             ui.label(RichText::new("ripbi").size(18.0).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme_toggle(ui);
+                if self.tab == Tab::Lint && !self.editing_inputs {
+                    if ui
+                        .add_enabled(!self.busy(), egui::Button::new("Edit inputs"))
+                        .clicked()
+                    {
+                        self.editing_inputs = true;
+                        self.setup_preview = None;
+                        self.source = Source::Local;
+                    }
+                    return;
+                }
                 let Some(analysis) = &self.analysis else {
+                    if self.tab == Tab::Lint
+                        && self.editing_inputs
+                        && ui.button("Back to lint").clicked()
+                    {
+                        self.editing_inputs = false;
+                    }
                     return;
                 };
                 ui.separator();
@@ -531,8 +591,8 @@ impl App {
     }
 
     fn local_landing(&mut self, ui: &mut egui::Ui) {
-        ui.heading(RichText::new("Open a semantic model").size(30.0).strong());
-        ui.label("Find unused objects and trace relationships in your Power BI model.");
+        ui.heading(RichText::new("Open a Power BI project").size(30.0).strong());
+        ui.label("Scan a model or paginated report, or lint a Power BI project.");
         ui.add_space(16.0);
         let hovered = ui.input(|input| !input.raw.hovered_files.is_empty());
         let border = if hovered {
@@ -553,57 +613,70 @@ impl App {
 
     fn open_local_model(&mut self, ui: &mut egui::Ui, hovered: bool) {
         ui.heading(if hovered {
-            "Release to open the model"
+            "Release to open the project"
         } else {
-            "Drop a model file or folder here"
+            "Drop a project, model or report here"
         });
         ui.add_space(4.0);
-        ui.weak("PBIP, PBIX, PBIT, BIM, ABF or a TMDL folder");
+        ui.weak("PBIP, PBIX, PBIT, BIM, ABF, RDL, or a model or report folder");
         ui.add_space(16.0);
-        self.model_picker(ui, false);
+        ui.horizontal_wrapped(|ui| self.model_picker(ui, false));
     }
 
     fn model_picker(&mut self, ui: &mut egui::Ui, changing: bool) {
-        let dialog = rfd::FileDialog::new()
-            .set_title("Select a model file or folder")
-            .add_filter(
-                "Power BI models and projects",
-                &["pbip", "pbix", "pbit", "bim", "abf"],
-            );
+        ui.spacing_mut().interact_size.y = if changing { 22.0 } else { 34.0 };
+        let dialog = || {
+            rfd::FileDialog::new()
+                .set_title("Select a project, model or report")
+                .add_filter(
+                    "Power BI projects, models and reports",
+                    &["pbip", "pbix", "pbit", "bim", "abf"],
+                )
+                .add_filter("Power BI projects", &["pbip"])
+                .add_filter("Power BI Desktop files", &["pbix"])
+                .add_filter("Power BI templates", &["pbit"])
+                .add_filter("Tabular model definitions", &["bim"])
+                .add_filter("Analysis Services backups", &["abf"])
+        };
         #[cfg(target_os = "macos")]
         let chosen = {
             let label = if changing {
-                "Change model…"
+                "Change input…"
             } else {
-                "Open model…"
+                "Open file or folder…"
             };
-            let button = egui::Button::new(label)
-                .min_size(egui::vec2(0.0, if changing { 22.0 } else { 34.0 }));
-            ui.add(button)
+            ui.button(label)
                 .clicked()
-                .then(|| dialog.pick_file_or_folder())
+                .then(|| dialog().pick_file_or_folder())
                 .flatten()
         };
         #[cfg(not(target_os = "macos"))]
-        let chosen = ui
-            .horizontal_wrapped(|ui| {
-                let (file, folder) = if changing {
-                    ("Change model file…", "Change model folder…")
-                } else {
-                    ("Open model file…", "Open model folder…")
-                };
-                if ui.button(file).clicked() {
-                    dialog.pick_file()
-                } else if ui.button(folder).clicked() {
-                    rfd::FileDialog::new()
-                        .set_title("Select a model folder")
-                        .pick_folder()
-                } else {
-                    None
-                }
-            })
-            .inner;
+        let chosen = {
+            let (file, folder) = if changing {
+                ("Change file…", "Change folder…")
+            } else {
+                ("Open file…", "Open folder…")
+            };
+            if ui.button(file).clicked() {
+                dialog().pick_file()
+            } else if ui.button(folder).clicked() {
+                rfd::FileDialog::new()
+                    .set_title("Select a project, model or report folder")
+                    .pick_folder()
+            } else {
+                None
+            }
+        };
         if let Some(path) = chosen
+            && self.model.as_ref() != Some(&path)
+        {
+            self.set_model(path);
+        }
+        if ui
+            .button("Open paginated report…")
+            .on_hover_text("Scan an RDL on its own for unused declarations and broken references")
+            .clicked()
+            && let Some(path) = rdl_dialog().pick_file()
             && self.model.as_ref() != Some(&path)
         {
             self.set_model(path);
@@ -612,33 +685,43 @@ impl App {
 
     fn report_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(!self.busy() && self.model.is_some(), |ui| {
-            #[cfg(target_os = "macos")]
-            if ui.button("Add reports or folders…").clicked()
-                && let Some(paths) = rfd::FileDialog::new()
-                    .set_title("Select report projects or folders")
-                    .add_filter("Power BI projects", &["pbip"])
-                    .pick_files_or_folders()
-            {
-                self.add_reports(paths);
+            if self.model.as_deref().is_some_and(ingest::is_rdl) {
+                if ui.button("Add RDL files…").clicked()
+                    && let Some(paths) = rdl_dialog().pick_files()
+                {
+                    self.add_reports(paths);
+                }
+            } else {
+                #[cfg(target_os = "macos")]
+                if ui
+                    .button("Add reports, workbooks or folders…")
+                    .on_hover_text(
+                        "Choose PBIP, PBIX, PBIT, RDL, Excel workbooks or folders to search",
+                    )
+                    .clicked()
+                    && let Some(paths) = report_dialog().pick_files_or_folders()
+                {
+                    self.add_reports(paths);
+                }
+                #[cfg(not(target_os = "macos"))]
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Add reports or workbooks…")
+                        .on_hover_text("Choose PBIP, PBIX, PBIT, RDL or Excel workbooks")
+                        .clicked()
+                        && let Some(paths) = report_dialog().pick_files()
+                    {
+                        self.add_reports(paths);
+                    }
+                    if ui.button("Add report or search folders…").clicked()
+                        && let Some(paths) = rfd::FileDialog::new()
+                            .set_title("Select report or search folders")
+                            .pick_folders()
+                    {
+                        self.add_reports(paths);
+                    }
+                });
             }
-            #[cfg(not(target_os = "macos"))]
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Add report projects…").clicked()
-                    && let Some(paths) = rfd::FileDialog::new()
-                        .set_title("Select reports")
-                        .add_filter("Power BI project", &["pbip"])
-                        .pick_files()
-                {
-                    self.add_reports(paths);
-                }
-                if ui.button("Add report or search folders…").clicked()
-                    && let Some(paths) = rfd::FileDialog::new()
-                        .set_title("Select report or search folders")
-                        .pick_folders()
-                {
-                    self.add_reports(paths);
-                }
-            });
             ui.add_space(4.0);
             let mut remove = None;
             for (i, path) in self.reports.iter().enumerate() {
@@ -654,27 +737,20 @@ impl App {
             }
             if let Some(i) = remove {
                 self.reports.remove(i);
+                self.sync_lint_inputs();
             }
         });
     }
 
     fn model_workspace(&mut self, ui: &mut egui::Ui) {
-        if self.model_paths.is_none() {
-            self.landing(ui);
+        if self.path_job.is_some() {
+            waiting(ui, "Reading model relationships…");
             return;
         }
-        let mut analyze = false;
-        let mut back = false;
-        ui.horizontal(|ui| {
-            back = ui.button("Back to setup").clicked();
-            analyze = ui.button("Analyze model").clicked();
-        });
-        if back {
+        if ui.button("Back to setup").clicked() {
             self.model_paths = None;
+            self.tab = Tab::Unused;
             return;
-        }
-        if analyze {
-            self.start(ui.ctx());
         }
         if let Some(loaded) = &self.model_paths {
             ui.add_space(12.0);
@@ -691,6 +767,8 @@ impl App {
                 );
             }
             self.paths.ui(ui, &loaded.graph);
+        } else if ui.button("Retry loading relationships").clicked() {
+            self.open_filter_paths(ui.ctx());
         }
     }
 
@@ -714,10 +792,20 @@ impl App {
         };
         self.tenant.error = None;
         let ctx = ctx.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
         std::thread::spawn(move || {
-            fetching::run(&form, reviewed.as_deref(), &events_tx, &answers_rx, &ctx);
+            fetching::run(
+                &form,
+                reviewed.as_deref(),
+                &events_tx,
+                &answers_rx,
+                &ctx,
+                worker_cancelled,
+            );
         });
         self.fetch = Some(FetchJob {
+            cancelled,
             preview_only: dry_run,
             events,
             answers,
@@ -733,6 +821,12 @@ impl App {
         let Some(fetch) = &mut self.fetch else { return };
         loop {
             match fetch.events.try_recv() {
+                Ok(Event::Done(_)) if fetch.cancelled.load(Ordering::Acquire) => {
+                    self.fetch = None;
+                    self.notice = Some("Tenant operation cancelled.".into());
+                    return;
+                }
+                Ok(_) if fetch.cancelled.load(Ordering::Acquire) => continue,
                 Ok(Event::Status(status)) => fetch.status = status,
                 Ok(Event::Forecast(preview)) => self.tenant.preview = Some(preview),
                 Ok(Event::Pick {
@@ -783,6 +877,7 @@ impl App {
         }
         self.fetch_log.extend(fetched.summary);
         self.model = fetched.model;
+        self.scan_options = analysis::ScanOptions::default();
         self.reports.clear();
         let mut notice = format!("Fetched into {}.", fetched.root.display());
         if self.model.is_some() {
@@ -828,13 +923,13 @@ impl App {
                                     )
                                     .clicked()
                             {
-                                answer = Some(Answer::Pick(Some(i)));
+                                answer = Some(Answer::Pick(i));
                             }
                         }
                     });
                     ui.add_space(8.0);
                     if ui.button("Cancel").clicked() {
-                        answer = Some(Answer::Pick(None));
+                        answer = Some(Answer::Cancel);
                     }
                 }
                 Prompt::Confirm { unreadable, total } => {
@@ -846,34 +941,39 @@ impl App {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Fetch the readable reports").clicked() {
-                            answer = Some(Answer::Confirm(true));
+                            answer = Some(Answer::Confirm);
                         }
                         if ui.button("Cancel").clicked() {
-                            answer = Some(Answer::Confirm(false));
+                            answer = Some(Answer::Cancel);
                         }
                     });
                 }
             }
         });
         if answer.is_none() && modal.should_close() {
-            answer = Some(match prompt {
-                Prompt::Pick { .. } => Answer::Pick(None),
-                Prompt::Confirm { .. } => Answer::Confirm(false),
-            });
+            answer = Some(Answer::Cancel);
         }
         if let Some(answer) = answer {
-            _ = fetch.answers.send(answer);
-            fetch.prompt = None;
+            if matches!(answer, Answer::Cancel) {
+                fetch.cancel();
+            } else {
+                _ = fetch.answers.send(answer);
+                fetch.prompt = None;
+            }
         }
     }
 
     fn set_model(&mut self, path: PathBuf) {
         self.setup_preview = None;
+        self.scan_options = analysis::ScanOptions::default();
         self.model = Some(path);
-        self.pending_filter_path = None;
+        self.tab = Tab::Unused;
+        self.lint = lint::View::default();
+        self.pending_scan_destination = None;
         self.reports.clear();
         self.editing_inputs = false;
         self.analysis = None;
+        self.path_job = None;
         self.model_paths = None;
         self.paths = filter_paths::View::default();
         self.error = None;
@@ -881,29 +981,39 @@ impl App {
     }
 
     fn show(&mut self, analysis: Analysis) {
-        let unused = analysis
-            .output
-            .findings
-            .iter()
-            .map(|finding| finding.id.clone())
-            .collect();
+        let unused = analysis.unused_ids();
         self.lineage = Some(lineage::Lineage::new(analysis.deps.clone(), unused));
         self.search = Some(search::Search::new(&analysis.deps));
+        self.path_job = None;
         self.model_paths = None;
         self.setup_preview = None;
         self.paths = filter_paths::View::default();
         self.analysis = Some(analysis);
         self.editing_inputs = false;
-        self.tab = if let Some(preset) = self.pending_filter_path.take() {
-            self.paths
-                .set_preset(preset.source, preset.target, preset.include_inactive);
-            Tab::FilterPaths
-        } else {
-            Tab::Unused
+        self.tab = match self.pending_scan_destination.take() {
+            Some(startup::ScanDestination::FilterPaths {
+                source,
+                target,
+                include_inactive,
+            }) => {
+                self.paths.set_preset(source, target, include_inactive);
+                Tab::FilterPaths
+            }
+            Some(startup::ScanDestination::Broken) => Tab::Broken,
+            None => Tab::Unused,
         };
-        self.query.clear();
-        self.kind = None;
-        self.selected = None;
+        self.unused = UnusedView::default();
+    }
+
+    fn pending_input_change(&self) -> Option<&'static str> {
+        let analysis = self.analysis.as_ref()?;
+        if self.scan_options != analysis.options {
+            Some("Scan inputs changed")
+        } else if self.reports_changed() {
+            Some("Reports changed")
+        } else {
+            None
+        }
     }
 
     /// Compare the selected inputs with the successful scan's inputs. The
@@ -919,7 +1029,7 @@ impl App {
         {
             return true;
         }
-        let scanned = &analysis.deps.reports;
+        let scanned = &analysis.selected_reports;
         if scanned == &self.reports {
             return false;
         }
@@ -929,13 +1039,17 @@ impl App {
 
     fn add_reports(&mut self, paths: Vec<PathBuf>) {
         for path in paths {
+            if self.model.as_ref() == Some(&path) && ingest::is_rdl(&path) {
+                continue;
+            }
             if !self.reports.contains(&path) {
                 self.reports.push(path);
             }
         }
+        self.sync_lint_inputs();
     }
 
-    /// The first drop with no model picks the model; later drops add reports.
+    /// With a target selected, drops extend the set of checked reports.
     fn accept_dropped_files(&mut self, ctx: &egui::Context) {
         if self.busy() {
             return;
@@ -948,16 +1062,35 @@ impl App {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if !dropped.is_empty() {
-            self.source = Source::Local;
+        self.add_dropped_paths(dropped);
+    }
+
+    fn add_dropped_paths(&mut self, mut paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
         }
-        let mut paths = dropped.into_iter();
-        if self.model.is_none()
-            && let Some(first) = paths.next()
+        self.source = Source::Local;
+        if self.model.is_none() {
+            let target = paths
+                .iter()
+                .position(|path| !ingest::is_rdl(path) && !ingest::is_workbook(path))
+                .or_else(|| paths.iter().position(|path| ingest::is_rdl(path)));
+            let Some(target) = target else {
+                self.error = Some(
+                    "Open a semantic model, then add its Excel workbooks under Reports to check."
+                        .into(),
+                );
+                return;
+            };
+            self.set_model(paths.remove(target));
+        }
+        if self.model.as_deref().is_some_and(ingest::is_rdl)
+            && paths.iter().any(|path| !ingest::is_rdl(path))
         {
-            self.set_model(first);
+            self.error = Some("A standalone paginated report scan accepts RDL files. Open a model to check other report formats.".into());
+            return;
         }
-        self.add_reports(paths.collect());
+        self.add_reports(paths);
     }
 
     fn start(&mut self, ctx: &egui::Context) {
@@ -966,8 +1099,9 @@ impl App {
         };
         let (tx, rx) = channel();
         let ctx = ctx.clone();
+        let options = self.scan_options.clone();
         std::thread::spawn(move || {
-            _ = tx.send(analysis::run(&model, &reports));
+            _ = tx.send(analysis::run_with_options(&model, &reports, &options));
             ctx.request_repaint();
         });
         self.job = Some(rx);
@@ -1002,7 +1136,7 @@ impl App {
             return;
         };
         let r = &analysis.output;
-        let changed = self.reports_changed();
+        let pending_change = self.pending_input_change();
         let running = self.job.is_some();
 
         let count = match self.tab {
@@ -1038,17 +1172,20 @@ impl App {
             .iter()
             .any(|skip| skip.kind == "incomplete_report_set");
         checked_reports(ui, &r.reports, incomplete, details.as_mut());
+        if let Some(compare) = &r.compare {
+            comparison::show(ui, r, compare);
+        }
         let mut rerun = false;
         if running {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Analyzing… Showing the last scan.");
             });
-        } else if changed {
+        } else if let Some(change) = pending_change {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(
                     hue(ui, Tone::Warn),
-                    "Reports changed. Analyze again to update these results.",
+                    format!("{change}. Analyze again to update these results."),
                 );
                 rerun = ui.button("Analyze again").clicked();
             });
@@ -1085,17 +1222,11 @@ impl App {
         let mut trace = None;
         match self.tab {
             Tab::Unused => {
-                trace = unused_tab(
-                    ui,
-                    &r.findings,
-                    &kinds,
-                    &mut self.query,
-                    &mut self.kind,
-                    &mut self.selected,
-                );
+                trace = unused_tab(ui, r, &kinds, &mut self.unused);
             }
-            Tab::Broken => broken_tab(ui, analysis),
+            Tab::Broken => broken::show(ui, &analysis.output),
             Tab::Dates => dates_tab(ui, analysis),
+            Tab::Lint => self.lint_workspace(ui),
             Tab::Coverage => coverage_tab(ui, analysis, &counts, &self.fetch_log),
             Tab::Inventory => {
                 if let Some(lineage) = &mut self.lineage
@@ -1129,17 +1260,50 @@ impl App {
 
 fn unused_tab(
     ui: &mut egui::Ui,
-    unused: &[Finding],
+    output: &ScanOutput,
     kinds: &[&str],
-    query: &mut String,
-    kind: &mut Option<String>,
-    selected: &mut Option<usize>,
+    view: &mut UnusedView,
 ) -> Option<String> {
+    let unused = &output.findings;
     if unused.is_empty() {
-        *selected = None;
-        ui.label("No unused objects found in this scan.");
+        view.selected = None;
+        ui.label(if output.compare.is_some() {
+            "No new unused objects reported."
+        } else {
+            "No unused objects found in this scan."
+        });
         return None;
     }
+    if let Some(storage) = output.unused_storage {
+        let estimate = if storage.lower_bound {
+            "at least"
+        } else {
+            "≈"
+        };
+        let of = output
+            .model_bytes
+            .map(|bytes| format!(" of {}", format_bytes(bytes)))
+            .unwrap_or_default();
+        let basis = if storage.in_memory {
+            "in memory"
+        } else {
+            "on disk"
+        };
+        let objects = count_label(storage.objects, "object");
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Unused storage");
+            ui.label(format!("{estimate} {}{of} {basis}", format_bytes(storage.bytes)));
+            ui.weak(format!("· {objects} with size data"));
+        })
+        .response
+        .on_hover_text("Across all reported unused objects. Each table includes its columns and relationships, counted once in this total.");
+    }
+    let UnusedView {
+        query,
+        kind,
+        largest_first,
+        selected,
+    } = view;
     let mut trace = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = 32.0;
@@ -1180,10 +1344,13 @@ fn unused_tab(
             .response;
         ui.ctx()
             .accesskit_node_builder(picker.id, |node| node.set_label("Object type"));
+        if output.unused_storage.is_some() {
+            ui.checkbox(largest_first, "Largest first");
+        }
     });
     ui.add_space(4.0);
     let needle = query.to_lowercase();
-    let rows: Vec<usize> = unused
+    let mut rows: Vec<usize> = unused
         .iter()
         .enumerate()
         .filter(|(_, f)| kind.as_deref().is_none_or(|k| k == f.kind))
@@ -1206,6 +1373,11 @@ fn unused_tab(
 
     if selected.is_some_and(|index| rows.binary_search(&index).is_err()) {
         *selected = None;
+    }
+    if *largest_first {
+        rows.sort_by_key(|&index| {
+            std::cmp::Reverse(unused[index].storage.and_then(|stats| stats.bytes))
+        });
     }
     if let Some(index) = *selected {
         let finding = &unused[index];
@@ -1252,7 +1424,7 @@ fn unused_tab(
             .gamma_multiply(0.45),
     );
     let header_painter = ui.painter().with_clip_rect(table_rect);
-    TableBuilder::new(ui)
+    let table = TableBuilder::new(ui)
         .striped(false)
         // The object button is the keyboard stop for its entire clickable row.
         .sense(Sense::click() - Sense::FOCUSABLE)
@@ -1260,9 +1432,19 @@ fn unused_tab(
         .column(Column::remainder().at_least(90.0).clip(true))
         .column(Column::exact((table_width * 0.24).clamp(72.0, 200.0)))
         .column(Column::exact((table_width * 0.18).clamp(64.0, 140.0)))
-        .column(Column::exact(38.0))
+        .column(Column::exact(38.0));
+    let has_sizes = output.unused_storage.is_some();
+    let table = if has_sizes {
+        table.column(Column::exact(85.0))
+    } else {
+        table
+    };
+    table
         .header(row_height, |mut header| {
-            for title in ["Object", "Table", "Type", "Refs"] {
+            for title in ["Object", "Table", "Type", "Refs"]
+                .into_iter()
+                .chain(has_sizes.then_some("Size"))
+            {
                 header.col(|ui| {
                     ui.label(RichText::new(title).strong().size(12.0));
                 });
@@ -1319,12 +1501,27 @@ fn unused_tab(
                 row.col(|ui| {
                     ui.add(egui::Label::new(f.used_by.len().to_string()).selectable(false));
                 });
+                if has_sizes {
+                    row.col(|ui| {
+                        let size = finding_size(f).unwrap_or_else(|| "—".into());
+                        ui.add(egui::Label::new(size).selectable(false));
+                    });
+                }
                 let response = row.response();
                 painter.hline(response.rect.x_range(), response.rect.bottom(), rule);
                 pick(response);
             });
         });
     trace
+}
+
+fn finding_size(finding: &Finding) -> Option<String> {
+    let stats = finding.storage?;
+    let bytes = format_bytes(stats.bytes?);
+    Some(match stats.basis {
+        SizeBasis::LowerBound => format!("≥ {bytes}"),
+        SizeBasis::Files | SizeBasis::Engine => bytes,
+    })
 }
 
 /// True when "Show lineage" was clicked.
@@ -1342,7 +1539,7 @@ fn finding_detail(ui: &mut egui::Ui, f: &Finding) -> bool {
     ui.add_space(8.0);
     ui.label(RichText::new("Referenced by").strong());
     if f.used_by.is_empty() {
-        ui.label(RichText::new("No other model objects reference this object.").weak());
+        ui.label(RichText::new("No other objects reference this object.").weak());
     }
     for u in &f.used_by {
         ui.horizontal_wrapped(|ui| {
@@ -1374,49 +1571,15 @@ fn finding_detail(ui: &mut egui::Ui, f: &Finding) -> bool {
     trace
 }
 
-fn broken_tab(ui: &mut egui::Ui, analysis: &Analysis) {
-    let r = &analysis.output;
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        if r.broken.is_empty() && r.broken_artifacts.is_empty() {
-            ui.label(
-                "No broken references reported. Check coverage notices for parser limitations.",
-            );
-        }
-        for b in &r.broken {
-            card(ui, |ui| {
-                ui.label(RichText::new(&b.target).strong().color(hue(ui, Tone::Bad)));
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} · {}",
-                        label(b.reason),
-                        b.provenance,
-                        b.location
-                    ))
-                    .weak(),
-                );
-            });
-        }
-        for b in &r.broken_artifacts {
-            card(ui, |ui| {
-                ui.label(RichText::new(&b.id).strong().color(hue(ui, Tone::Bad)));
-                ui.label(
-                    RichText::new(format!(
-                        "{} · unresolved: {}",
-                        label(b.kind),
-                        b.unresolved_references.join(", ")
-                    ))
-                    .weak(),
-                );
-            });
-        }
-    });
-}
-
 fn dates_tab(ui: &mut egui::Ui, analysis: &Analysis) {
     let r = &analysis.output;
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         if r.auto_date_time.is_empty() {
-            ui.label("No auto date/time tables found.");
+            ui.label(if r.compare.is_some() {
+                "No date tables to show in this comparison."
+            } else {
+                "No auto date/time tables found."
+            });
         }
         for d in &r.auto_date_time {
             card(ui, |ui| {
@@ -1434,6 +1597,9 @@ fn dates_tab(ui: &mut egui::Ui, analysis: &Analysis) {
                     .unwrap_or_else(|| "Date table template".into());
                 if let Some(f) = &d.finding {
                     detail += &format!(" · {} referencing objects", f.used_by.len());
+                    if let Some(size) = finding_size(f) {
+                        detail += &format!(" · {size}");
+                    }
                 }
                 ui.label(RichText::new(detail).weak());
             });
@@ -1548,7 +1714,9 @@ fn coverage_tab(
 
 fn coverage_report(ui: &mut egui::Ui, report: &analysis::ReportCoverage) {
     let name = file_name(&report.path);
-    let title = if report.stub {
+    let title = if ingest::is_rdl(&report.path) {
+        format!("{name} · Paginated report")
+    } else if report.stub {
         format!("{name} · Stub report (no bindings)")
     } else if report.pages.is_empty() {
         format!("{name} · No report layout pages")
@@ -1709,6 +1877,29 @@ fn path_label(ui: &mut egui::Ui, path: &Path) {
     });
 }
 
+fn rdl_dialog() -> rfd::FileDialog {
+    rfd::FileDialog::new()
+        .set_title("Select paginated reports (.rdl)")
+        .add_filter("Paginated reports", &["rdl"])
+}
+
+fn report_dialog() -> rfd::FileDialog {
+    rfd::FileDialog::new()
+        .set_title("Select reports, projects or Excel workbooks")
+        .add_filter(
+            "Reports and workbooks",
+            &[
+                "pbip", "pbix", "pbit", "rdl", "xlsx", "xlsm", "xltx", "xltm",
+            ],
+        )
+        .add_filter("Power BI projects and reports", &["pbip", "pbix", "pbit"])
+        .add_filter("Paginated reports", &["rdl"])
+        .add_filter(
+            "Excel workbooks and templates",
+            &["xlsx", "xlsm", "xltx", "xltm"],
+        )
+}
+
 /// Keep internal dots in model names and hide the Power BI format suffix.
 fn model_display_name(path: &Path) -> &str {
     let name = path
@@ -1723,6 +1914,7 @@ fn model_display_name(path: &Path) -> &str {
             "pbit",
             "bim",
             "abf",
+            "rdl",
             "vpax",
         ]
         .iter()
@@ -1748,6 +1940,7 @@ fn label(value: &str) -> String {
 fn summary(ui: &mut egui::Ui, analysis: &Analysis, counts: &BTreeMap<&str, usize>) {
     let r = &analysis.output;
     let s = r;
+    let standalone_rdl = ingest::is_rdl(Path::new(&r.target));
     let reachable = if s.objects > 0 {
         s.reachable as f32 / s.objects as f32
     } else {
@@ -1756,7 +1949,11 @@ fn summary(ui: &mut egui::Ui, analysis: &Analysis, counts: &BTreeMap<&str, usize
     ui.columns(4, |cols| {
         metric(
             &mut cols[0],
-            "Model objects",
+            if standalone_rdl {
+                "Report objects"
+            } else {
+                "Model objects"
+            },
             s.objects,
             &format!("{} report binding roots", s.roots),
             None,
@@ -1772,16 +1969,28 @@ fn summary(ui: &mut egui::Ui, analysis: &Analysis, counts: &BTreeMap<&str, usize
             &mut cols[2],
             "Unused",
             s.unused_raw,
-            "Includes hidden date machinery",
+            if standalone_rdl {
+                "Unused report declarations"
+            } else {
+                "Includes hidden date machinery"
+            },
             Some(Tone::Warn),
         );
         metric(
             &mut cols[3],
-            "Connected reports",
+            if standalone_rdl {
+                "Paginated reports"
+            } else {
+                "Connected reports"
+            },
             r.reports.len(),
-            &format!(
-                "{} broken references",
-                s.broken.len() + s.broken_artifacts.len()
+            &count_label(
+                s.broken.len() + s.broken_artifacts.len(),
+                if r.compare.is_some() {
+                    "new broken reference"
+                } else {
+                    "broken reference"
+                },
             ),
             None,
         );
@@ -1807,9 +2016,23 @@ fn summary(ui: &mut egui::Ui, analysis: &Analysis, counts: &BTreeMap<&str, usize
                 .small()
                 .weak(),
             );
+            if analysis.query_logged {
+                ui.label(format!(
+                    "{} referenced directly by logged queries",
+                    count_label(s.queried, "object")
+                ));
+            }
         });
         card(&mut cols[1], |ui| {
-            ui.label(RichText::new("Cleanup candidates by type").strong());
+            ui.strong(if r.compare.is_some() {
+                "New cleanup candidates by type"
+            } else {
+                "Cleanup candidates by type"
+            });
+            if let Some(source) = &r.stats_source {
+                ui.weak(format!("Storage from {}", file_name(Path::new(source))))
+                    .on_hover_text(source);
+            }
             ui.add_space(4.0);
             let max = counts.values().copied().max().unwrap_or(1).max(1);
             let mut by_count: Vec<_> = counts.iter().collect();
@@ -1855,12 +2078,15 @@ mod tests {
             .build_eframe(|_| App::default());
         let visible = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let labels: &[&str] = if cfg!(target_os = "macos") {
-            &["Open model…"]
+            &["Open file or folder…", "Open paginated report…"]
         } else {
-            &["Open model file…", "Open model folder…"]
+            &["Open file…", "Open folder…", "Open paginated report…"]
         };
+        let picker_row = harness.get_by_label(labels[0]).rect().y_range();
         for &label in labels {
-            assert!(visible.contains_rect(harness.get_by_label(label).rect()));
+            let rect = harness.get_by_label(label).rect();
+            assert!(visible.contains_rect(rect));
+            assert_eq!(rect.y_range(), picker_row, "{label}");
         }
         assert!(harness.query_all_by_label("Analyze model").next().is_none());
         harness.get_by_label("Tenant").focus();
@@ -1883,8 +2109,8 @@ mod tests {
     fn narrow_findings_workspace_opens_details_below_and_closes_them_on_filter() {
         let model = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../samples/AdventureWorks Sales.SemanticModel");
-        let findings = analysis::run(&model, &[]).unwrap().output.findings;
-        let id = &findings[0].id;
+        let output = analysis::run(&model, &[]).unwrap().output;
+        let id = &output.findings[0].id;
         let mut traced = None;
         let mut harness = Harness::builder()
             .with_size(egui::vec2(570.0, 400.0))
@@ -1897,14 +2123,7 @@ mod tests {
             })
             .build_ui_state(
                 |ui, app: &mut App| {
-                    if let Some(target) = unused_tab(
-                        ui,
-                        &findings,
-                        &[],
-                        &mut app.query,
-                        &mut app.kind,
-                        &mut app.selected,
-                    ) {
+                    if let Some(target) = unused_tab(ui, &output, &[], &mut app.unused) {
                         traced = Some(target);
                     }
                 },
@@ -1914,7 +2133,7 @@ mod tests {
         harness.run_ok();
         harness.key_press(egui::Key::Enter);
         harness.run_ok();
-        assert_eq!(harness.state().selected, Some(0));
+        assert_eq!(harness.state().unused.selected, Some(0));
         assert!(
             harness.get_by_label("Close details").rect().top()
                 > harness.get_by_label("Object").rect().bottom()
@@ -1923,10 +2142,10 @@ mod tests {
         search.focus();
         search.type_text("no-such-object");
         harness.run_ok();
-        assert!(harness.state().selected.is_none());
+        assert!(harness.state().unused.selected.is_none());
         assert!(harness.query_all_by_label("Close details").next().is_none());
 
-        harness.state_mut().query.clear();
+        harness.state_mut().unused.query.clear();
         harness.set_size(egui::vec2(900.0, 560.0));
         harness.run_ok();
         // The first click opens a right-hand inspector before the second
@@ -2012,6 +2231,7 @@ mod tests {
         let app = App {
             source: Source::Tenant,
             fetch: Some(FetchJob {
+                cancelled: Arc::default(),
                 preview_only: false,
                 events,
                 answers,

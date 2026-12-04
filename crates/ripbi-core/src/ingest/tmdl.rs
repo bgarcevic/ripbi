@@ -11,6 +11,9 @@
 //! into a tree at all fails with [`Error::Tmdl`]; a malformed *object* is a
 //! notice, never a failed run.
 
+mod catalog;
+mod catalog_extra;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -163,15 +166,22 @@ pub(super) fn load_database(
     definition: &Path,
     name: Option<String>,
     skips: &mut Vec<SkipNotice>,
+    lint: bool,
 ) -> Result<TabularDatabase> {
-    let mut loader = Loader::new(name);
+    let mut loader = Loader::new(name, lint);
 
     for (file_name, path, is_dir) in &sorted_entries(definition)? {
         if *is_dir {
             match file_name.as_str() {
                 "tables" => loader.load_tables_dir(path, skips)?,
                 "roles" => loader.load_roles_dir(path, skips)?,
-                // Translations and perspective membership do not affect reachability.
+                "dataSources" | "perspectives" if lint => {
+                    for (name, entry, folder) in sorted_entries(path)? {
+                        if !folder && name.ends_with(".tmdl") {
+                            loader.load_extra_tmdl(&entry, skips)?;
+                        }
+                    }
+                }
                 "cultures" | "perspectives" => {}
                 other => notice(
                     skips,
@@ -226,7 +236,7 @@ pub(super) fn source_locations(definition: &Path) -> Result<Vec<SourceLocation>>
     let mut locations = Locations::default();
     let mut discarded = Vec::new();
     for path in &files {
-        for root in &parse_file(path, &mut discarded)? {
+        for root in &parse_file(path, &mut discarded, false)? {
             locations.root(root, path, &mut discarded);
         }
     }
@@ -330,6 +340,7 @@ impl Locations {
 
 /// Accumulates parsed objects across files and assembles the final ordering.
 struct Loader {
+    lint: bool,
     database: TabularDatabase,
     /// Tables pending ordering; `model.tmdl`'s refs decide their final order.
     tables: Vec<Table>,
@@ -339,8 +350,17 @@ struct Loader {
 }
 
 impl Loader {
-    fn new(name: Option<String>) -> Self {
+    fn roots(&mut self, path: &Path, skips: &mut Vec<SkipNotice>) -> Result<Vec<Node>> {
+        let nodes = parse_file(path, skips, self.lint)?;
+        if self.lint {
+            catalog::capture(&mut self.database, &nodes, path, skips);
+        }
+        Ok(nodes)
+    }
+
+    fn new(name: Option<String>, lint: bool) -> Self {
         Self {
+            lint,
             database: TabularDatabase {
                 name,
                 ..Default::default()
@@ -353,7 +373,7 @@ impl Loader {
     }
 
     fn load_database_tmdl(&mut self, path: &Path, skips: &mut Vec<SkipNotice>) -> Result<()> {
-        for root in &parse_file(path, skips)? {
+        for root in &self.roots(path, skips)? {
             match root.key.as_str() {
                 "database" => {
                     for child in &root.children {
@@ -384,7 +404,16 @@ impl Loader {
 
     fn load_model_tmdl(&mut self, path: &Path, skips: &mut Vec<SkipNotice>) -> Result<()> {
         self.model_tmdl = Some(path.to_path_buf());
-        for root in &parse_file(path, skips)? {
+        let roots = self.roots(path, skips)?;
+        // Power BI serializes model annotations at the file root. An
+        // explicitly nested model annotation is also owned by the model.
+        let model_children = roots
+            .iter()
+            .filter(|root| root.key == "model")
+            .flat_map(|root| root.children.iter());
+        self.database.bpa_ignored_rules =
+            bpa_ignores(roots.iter().chain(model_children), path, "model", skips);
+        for root in &roots {
             match root.key.as_str() {
                 "model" => {
                     for child in &root.children {
@@ -446,7 +475,7 @@ impl Loader {
     }
 
     fn load_relationships_tmdl(&mut self, path: &Path, skips: &mut Vec<SkipNotice>) -> Result<()> {
-        for root in &parse_file(path, skips)? {
+        for root in &self.roots(path, skips)? {
             match root.key.as_str() {
                 "relationship" => self.add_relationship(root, path, skips),
                 "annotation" | "extendedProperty" => {}
@@ -463,7 +492,7 @@ impl Loader {
     }
 
     fn load_expressions_tmdl(&mut self, path: &Path, skips: &mut Vec<SkipNotice>) -> Result<()> {
-        for root in &parse_file(path, skips)? {
+        for root in &self.roots(path, skips)? {
             match root.key.as_str() {
                 "expression" => self
                     .database
@@ -490,7 +519,7 @@ impl Loader {
         // A .tmdl file this crate does not know by name: known objects are
         // still mapped (TMDL allows any object in any file); anything else is
         // drift worth a notice.
-        for root in &parse_file(path, skips)? {
+        for root in &self.roots(path, skips)? {
             match root.key.as_str() {
                 "table" => self.add_table(path, root.line, map_table(root, path, skips), skips),
                 "relationship" => self.add_relationship(root, path, skips),
@@ -538,7 +567,7 @@ impl Loader {
                 );
                 continue;
             }
-            for root in &parse_file(&path, skips)? {
+            for root in &self.roots(&path, skips)? {
                 match root.key.as_str() {
                     "table" => {
                         self.add_table(&path, root.line, map_table(root, &path, skips), skips)
@@ -579,7 +608,7 @@ impl Loader {
                 );
                 continue;
             }
-            for root in &parse_file(&path, skips)? {
+            for root in &self.roots(&path, skips)? {
                 match root.key.as_str() {
                     "role" => self.database.roles.push(map_role(root, &path, skips)),
                     "annotation" | "extendedProperty" => {}
@@ -670,9 +699,9 @@ fn sorted_entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
 }
 
 /// Reads and parses one `.tmdl` file into its root nodes.
-fn parse_file(path: &Path, skips: &mut Vec<SkipNotice>) -> Result<Vec<Node>> {
+fn parse_file(path: &Path, skips: &mut Vec<SkipNotice>, descriptions: bool) -> Result<Vec<Node>> {
     let text = fs::read_to_string(path)?;
-    let nodes = parse_document(&text, path, skips)?;
+    let nodes = parse_document(&text, path, skips, descriptions)?;
     validate(&nodes, path)?;
     Ok(nodes)
 }
@@ -685,6 +714,7 @@ struct Node {
     /// First token: an object descriptor (`table`) or a property key
     /// (`dataType`).
     key: String,
+    description: Option<String>,
     /// The name after the descriptor, as written (quotes kept).
     name: Option<String>,
     /// Leftover text after the name, as written — `ref table`'s target.
@@ -728,7 +758,12 @@ enum NodeValue {
 /// A line indented with spaces is placed by its descriptor or skipped, with a
 /// notice either way (see [`TreeBuilder::place_spaced`]). Fails only when a
 /// line cannot be tokenized at all.
-fn parse_document(text: &str, path: &Path, skips: &mut Vec<SkipNotice>) -> Result<Vec<Node>> {
+fn parse_document(
+    text: &str,
+    path: &Path,
+    skips: &mut Vec<SkipNotice>,
+    descriptions: bool,
+) -> Result<Vec<Node>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lines: Vec<&str> = text
         .split('\n')
@@ -739,7 +774,7 @@ fn parse_document(text: &str, path: &Path, skips: &mut Vec<SkipNotice>) -> Resul
         stack: Vec::new(),
         block: None,
     };
-    builder.run(&lines, path, skips)?;
+    builder.run(&lines, path, skips, descriptions)?;
     Ok(builder.roots)
 }
 
@@ -779,7 +814,13 @@ enum Placement {
 const FENCE: &str = "```";
 
 impl TreeBuilder {
-    fn run(&mut self, lines: &[&str], path: &Path, skips: &mut Vec<SkipNotice>) -> Result<()> {
+    fn run(
+        &mut self,
+        lines: &[&str],
+        path: &Path,
+        skips: &mut Vec<SkipNotice>,
+        descriptions: bool,
+    ) -> Result<()> {
         for (index, raw) in lines.iter().enumerate() {
             let mut depth = tab_depth(raw);
 
@@ -834,6 +875,18 @@ impl TreeBuilder {
             })?;
             let node = Node {
                 key: line.key.to_string(),
+                description: if descriptions {
+                    let mut docs: Vec<_> = lines[..index]
+                        .iter()
+                        .rev()
+                        .map_while(|line| line.trim_start().strip_prefix("///"))
+                        .map(str::trim_start)
+                        .collect();
+                    docs.reverse();
+                    (!docs.is_empty()).then(|| docs.join("\n"))
+                } else {
+                    None
+                },
                 name: line.name.map(str::to_string),
                 tail: line.tail.map(str::to_string),
                 value: match line.value {
@@ -1247,6 +1300,30 @@ fn keep_reason(node: &Node) -> Option<String> {
         .then(|| node.text().unwrap_or_default().trim().to_string())
 }
 
+fn bpa_ignores<'a>(
+    nodes: impl Iterator<Item = &'a Node>,
+    path: &Path,
+    owner: &str,
+    skips: &mut Vec<SkipNotice>,
+) -> Vec<String> {
+    let selected = nodes
+        .filter(|node| node.key == "annotation")
+        .filter_map(|node| {
+            let priority = super::bpa::priority(node.name.as_deref()?.trim_matches('\''))?;
+            Some((priority, node))
+        })
+        .max_by_key(|(priority, _)| *priority);
+    selected.map_or_else(Vec::new, |(_, node)| {
+        super::bpa::decode(
+            node.text().unwrap_or_default(),
+            path,
+            format!("line {}", node.line),
+            owner,
+            skips,
+        )
+    })
+}
+
 /// Unquotes a TMDL identifier: `'Sales Order'` → `Sales Order`, `''` → `'`.
 /// Unquoted names pass through unchanged.
 fn unquote(name: &str) -> String {
@@ -1300,8 +1377,10 @@ fn parse_bool(value: Option<&str>) -> Option<bool> {
 }
 
 fn map_table(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Table {
+    let name = unquote(node.name.as_deref().unwrap_or_default());
     let mut table = Table {
-        name: unquote(node.name.as_deref().unwrap_or_default()),
+        bpa_ignored_rules: bpa_ignores(node.children.iter(), path, &name, skips),
+        name,
         ..Default::default()
     };
     for child in &node.children {
@@ -1337,7 +1416,13 @@ fn map_table(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Table {
             "calculationGroup" => {
                 table.calculation_group = Some(map_calculation_group(child, path, skips));
             }
-            "isHidden" => table.is_hidden = true,
+            "isHidden" => {
+                let hidden = child
+                    .text()
+                    .map_or(Some(true), |text| parse_bool(Some(text)));
+                table.is_hidden = hidden.unwrap_or_default();
+                table.unknown_visibility = hidden.is_none();
+            }
             "isPrivate" => table.is_private = true,
             "defaultDetailRowsDefinition" => {
                 table.detail_rows_expression = child.text().map(str::to_string);
@@ -1384,6 +1469,7 @@ fn map_measure(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Measure
         );
     }
     let mut measure = Measure {
+        bpa_ignored_rules: bpa_ignores(node.children.iter(), path, &name, skips),
         name,
         expression: node.text().unwrap_or_default().to_string(),
         ..Default::default()
@@ -1397,7 +1483,13 @@ fn map_measure(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Measure
             continue;
         }
         match child.key.as_str() {
-            "isHidden" => measure.is_hidden = true,
+            "isHidden" => {
+                let hidden = child
+                    .text()
+                    .map_or(Some(true), |text| parse_bool(Some(text)));
+                measure.is_hidden = hidden.unwrap_or_default();
+                measure.unknown_visibility = hidden.is_none();
+            }
             "formatStringDefinition" => {
                 measure.format_string_expression = child.text().map(str::to_string);
             }
@@ -1670,7 +1762,13 @@ fn map_partition(node: &Node, table: &str, path: &Path, skips: &mut Vec<SkipNoti
         .children
         .iter()
         .find(|child| child.key == "source")
-        .and_then(Node::text);
+        .and_then(|source| {
+            source.text().or_else(|| {
+                (kind == Some("query"))
+                    .then(|| source.children.iter().find(|c| c.key == "query")?.text())
+                    .flatten()
+            })
+        });
 
     let expression = match (kind, source) {
         (Some("m" | "calculated" | "query"), Some(text)) => text.to_string(),
@@ -1883,9 +1981,9 @@ fn map_relationship(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Op
         match child.key.as_str() {
             "fromColumn" => from = child.text().and_then(parse_column_ref),
             "toColumn" => to = child.text().and_then(parse_column_ref),
-            "crossFilteringBehavior" => cross_filtering = child.text(),
-            "fromCardinality" => from_cardinality = child.text(),
-            "toCardinality" => to_cardinality = child.text(),
+            "crossFilteringBehavior" => cross_filtering = Some(child.text().unwrap_or_default()),
+            "fromCardinality" => from_cardinality = Some(child.text().unwrap_or_default()),
+            "toCardinality" => to_cardinality = Some(child.text().unwrap_or_default()),
             "isActive" => match parse_bool(child.text()) {
                 Some(value) => relationship.is_active = value,
                 None => notice(
@@ -2315,14 +2413,15 @@ mod tests {
         fs::write(&unknown, []).unwrap();
 
         let mut skips = Vec::new();
-        load_database(definition.path(), None, &mut skips).unwrap();
+        load_database(definition.path(), None, &mut skips, false).unwrap();
         assert_eq!(skips.len(), 1);
         assert_eq!(skips[0].path, unknown);
         assert_eq!(skips[0].kind, SkipKind::UnknownObject);
     }
 
     fn parse(text: &str) -> Vec<Node> {
-        parse_document(text, Path::new("test.tmdl"), &mut Vec::new()).expect("valid document")
+        parse_document(text, Path::new("test.tmdl"), &mut Vec::new(), false)
+            .expect("valid document")
     }
 
     fn map_one(text: &str, key: &str) -> Node {
@@ -2361,8 +2460,8 @@ mod tests {
 
         fn parse_with_skips(text: &str) -> (Vec<Node>, Vec<SkipNotice>) {
             let mut skips = Vec::new();
-            let roots =
-                parse_document(text, Path::new("test.tmdl"), &mut skips).expect("valid document");
+            let roots = parse_document(text, Path::new("test.tmdl"), &mut skips, false)
+                .expect("valid document");
             (roots, skips)
         }
 
@@ -2620,7 +2719,8 @@ mod tests {
 
         #[test]
         fn rejects_unparsable_lines() {
-            let error = parse_document("= broken\n", Path::new("test.tmdl"), &mut Vec::new());
+            let error =
+                parse_document("= broken\n", Path::new("test.tmdl"), &mut Vec::new(), false);
             assert!(error.is_err());
         }
 
@@ -3231,7 +3331,7 @@ mod tests {
                 "\t\tmode: import\n",
             );
             let mut skips = Vec::new();
-            let roots = parse_document(text, path, &mut skips).expect("valid TMDL");
+            let roots = parse_document(text, path, &mut skips, false).expect("valid TMDL");
             let partition = key_at(&roots[0], "partition");
             let mapped = map_partition(partition, "Slots", path, &mut skips);
 

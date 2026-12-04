@@ -36,14 +36,97 @@ a release, or set `RIPBI_DESKTOP_INSTALL_DIR` to choose another folder.
 
 1. Open a `.pbip` project, a semantic model folder, or a model file such as a
    PBIX, PBIT, BIM, or ABF. You can also drag it onto the window. On macOS,
-   **Open model…** accepts both files and folders.
-2. Read **Reports to check**. If a team uses another report with this model,
-   add its project or a folder to search. The preview updates as you make changes.
+   **Open file or folder…** accepts both files and folders.
+2. Read **Reports to check**. Add report projects, PBIX or PBIT reports, RDL
+   files, Excel workbooks, or folders to search. Select Excel files explicitly.
+   The preview updates as you make changes.
 3. Choose **Analyze model**, then open **Unused objects**. Select a finding
    to see why it appears. Filter by table, object name, or type to narrow
    the list.
 
 ![AdventureWorks walkthrough from report selection to the ShipDateKey inspector and a highlighted three-hop filter path](../docs/media/ripbi-desktop.gif)
+
+### Lint a project
+
+Open a PBIP, a model file, or a report folder and choose **Lint project** in
+local setup. The sidebar opens with **Lint** selected. If the project has a
+local semantic model, you can switch to **Filter paths** and back to the same
+findings. To scan the selected model and reports, choose **Analyze model**
+under **Findings** in the sidebar. The scan opens **Unused objects** when it
+finishes. Choose **Lint** to return to your lint findings.
+A standalone model or thin report can run checks for its own metadata.
+**Coverage** shows which rules could be checked for each input.
+
+For a project saved by `ripbi fetch`, open the downloaded folder. **Lint
+project** and **Analyze model** both use the model and reports listed in
+`ripbi.toml`. You can start **Analyze model** directly from the Lint sidebar.
+
+In **Lint**, open **All models and reports**, type part of a name, and check
+the inputs you want to see. You can search again to add another report. Earlier
+selections stay checked. **Findings** and **Coverage** share the selection.
+Choose **All models and reports** to reset it. The project verdict and exports
+cover the full lint run.
+
+The summary shows the finding count, threshold status, and active profile.
+**Essential** is the default. In **Rules**, expand **Why Essential?** to see
+how ripbi chose its checks. Open **Run settings → Project profile** to choose
+**Minimal**, **Essential**, or **Full**. Selecting a profile saves it in
+`ripbi.toml` and updates the results. Each finding shows the rule title,
+affected object, severity and suggested action. Expand **Details** for its
+rule ID, source file, line or JSON pointer, and any matching exceptions.
+
+The **Duplicate measures** rule appears alongside the other semantic-model
+findings. Its card lists the measures that share each expression, including
+measures defined in reports. Expand **Shared DAX** to read the expression or
+**Details** to locate the declarations. When linting a report without a local
+model, look for the rule under that report.
+
+**Rules** lists errors first, followed by warnings and info. Search by name,
+ID, scope or source, and filter by severity and enabled status. Choose
+**Add rule pack…** to load a YAML or JSON file for the project.
+**Copy starter YAML** gives you a report-page limit to adapt. Expand
+a rule to change its severity, enable it, or adjust its supported limit.
+Use **Ignore rule** for a project, a semantic model, or your personal settings.
+**Saved exceptions** shows their scope and settings file and lets you remove
+them. Tabular Editor annotations appear with their findings when you choose
+**Show suppressed findings**. The suppressed count is the number of findings
+covered by an ignore setting or BPA annotation. Expand a finding's **Details**
+to see which exception applies.
+
+The desktop and CLI read the same settings. Use **Export** to save the run as
+JSON or SARIF. Under **Run settings → This run**, change the failure threshold,
+strict coverage, or personal settings for the session. Choose **Run lint** to
+reread changed files.
+
+### Check a paginated report on its own
+
+Choose **Open paginated report…** or drop an RDL file onto the start screen.
+Use **Add RDL files…** to include more reports, then choose **Analyze reports**.
+**Unused objects** lists unused report declarations, and **Broken references**
+shows unresolved report references. To see which model objects an RDL query
+uses, open the semantic model and add the RDL under **Reports to check**.
+
+### Compare scans and attach evidence
+
+Open **Comparison and evidence** in model setup, or **Compare scans** for a
+standalone RDL. Choose **Edit inputs** to change a completed scan.
+
+- **Choose baseline…** selects the folder in another checkout that corresponds
+  to the current folder shown in setup. Findings views show what is new.
+  Expand the comparison counts above the results to see fixed findings and
+  any objects whose usage the baseline could not verify. A report selected
+  outside the current project folder is shared by both scans.
+- **Choose storage file…** attaches an ABF, a PBIX saved with data, or a VPAX
+  export to a model that needs size estimates. PBIX and ABF models with an
+  embedded catalog supply their own sizes. **Unused objects** shows the
+  combined estimate and a **Largest first** option when findings have sizes.
+  A ≥ marks a lower bound. [Storage sizes](../crates/ripbi-cli/docs/scan/storage.md)
+- **Choose query log…** includes observed DAX and MDX usage from a workspace
+  monitoring export. For a log covering multiple models, enter the model name
+  or item ID. The scan and lineage use the same evidence. [Query export formats](../crates/ripbi-cli/docs/scan/queries.md)
+
+Clearing an evidence file restores the project defaults from `ripbi.toml`
+and automatic storage detection. Choose **Analyze again** to apply changes.
 
 ### Check what the scan covered
 
@@ -60,6 +143,8 @@ including while a new scan is pending.
 
 | What do you want to know? | Where to look |
 | --- | --- |
+| Where is a broken reference? | Open **Broken references** for the report, page, visual and field well or filter. For a broken DAX expression, **Defined in** shows its source file and the declaration line when available. Expand **Report locations** to see affected bindings from this scan. |
+| Which measures share an expression? | Open **Lint → Findings** and look for the **Duplicate measures** rule under the semantic model. Expand **Shared DAX** to read the expression. |
 | Which visuals use this column or measure? | In **Inventory**, choose **Model → reports** and expand the field. For the fields used by a particular visual, choose **Reports → model**. |
 | What would a change to this measure affect? | Choose **Show lineage** on the object. Its dependencies appear on the left and its consumers on the right. Click a node to follow it. Hide **Objects** to give the graph more room. |
 | Where did we use this expression? | In **Search expressions**, enter text from a DAX or Power Query expression. Each match includes its line and column. You can match case, use a regular expression, or restrict the search to one language. Double-click a result to see its lineage. |
@@ -96,6 +181,11 @@ a report scan. After a scan, open **Explore → Filter paths** in the sidebar.
    downloaded. Pick a download folder, then choose **Fetch & analyze** to
    save the project locally and scan it.
 
+Choose **Cancel** during preview, export, or analysis to return to tenant setup.
+An in-flight request can take a moment to finish. Cancelling during export
+discards the downloaded definitions. If ripbi has started saving the project,
+it finishes that write and keeps the files.
+
 Browser sign-in works without Azure CLI. Tokens stay in memory for the
 desktop session. Use **Switch account** or **Sign out** on the Tenant screen.
 Microsoft Entra identifies the browser sign-in as Power BI Desktop, the
@@ -113,7 +203,21 @@ project opens it and starts the scan.
 cargo run --manifest-path desktop-egui/Cargo.toml -- "samples/AdventureWorks Sales.pbip"
 ```
 
-Add `--setup` after the project path to review reports before scanning.
+Add `--lint` after the project path to open **Lint → Findings** with the
+project’s selected profile. For example:
+
+```sh
+cargo run --manifest-path desktop-egui/Cargo.toml -- "samples/Revenue Opportunities.pbip" --lint
+```
+
+Add `--broken` to open **Broken references** after the scan. This sample has
+a broken field in the **Colors sold** card on **Overview**.
+
+```sh
+cargo run --manifest-path desktop-egui/Cargo.toml -- crates/ripbi-cli/tests/fixtures/broken-visual-pbip/Broken.pbip --broken
+```
+
+Use `--setup` after the project path to review reports before scanning.
 This command opens the Date → Sales example with inactive relationships visible.
 
 ```sh

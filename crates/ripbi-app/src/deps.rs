@@ -34,6 +34,8 @@ pub struct DepsRequest {
     pub cwd: PathBuf,
     /// The object operand, e.g. `'Sales'[Total]`.
     pub object: Option<String>,
+    /// Explicit local analysis target, such as a standalone paginated report.
+    pub path: Option<PathBuf>,
     /// `--model`.
     pub model: Option<PathBuf>,
     /// `--report` anchors; replace the config's `reports` when non-empty.
@@ -167,7 +169,11 @@ pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explor
 
     // Report roots: --report flags replace the config's `reports` — the same
     // inputs-are-not-filters rule as scan.
-    let extras: Vec<PathBuf> = if request.reports.is_empty() {
+    let standalone_rdl = request
+        .path
+        .as_deref()
+        .is_some_and(ripbi_core::ingest::is_rdl);
+    let extras: Vec<PathBuf> = if request.reports.is_empty() && !standalone_rdl {
         config
             .as_ref()
             .map(|config| config.reports.clone())
@@ -175,18 +181,11 @@ pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explor
     } else {
         request.reports.clone()
     };
-    let queries_path = query_log_path(request.queries_from.as_deref(), config.as_ref());
-    let query_logged = queries_path.is_some();
-
-    // Target: the shared ladder — --model, else PATH (none here: the
-    // positional is an object operand, not a path), else config `target`,
-    // else derivation from the --report anchors, else cwd discovery. Unlike
-    // scan there is no zero-connected-report refusal: model-only exploration
-    // is valid, and the intra-model graph stays fully explorable.
+    // Unlike scan, an exploration can use a model with no connected reports.
     let resolved = analysis_inputs(
         TargetInput {
             model: request.model.as_deref(),
-            path: None,
+            path: request.path.as_deref(),
             config_target: config.as_ref().and_then(|config| config.target.as_deref()),
             app_mappings: config.as_ref().map_or(&[], |config| config.apps.as_slice()),
             extras: &extras,
@@ -246,9 +245,12 @@ pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explor
         skips.extend(walk.bound.parse_skips.iter().map(skip_notice_out));
     }
 
+    let model_config = resolved.anchor.model().and(config.as_ref());
+    let queries_path = query_log_path(request.queries_from.as_deref(), model_config);
+    let query_logged = queries_path.is_some();
     let query_log = load_query_log(
         queries_path,
-        query_log_item(request.queries_item.as_deref(), config.as_ref()),
+        query_log_item(request.queries_item.as_deref(), model_config),
         resolved.anchor.path(),
         observer,
         &mut skips,

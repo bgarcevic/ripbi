@@ -150,6 +150,7 @@ fn request(args: &DepsArgs, cwd: &Path) -> DepsRequest {
     DepsRequest {
         cwd: cwd.to_path_buf(),
         object: args.object.clone().filter(|_| report_file.is_none()),
+        path: None,
         model: args.model.clone(),
         reports,
         queries_from: args.queries_from.clone(),

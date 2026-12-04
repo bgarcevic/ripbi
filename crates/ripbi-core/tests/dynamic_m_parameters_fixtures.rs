@@ -34,6 +34,7 @@ fn report() -> ReportModel {
         name: Some("Probe Report".to_string()),
         dataset: DatasetReference::Unresolved,
         pages: vec![Page {
+            metadata: Default::default(),
             name: NameKey::new("P1"),
             display_name: None,
             is_hidden: false,

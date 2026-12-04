@@ -45,6 +45,9 @@ for f in \
   crates/ripbi-cli/docs/scan/tx-rm.md \
   crates/ripbi-cli/docs/deps.md \
   crates/ripbi-cli/docs/filter-paths.md \
+  crates/ripbi-cli/docs/lint.md \
+  crates/ripbi-cli/docs/lint-rule-pack.schema.json \
+  crates/ripbi-cli/docs/lint-result.schema.json \
   crates/ripbi-cli/docs/search.md \
   crates/ripbi-cli/docs/report.md \
   crates/ripbi-cli/docs/fetch.md \
@@ -67,6 +70,7 @@ cp "$MANUAL"/*.md "$SRC"/
 # Terminal recordings (scripts/record_demos.py). The canonical docs reach them
 # at ../../../docs/media/; the book serves them from media/.
 cp -R docs/media "$SRC"/media
+cp crates/ripbi-cli/docs/lint-*.schema.json "$SRC"/
 cp CHANGELOG.md "$SRC"/changelog.md
 sed 's|](\.\./docs/media/|](media/|g' desktop-egui/README.md > "$SRC/desktop.md"
 

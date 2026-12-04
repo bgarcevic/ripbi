@@ -1,0 +1,510 @@
+//! Exercise the public lint interface, including settings shared across sessions.
+#[expect(dead_code, reason = "other test binaries use these helpers")]
+mod common;
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use common::TempDir;
+use serde_json::{Value, json};
+
+const DAX: &str = "EVALUATEANDLOG_SHOULD_NOT_BE_USED_IN_PRODUCTION_MODELS";
+const PAGE: &str = "HIDE_TOOLTIP_DRILLTROUGH_PAGES";
+
+fn project(name: &str) -> TempDir {
+    let dir = TempDir::new(name);
+    dir.copy_tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lint-project"));
+    dir
+}
+
+fn cli(dir: &TempDir, args: &[&str], expected: i32) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_ripbi"))
+        .current_dir(&dir.0)
+        .env("XDG_CONFIG_HOME", dir.0.join("personal"))
+        .env("RIPBI_NO_UPDATE_CHECK", "1")
+        .arg("lint")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(expected),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+fn document(out: Output) -> Value {
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn validate_result(doc: &Value) {
+    let schema: Value =
+        serde_json::from_str(include_str!("../docs/lint-result.schema.json")).unwrap();
+    jsonschema::validator_for(&schema)
+        .unwrap()
+        .validate(doc)
+        .unwrap();
+}
+
+#[test]
+fn cli_reports_expected_owners_source_locations_and_verdicts() {
+    let dir = project("lint-owners");
+    let report = document(cli(&dir, &["Lint.pbip", "--json", "--fail-on", "info"], 1));
+    validate_result(&report);
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    let measure = findings.iter().find(|f| f["rule_id"] == DAX).unwrap();
+    assert_eq!(measure["owner"], "'Sales'[Debug Margin]");
+    assert_eq!(measure["location"]["line"], 4);
+    let page = findings.iter().find(|f| f["rule_id"] == PAGE).unwrap();
+    assert_eq!(page["owner"], "Tip");
+    assert_eq!(page["location"]["pointer"], "/type");
+    let plain = cli(&dir, &["Lint.pbip", "--plain", "--fail-on", "error"], 0);
+    let rows = String::from_utf8(plain.stdout).unwrap();
+    assert_eq!(rows.lines().count(), 2);
+    for row in rows.lines() {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert_eq!(fields.len(), 6, "{row}");
+        let (severity, owner, location) = match fields[0] {
+            PAGE => ("warning", "Tip", "page.json#/type"),
+            DAX => ("info", "'Sales'[Debug Margin]", "Sales.tmdl:4"),
+            id => panic!("unexpected rule ID {id}"),
+        };
+        assert_eq!((fields[1], fields[2]), (severity, owner));
+        assert!(fields[3].ends_with(location), "{row}");
+        assert!(!fields[4].is_empty());
+        assert!(fields[5].is_empty());
+    }
+    let quiet = cli(&dir, &["Lint.pbip", "--quiet"], 1);
+    assert!(quiet.stdout.is_empty() && quiet.stderr.is_empty());
+    let sarif = document(cli(&dir, &["Lint.pbip", "--sarif"], 1));
+    let schema: Value =
+        serde_json::from_str(include_str!("fixtures/sarif-schema-2.1.0.json")).unwrap();
+    jsonschema::draft4::new(&schema)
+        .unwrap()
+        .validate(&sarif)
+        .unwrap();
+    assert_eq!(sarif["runs"][0]["results"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn human_output_shows_the_issue_and_fix_with_one_hint_for_details() {
+    let dir = project("lint-readable");
+    let file = "Lint.Report/definition/pages/Tip/page.json";
+    dir.write(
+        file,
+        r#"{"name":"Tip","displayName":"Help page","type":"Tooltip"}"#,
+    );
+    let out = cli(&dir, &["Lint.pbip", "--no-color"], 1);
+    let text = String::from_utf8(out.stdout).unwrap();
+    for (severity, title) in [
+        ("Warning", "Visible tooltip or drillthrough page"),
+        ("Info", "Debug logging in a measure"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.contains(severity) && line.contains(title)),
+            "{text}"
+        );
+    }
+    for expected in [
+        "Help page",
+        "Hide this tooltip or drillthrough page from report navigation.",
+        "'Sales'[Debug Margin]",
+        "Remove EVALUATEANDLOG from this measure before publishing.",
+        "2 findings · 22 rules run",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    for detail in [PAGE, DAX, "page.json", "/type", "Sales.tmdl"] {
+        assert!(!text.contains(detail), "{text}");
+    }
+    assert_eq!(text.matches("--verbose").count(), 1);
+
+    let singular = cli(&dir, &["Lint.pbip", "--no-color", "--ignore-rule", DAX], 1);
+    let singular = String::from_utf8(singular.stdout).unwrap();
+    assert!(singular.contains("1 finding · 22 rules run"), "{singular}");
+}
+
+#[test]
+fn verbose_output_exposes_relative_source_files_and_rule_ids() {
+    let dir = project("lint-detail");
+    let out = cli(&dir, &["Lint.pbip", "--verbose", "--no-color"], 1);
+    let text = String::from_utf8(out.stdout).unwrap().replace('\\', "/");
+    for expected in [
+        PAGE,
+        DAX,
+        "Lint.Report/definition/pages/Tip/page.json",
+        "/type",
+        "Lint.SemanticModel/definition/tables/Sales.tmdl:4",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(
+        !text.contains(&dir.0.to_string_lossy().replace('\\', "/")),
+        "{text}"
+    );
+}
+
+#[test]
+fn human_summary_explains_why_visible_findings_pass_the_gate() {
+    let dir = project("lint-threshold");
+    let out = cli(&dir, &["Lint.pbip", "--no-color", "--fail-on", "error"], 0);
+    let text = String::from_utf8(out.stdout).unwrap().to_lowercase();
+    assert!(text.contains("2 findings · 22 rules run"), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("threshold") && line.contains("error")),
+        "{text}"
+    );
+}
+
+#[test]
+fn ignores_accumulate_and_remain_reversible_across_cli_processes() {
+    let dir = project("lint-ignores");
+    cli(&dir, &["ignore", DAX, "--model", "Lint.SemanticModel"], 0);
+    cli(&dir, &["ignore", DAX, "--user"], 0);
+    let first = document(cli(&dir, &["Lint.pbip", "--show-suppressed", "--json"], 1));
+    validate_result(&first);
+    let debug = first["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule_id"] == DAX)
+        .unwrap();
+    assert_eq!(debug["suppressions"].as_array().unwrap().len(), 2);
+    cli(
+        &dir,
+        &["unignore", DAX, "--model", "Lint.SemanticModel/definition"],
+        0,
+    );
+    let personal = document(cli(&dir, &["Lint.pbip", "--json"], 1));
+    assert_eq!(personal["suppressed"], 1);
+    let isolated = document(cli(&dir, &["Lint.pbip", "--no-user-config", "--json"], 1));
+    assert_eq!(isolated["suppressed"], 0);
+    cli(&dir, &["unignore", DAX, "--user"], 0);
+    cli(&dir, &["ignore", PAGE, "--project"], 0);
+    let ignored = document(cli(
+        &dir,
+        &[
+            "Lint.pbip",
+            "--ignore-rule",
+            DAX,
+            "--json",
+            "--fail-on",
+            "info",
+        ],
+        0,
+    ));
+    assert_eq!(ignored["suppressed"], 2);
+    assert!(ignored["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn custom_column_pack_matches_editor_schema_and_runtime() {
+    let dir = TempDir::new("lint-column-pack");
+    dir.write("ripbi.toml", "[lint]\ndefaults = false\n");
+    let model = json!({"model":{"tables":[{"name":"Sales","columns":[
+        {"name":"Order Cost","dataType":"double","sourceColumn":"Cost"},
+        {"name":"Order ID","dataType":"int64","sourceColumn":"ID"},
+        {"name":"Order Discount","dataType":"double","sourceColumn":"Discount","isHidden":true}
+    ]}]}});
+    dir.write("model.bim", &model.to_string());
+    let mut pack = json!({"version":1,"rules":[{
+        "id":"TEAM_ORDER_PRECISION","title":"Review amount precision","scope":"model.column",
+        "severity":"error","message":"Review the decimal precision of this column.",
+        "when":{"all":[{"field":"name","starts_with":"Order"},
+                       {"field":"floating_point","eq":true},
+                       {"not":{"field":"hidden","eq":true}}]}
+    }]});
+    let schema: Value =
+        serde_json::from_str(include_str!("../docs/lint-rule-pack.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    validator.validate(&pack).unwrap();
+    dir.write("team.json", &pack.to_string());
+    let result = document(cli(
+        &dir,
+        &["model.bim", "--pack", "team.json", "--json"],
+        1,
+    ));
+    let findings = result["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["owner"], "'Sales'[Order Cost]");
+
+    pack["rules"][0]["when"] = json!({"field":"floating_point","gt":0});
+    assert!(!validator.is_valid(&pack));
+    dir.write("team.json", &pack.to_string());
+    cli(&dir, &["validate", "--pack", "team.json"], 2);
+}
+
+#[test]
+fn yaml_and_json_packs_share_predicates_and_validation() {
+    let dir = project("lint-packs");
+    dir.write("ripbi.toml", "[lint]\ndefaults = false\n");
+    dir.write("team.yaml","version: 1\nrules:\n  - id: TEAM\n    title: Page count\n    severity: warning\n    scope: report\n    when: {field: desktop_page_count, gt: 2}\n    message: Review pages.\n");
+    let json_pack = json!({"version":1,"rules":[{"id":"TEAM","title":"Page count","severity":"warning","scope":"report","when":{"field":"desktop_page_count","gt":2},"message":"Review pages."}]});
+    dir.write("team.json", &json_pack.to_string());
+    let schema: Value =
+        serde_json::from_str(include_str!("../docs/lint-rule-pack.schema.json")).unwrap();
+    jsonschema::validator_for(&schema)
+        .unwrap()
+        .validate(&json_pack)
+        .unwrap();
+    for file in ["team.yaml", "team.json"] {
+        let valid = document(cli(&dir, &["validate", "--pack", file, "--json"], 0));
+        assert_eq!(valid["rule_count"], 1);
+        let run = document(cli(&dir, &["Lint.pbip", "--pack", file, "--json"], 1));
+        assert_eq!(run["findings"].as_array().unwrap().len(), 1);
+        assert_eq!(run["findings"][0]["owner"], "report");
+        assert_eq!(run["findings"][0]["rule_id"], "TEAM");
+    }
+    let rules = document(cli(&dir, &["rules", "--pack", "team.yaml", "--json"], 0));
+    assert_eq!(rules["rules"][0]["id"], "TEAM");
+    cli(
+        &dir,
+        &["validate", "--pack", "team.yaml", "--pack", "team.json"],
+        2,
+    );
+    dir.write(
+        "bad.json",
+        &json_pack
+            .to_string()
+            .replace("desktop_page_count", "unknown_field"),
+    );
+    let bad = cli(&dir, &["validate", "--pack", "bad.json"], 2);
+    let diagnostic = String::from_utf8(bad.stderr).unwrap();
+    assert!(
+        diagnostic.contains("bad.json")
+            && diagnostic.contains("unknown_field")
+            && diagnostic.contains("TEAM")
+    );
+}
+
+#[test]
+fn incomplete_coverage_precedes_the_findings_exit_code() {
+    let dir = project("lint-coverage");
+    dir.write(
+        "Lint.Report/definition/pages/Tip/visuals/Corrupt/visual.json",
+        "{",
+    );
+    let report = document(cli(&dir, &["Lint.pbip", "--strict", "--json"], 2));
+    assert_eq!(report["verdict"], "incomplete");
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule_id"] == PAGE)
+    );
+    assert!(
+        report["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["status"] == "incomplete")
+    );
+    let plain_text = cli(&dir, &["Lint.pbip", "--no-color", "--strict"], 2);
+    let text = String::from_utf8(plain_text.stdout).unwrap().to_lowercase();
+    assert!(text.contains("incomplete"), "{text}");
+}
+
+#[test]
+fn subcommand_options_require_explicit_destinations_and_conflicting_formats_fail() {
+    let dir = project("lint-args");
+    for args in [
+        vec!["ignore", DAX],
+        vec!["ignore", DAX, "--project", "--user"],
+        vec!["validate"],
+        vec!["rules", "--enabled", "--disabled"],
+        vec!["rules", "--severity", "critical"],
+        vec!["Lint.pbip", "--sarif", "--json"],
+        vec!["Lint.pbip", "--plain", "--json"],
+    ] {
+        cli(&dir, &args, 2);
+    }
+}
+
+#[test]
+fn rule_filters_use_effective_settings_and_preserve_severity_order_in_both_formats() {
+    let dir = project("lint-rule-filters");
+    const DUPLICATE: &str = "AVOID_DUPLICATE_MEASURES";
+    const CALC: &str = "CALCULATION_GROUPS_WITH_NO_CALCULATION_ITEMS";
+    dir.write(
+        "ripbi.toml",
+        &format!(
+            "[lint]\nprofile='minimal'\n\
+             [lint.rules.{DAX}]\nseverity='error'\n\
+             [lint.rules.{PAGE}]\nseverity='error'\n\
+             [lint.rules.{CALC}]\nseverity='warning'\n\
+             [lint.rules.{DUPLICATE}]\nenabled=true\nseverity='info'\n"
+        ),
+    );
+    let check = |filters: &[&str], expected: &[&str]| {
+        let mut args = vec!["rules", "Lint.pbip"];
+        args.extend_from_slice(filters);
+        let text = String::from_utf8(cli(&dir, &args, 0).stdout).unwrap();
+        let ids: Vec<_> = text
+            .lines()
+            .filter(|line| !line.starts_with(' '))
+            .filter_map(|line| line.split_once("  ").map(|(id, _)| id))
+            .collect();
+        assert_eq!(ids, expected, "{text}");
+        if expected.is_empty() {
+            assert!(text.contains("No rules match"), "{text}");
+        }
+
+        args.push("--json");
+        let catalog = document(cli(&dir, &args, 0));
+        assert_eq!(catalog["schema_version"], 1);
+        assert_eq!(catalog["profile"], "minimal");
+        let ids: Vec<_> = catalog["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, expected);
+    };
+    check(&["--enabled"], &[DAX, PAGE, CALC, DUPLICATE]);
+    check(
+        &[
+            "--enabled",
+            "--severity",
+            "error",
+            "--search",
+            "TOOLtip report.page",
+        ],
+        &[PAGE],
+    );
+    check(&["--enabled", "--severity", "warning"], &[CALC]);
+    check(&["--enabled", "--severity", "info"], &[DUPLICATE]);
+    check(
+        &["--enabled", "--search", "model.measure duplicate"],
+        &[DUPLICATE],
+    );
+    check(
+        &["--disabled", "--search", "unused custom visuals"],
+        &["REMOVE_UNUSED_CUSTOM_VISUALS"],
+    );
+    check(&["--disabled", "--search", "duplicate measure"], &[]);
+}
+
+#[test]
+fn revenue_opportunities_pbip_and_pbix_agree_on_the_one_visible_drillthrough_page() {
+    // This Microsoft sample has the same page definitions in both formats.
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+    let dir = TempDir::new("lint-revenue");
+    for extension in ["pbip", "pbix"] {
+        let path = samples.join(format!("Revenue Opportunities.{extension}"));
+        let doc = document(cli(
+            &dir,
+            &[path.to_str().unwrap(), "--json", "--no-user-config"],
+            1,
+        ));
+        let owners: Vec<_> = doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == PAGE)
+            .map(|f| f["owner"].as_str().unwrap())
+            .collect();
+        assert_eq!(owners, ["ReportSection9380eec50a2a0165bb4b"]);
+    }
+}
+
+#[test]
+fn profiles_select_the_pinned_catalogs_and_preserve_explicit_overrides() {
+    use std::collections::BTreeSet;
+    let dir = project("lint-profiles");
+    let selection = |profile: &str| {
+        let doc = document(cli(&dir, &["rules", "--profile", profile, "--json"], 0));
+        assert_eq!(doc["profile"], profile);
+        doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["enabled"] == true)
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let minimal = selection("minimal");
+    let essential = selection("essential");
+    let full = selection("full");
+    let default_catalog = document(cli(&dir, &["rules", "--json"], 0));
+    let essential_catalog = document(cli(&dir, &["rules", "--profile", "essential", "--json"], 0));
+    assert_eq!(default_catalog, essential_catalog);
+    let pinned: BTreeSet<_> = include_str!("fixtures/lint-bundled-ids.txt")
+        .lines()
+        .filter(|s| !s.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(minimal.len(), 3);
+    assert!(minimal.is_subset(&essential));
+    assert_eq!(essential.len(), 22);
+    let guide = include_str!("../docs/lint.md");
+    let rationale = guide
+        .split_once("### Why these rules are Essential\n")
+        .unwrap()
+        .1;
+    let documented: BTreeSet<_> = rationale
+        .lines()
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("| `")?.split_once("` |"))
+        .map(|(id, _)| id.to_owned())
+        .collect();
+    assert_eq!(essential, documented, "give each default rule a rationale");
+    assert!(essential.is_subset(&full) && essential.len() < full.len());
+    assert_eq!(full, pinned);
+    assert_eq!(full.len(), 83);
+    dir.write("personal/ripbi/lint.toml", "[lint]\nprofile='minimal'\n");
+    let personal = document(cli(&dir, &["rules", "--json"], 0));
+    assert_eq!(personal["profile"], "minimal");
+    dir.write(
+        "ripbi.toml",
+        "[lint]\nprofile='full'\n[lint.rules.HIDE_TOOLTIP_DRILLTROUGH_PAGES]\nenabled=false\n",
+    );
+    let configured = document(cli(&dir, &["rules", "--json"], 0));
+    assert_eq!(configured["profile"], "full");
+    let run = document(cli(
+        &dir,
+        &["Lint.pbip", "--profile", "minimal", "--json"],
+        0,
+    ));
+    validate_result(&run);
+    assert_eq!(run["profile"], "minimal");
+    assert_eq!(
+        run["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["enabled"] == true)
+            .count(),
+        2
+    );
+    assert!(
+        run["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["rule_id"] != PAGE)
+    );
+    let err = cli(&dir, &["rules", "--profile", "typo"], 2);
+    assert!(String::from_utf8_lossy(&err.stderr).contains("full"));
+}
+
+#[test]
+fn every_bundled_rule_can_be_expressed_in_the_published_pack_schema() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../docs/lint-rule-pack.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for rule in ripbi_core::lint::curated_rules() {
+        let id = rule.id.clone();
+        let data = json!({"version":1,"rules":[rule]});
+        assert!(
+            validator.is_valid(&data),
+            "pack schema rejects bundled rule {id}: {data}"
+        );
+    }
+}

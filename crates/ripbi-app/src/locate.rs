@@ -66,12 +66,26 @@ impl Locator {
     /// Records where the model object or report item `id` of `entry` lives;
     /// `report_index` names the report of a report-level object when known.
     pub fn object(&mut self, entry: &Entry, id: &ObjectId, report_index: Option<usize>) {
+        self.record_object(entry, id, report_index);
+    }
+
+    pub(crate) fn record_object(
+        &mut self,
+        entry: &Entry,
+        id: &ObjectId,
+        report_index: Option<usize>,
+    ) -> &Site {
         let site = match id {
-            ObjectId::Bookmark { report_index, .. } => self.report_site(Some(*report_index)),
-            ObjectId::ReportMeasure { .. } => self.report_site(report_index),
+            ObjectId::Bookmark { report_index, .. } => {
+                self.report_site(*report_index, &["report.json"])
+            }
+            ObjectId::ReportMeasure { .. } => self.report_site(
+                report_index.unwrap_or(0),
+                &["reportExtensions.json", "report.json"],
+            ),
             _ => self.model_site(id),
         };
-        self.sites.insert(entry.key(), site);
+        self.record(entry, site)
     }
 
     /// Records where a broken binding lives: its report, found by name.
@@ -81,18 +95,26 @@ impl Locator {
                 .iter()
                 .position(|path| NameKey::new(report_name(path)) == *name)
         });
-        let site = self.report_site(index);
-        self.sites.insert(entry.key(), site);
+        self.binding_at(entry, index.unwrap_or(0));
     }
 
-    pub(crate) fn line(&mut self, entry: &Entry, path: &Path, line: usize) {
-        self.sites.insert(
-            entry.key(),
+    pub(crate) fn binding_at(&mut self, entry: &Entry, report_index: usize) -> &Site {
+        let site = self.report_site(report_index, &["report.json"]);
+        self.record(entry, site)
+    }
+
+    pub(crate) fn line(&mut self, entry: &Entry, path: &Path, line: usize) -> &Site {
+        self.record(
+            entry,
             Site {
                 path: path.into(),
                 line: Some(line),
             },
-        );
+        )
+    }
+
+    fn record(&mut self, entry: &Entry, site: Site) -> &Site {
+        self.sites.entry(entry.key()).insert_entry(site).into_mut()
     }
 
     fn model_site(&self, id: &ObjectId) -> Site {
@@ -121,19 +143,17 @@ impl Locator {
         }
     }
 
-    /// A report as a file: the archive itself, or a PBIR folder's
-    /// `report.json`. An unknown report falls back to the first one.
-    fn report_site(&self, index: Option<usize>) -> Site {
-        let Some(report) = self.reports.get(index.unwrap_or(0)) else {
+    /// Use the authored definition for a PBIR folder or the input file itself
+    /// for a packaged report.
+    fn report_site(&self, index: usize, filenames: &[&str]) -> Site {
+        let Some(report) = self.reports.get(index) else {
             return self.model_file();
         };
-        let path = [
-            report.join("definition").join("report.json"),
-            report.join("report.json"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| report.clone());
+        let path = filenames
+            .iter()
+            .flat_map(|name| [report.join("definition").join(name), report.join(name)])
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| report.clone());
         Site { path, line: None }
     }
 

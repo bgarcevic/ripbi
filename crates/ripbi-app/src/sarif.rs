@@ -391,7 +391,7 @@ impl<'a> Context<'a> {
         };
         append_size(&mut message, finding);
         append_used_by(&mut message, finding);
-        self.issue(&entry, finding.kind, message, &finding.id)
+        self.issue(&entry, finding.kind, message, &finding.id, None)
     }
 
     fn auto_date_time(&self, row: &'a AutoDateTimeRow) -> io::Result<Issue<'a>> {
@@ -410,7 +410,7 @@ impl<'a> Context<'a> {
         if let Some(finding) = &row.finding {
             append_size(&mut message, finding);
         }
-        self.issue(&entry, "auto_date_time", message, &row.id)
+        self.issue(&entry, "auto_date_time", message, &row.id, None)
     }
 
     fn broken(&self, binding: &'a BrokenOut) -> io::Result<Issue<'a>> {
@@ -421,7 +421,13 @@ impl<'a> Context<'a> {
             crate::output::reason_phrase(binding),
             binding.location
         );
-        self.issue(&entry, "broken_visual", message, &binding.target)
+        self.issue(
+            &entry,
+            "broken_visual",
+            message,
+            &binding.target,
+            binding.source.as_ref(),
+        )
     }
 
     fn artifact(&self, artifact: &'a BrokenArtifactOut) -> io::Result<Issue<'a>> {
@@ -437,7 +443,13 @@ impl<'a> Context<'a> {
             artifact.id,
             artifact.unresolved_references.join(", ")
         );
-        self.issue(&entry, "broken_artifact", message, &artifact.id)
+        self.issue(
+            &entry,
+            "broken_artifact",
+            message,
+            &artifact.id,
+            artifact.source.as_ref(),
+        )
     }
 
     fn issue(
@@ -446,12 +458,13 @@ impl<'a> Context<'a> {
         kind: &str,
         message: String,
         name: &'a str,
+        source: Option<&'a Site>,
     ) -> io::Result<Issue<'a>> {
         Ok(Issue {
             rule: rule_index(kind)?,
             message,
             name,
-            site: self.locator.site(entry),
+            site: source.or_else(|| self.locator.site(entry)),
             fingerprint: fingerprint(entry),
             existing: self.existing,
         })
@@ -553,7 +566,7 @@ fn fingerprint(entry: &Entry) -> String {
 
 /// `path` relative to `cwd` as a URI reference with `/` separators, when it
 /// lies beneath `cwd`.
-fn relative_uri(path: &Path, cwd: &Path) -> Option<String> {
+pub(crate) fn relative_uri(path: &Path, cwd: &Path) -> Option<String> {
     let segments: Vec<String> = relative_segments(path, cwd)?
         .iter()
         .map(|segment| encode(segment))
@@ -574,7 +587,7 @@ pub(crate) fn relative_segments(path: &Path, cwd: &Path) -> Option<Vec<String>> 
 }
 
 /// A `file://` URI for a path outside the working directory.
-fn absolute_uri(path: &Path, cwd: &Path) -> String {
+pub(crate) fn absolute_uri(path: &Path, cwd: &Path) -> String {
     let absolute = normalize(&cwd.join(path));
     let text = absolute.to_string_lossy().replace('\\', "/");
     let text = text.strip_prefix("//?/").unwrap_or(&text);
