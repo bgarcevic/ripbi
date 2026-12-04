@@ -2,6 +2,8 @@
 
 `ripbi lint --json` writes one UTF-8 document with `schema_version: 1`. The [result schema](lint-result.schema.json) defines the fields and their types. The [lint guide](lint.md#automation) describes severity thresholds and exit codes.
 
+The [model-cleanup golden](../tests/fixtures/lint-cleanup/findings.json) shows the findings for a model with a storage sidecar and one suppressed variable.
+
 Each entry in `findings` identifies the rule, artifact, owner, display label, remediation and source location. Findings are sorted by artifact, rule ID and owner. Suppressed findings are included with `--show-suppressed`. The total suppressed count includes hidden rows. For unused DAX variables, the label includes their names. A removal candidate can include a measured estimate:
 
 ```json
