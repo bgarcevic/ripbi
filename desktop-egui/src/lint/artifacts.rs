@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use ripbi_app::lint::LintOutcome;
 
-use super::artifact_name;
+use super::{artifact_name, display_path};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -76,7 +76,7 @@ pub(super) fn picker(ui: &mut egui::Ui, result: &LintOutcome, filter: &mut Artif
     let label = |kind: Kind, path: &Path| {
         let name = artifact_name(path);
         if kind == Kind::Report && names.get(name).is_some_and(|count| *count > 1) {
-            format!("{} · {}", kind.label(), path.display())
+            format!("{} · {}", kind.label(), display_path(path))
         } else {
             format!("{} · {name}", kind.label())
         }
@@ -157,7 +157,7 @@ pub(super) fn picker(ui: &mut egui::Ui, result: &LintOutcome, filter: &mut Artif
                     let checkbox = ui
                         .push_id((kind.label(), path), |ui| ui.checkbox(&mut selected, name))
                         .inner;
-                    if checkbox.on_hover_text(path.display().to_string()).changed() {
+                    if checkbox.on_hover_text(display_path(path)).changed() {
                         filter.set(kind, path, selected);
                         changed = true;
                     }

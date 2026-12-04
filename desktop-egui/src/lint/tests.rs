@@ -505,7 +505,11 @@ fn lint_sidebar_disables_analysis_for_a_model_without_reports() {
 fn findings_show_readable_names_and_reveal_exact_evidence_on_demand() {
     let dir = tempfile::tempdir().unwrap();
     let report = thin_report(dir.path());
-    let source = report.join("definition/pages/Tip/page.json");
+    let source = report
+        .join("definition")
+        .join("pages")
+        .join("Tip")
+        .join("page.json");
     let mut harness = run_from_setup(report, None);
     let id = "HIDE_TOOLTIP_DRILLTROUGH_PAGES";
     let title = &harness
@@ -539,7 +543,11 @@ fn findings_show_readable_names_and_reveal_exact_evidence_on_demand() {
 #[test]
 fn essential_displays_duplicate_expressions_in_one_rule_card_under_the_semantic_model() {
     let dir = tempfile::tempdir().unwrap();
-    let tables = dir.path().join("Sales.SemanticModel/definition/tables");
+    let tables = dir
+        .path()
+        .join("Sales.SemanticModel")
+        .join("definition")
+        .join("tables");
     fs::create_dir_all(&tables).unwrap();
     fs::write(
         tables.join("../model.tmdl"),

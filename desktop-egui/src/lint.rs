@@ -393,7 +393,7 @@ fn findings(
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(artifact_name(path)).size(18.0).strong())
-                .on_hover_text(path.display().to_string());
+                .on_hover_text(display_path(path));
             ui.weak(kind);
         });
         for group in artifact.chunk_by(|a, b| a.1.rule_id == b.1.rule_id) {
@@ -476,7 +476,7 @@ fn duplicate_evidence(
         ui.horizontal_wrapped(|ui| {
             ui.strong(&member.owner);
             ui.weak(format!("in {}", crate::file_name(&member.artifact)))
-                .on_hover_text(member.artifact.display().to_string());
+                .on_hover_text(display_path(&member.artifact));
             if finding.is_none_or(|f| !f.suppressions.is_empty()) {
                 ui.weak("Suppressed");
             }
@@ -530,6 +530,16 @@ fn finding_owner(ui: &mut egui::Ui, finding: &Finding, scope: &str) {
     });
 }
 
+/// Configuration paths often use forward slashes even on Windows.
+fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        text.replace('/', r"\")
+    } else {
+        text
+    }
+}
+
 /// The item name is enough for the overview. Exact paths live in each finding.
 fn artifact_name(path: &Path) -> &str {
     let item = if path.ends_with("definition") {
@@ -579,10 +589,10 @@ fn finding_details(ui: &mut egui::Ui, finding: &Finding) {
             ui.monospace(&finding.owner);
             ui.end_row();
             ui.label("Artifact");
-            ui.label(finding.artifact.display().to_string());
+            ui.label(display_path(&finding.artifact));
             ui.end_row();
             ui.label("Source file");
-            ui.label(finding.location.path.display().to_string());
+            ui.label(display_path(&finding.location.path));
             ui.end_row();
             if let Some(line) = finding.location.line {
                 ui.label("Line");
@@ -876,7 +886,7 @@ fn coverage(ui: &mut egui::Ui, result: &LintOutcome, filter: &ArtifactFilter) {
     for row in rows {
         ui.label(format!(
             "{} ({}) · {} · {:?} · {} checked · {} unknown",
-            row.artifact.display(),
+            display_path(&row.artifact),
             row.artifact_kind,
             row.rule_id,
             row.status,
