@@ -164,7 +164,7 @@ fn sarif_preserves_annotation_and_external_suppressions() {
 
 #[test]
 fn documented_pack_loads_and_report_budget_respects_the_boundary() {
-    let guide = include_str!("../../../ripbi-cli/docs/lint.md");
+    let guide = include_str!("../../../ripbi-cli/docs/lint.md").replace("\r\n", "\n");
     let yaml = guide
         .split_once("```yaml\n")
         .unwrap()
