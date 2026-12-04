@@ -14,6 +14,7 @@ pub(super) enum Field {
     Expression,
     ItemCount,
     NoInternalReferences,
+    HiddenWithoutInternalReferences,
     DesktopPageCount,
     Height,
     VisibleVisualCount,
@@ -49,7 +50,9 @@ impl Field {
             Self::Object(_) => scope == Scope::Object,
             Self::Semantic(field) => field.available_in(scope),
             Self::Name => true,
-            Self::NoInternalReferences => scope == Scope::GraphObject,
+            Self::NoInternalReferences | Self::HiddenWithoutInternalReferences => {
+                scope == Scope::GraphObject
+            }
             Self::Hidden => matches!(
                 scope,
                 Scope::Column
@@ -80,7 +83,9 @@ impl Field {
     fn scalar_type(self) -> ScalarType {
         match self {
             Self::DaxCheck(_) | Self::Column(_) => ScalarType::Boolean,
-            Self::Object(_) | Self::NoInternalReferences => ScalarType::Boolean,
+            Self::Object(_)
+            | Self::NoInternalReferences
+            | Self::HiddenWithoutInternalReferences => ScalarType::Boolean,
             Self::Semantic(field) => field.scalar_type(),
             Self::Hidden
             | Self::Used

@@ -214,7 +214,7 @@ pub(super) fn tom_kind<'a>(
     }
 }
 
-fn object_hidden(obj: &BpaObject) -> Option<bool> {
+pub(super) fn object_hidden(obj: &BpaObject) -> Option<bool> {
     if obj.properties.get("isHidden").is_none() {
         Some(false)
     } else {

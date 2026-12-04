@@ -266,7 +266,7 @@ fn unsupported_var_syntax_marks_only_that_owner_unknown() {
 fn an_unreadable_expression_cannot_establish_the_absence_of_consumers() {
     let model = read(
         json!([{"name":"Sales", "measures":[
-            measure("Base", "1"), measure("UsesBase", "[Base]"),
+            measure("Base", "1"), {"name":"Hidden", "isHidden":true,"expression":"1"}, measure("UsesBase", "[Base]"),
             {"name":"Opaque", "expression":42}
         ]}]),
         json!([]),
@@ -275,4 +275,49 @@ fn an_unreadable_expression_cannot_establish_the_absence_of_consumers() {
     assert_eq!(out.status, lint::CoverageStatus::Incomplete);
     assert!(out.unknown > 0);
     assert!(out.findings.is_empty());
+}
+
+#[test]
+fn hidden_cleanup_follows_incoming_uses_and_table_visibility() {
+    let model = read(
+        json!([
+            {"name":"Public","measures":[
+                measure("Display","[In use]"),
+                {"name":"Hidden leaf","expression":"[Display]","isHidden":true},
+                measure("Visible leaf","1")
+            ]},
+            {"name":"Helper","isHidden":true,"measures":[
+                measure("In use","1"),measure("Draft","1")
+            ]},
+            {"name":"Retired","isHidden":true,"columns":[{"name":"Code","sourceColumn":"Code"}],
+             "partitions":[{"name":"Load","source":{"type":"m","expression":"#table({}, {})"}}]},
+            {"name":"Kept","isHidden":true,"measures":[{"name":"External","expression":"1",
+             "annotations":[{"name":"ripbi_keep","value":"Excel"}]}]}
+        ]),
+        json!([]),
+    );
+    let mut found = owners("RIPBI_MODEL_INTERNAL_ORPHAN", &model);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "'Helper'[Draft]",
+            "'Public'[Hidden leaf]",
+            "'Retired'[Code]",
+            "table 'Retired'"
+        ]
+    );
+}
+
+#[test]
+fn unreadable_visibility_is_incomplete_for_otherwise_unreferenced_objects() {
+    let model = read(
+        json!([{"name":"T","isHidden":false,"columns":[
+            {"name":"Unknown","sourceColumn":"Unknown","isHidden":"invalid"}
+        ]}]),
+        json!([]),
+    );
+    let evaluation = evaluate("RIPBI_MODEL_INTERNAL_ORPHAN", &model);
+    assert_eq!(evaluation.unknown, 1);
+    assert!(evaluation.findings.is_empty());
 }

@@ -22,21 +22,6 @@
     "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
     "severity": "info",
     "artifact": "model.bim",
-    "owner": "'Sales'[Computed]",
-    "label": "'Sales'[Computed]",
-    "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
-    "location": {
-      "path": "model.bim",
-      "line": null,
-      "pointer": "/model/tables/0/columns/4",
-      "member": null
-    },
-    "suppressions": []
-  },
-  {
-    "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
-    "severity": "info",
-    "artifact": "model.bim",
     "owner": "'Sales'[Draft]",
     "label": "'Sales'[Draft]",
     "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
@@ -44,36 +29,6 @@
       "path": "model.bim",
       "line": null,
       "pointer": "/model/tables/0/measures/2",
-      "member": null
-    },
-    "suppressions": []
-  },
-  {
-    "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
-    "severity": "info",
-    "artifact": "model.bim",
-    "owner": "'Sales'[Total]",
-    "label": "'Sales'[Total]",
-    "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
-    "location": {
-      "path": "model.bim",
-      "line": null,
-      "pointer": "/model/tables/0/measures/1",
-      "member": null
-    },
-    "suppressions": []
-  },
-  {
-    "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
-    "severity": "info",
-    "artifact": "model.bim",
-    "owner": "calculation item 'Time'[Current]",
-    "label": "calculation item 'Time'[Current]",
-    "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
-    "location": {
-      "path": "model.bim",
-      "line": null,
-      "pointer": "/model/tables/3/calculationGroup/calculationItems/0",
       "member": null
     },
     "suppressions": []

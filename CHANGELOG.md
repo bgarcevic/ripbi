@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Import Tabular Editor `BPARules.json` files through `ripbi lint --bpa-rules`
   or **Lint → Rules → Add rule pack…**. Both clients report unsupported expressions
   and honor existing BPA ignore annotations.
-- Full also checks for unused DAX variables and objects with no model-internal
-  references. Removal candidates show measured storage when available.
+- Full also checks for unused DAX variables and hidden tables, columns and
+  measures with no model-internal consumers. Removal candidates show measured storage when available.
 
 ### Changed
 

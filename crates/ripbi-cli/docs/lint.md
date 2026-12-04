@@ -114,7 +114,7 @@ ripbi lint Finance.pbip --enable-rule RIPBI_MODEL_INTERNAL_ORPHAN --stats-from F
 ```
 
 - **Unused DAX variable** names unused declarations in measures, calculated columns, calculated tables and calculation items. It follows nested `VAR`/`RETURN` scopes. Comments, string literals and bracketed field names cannot use a variable. Expressions with unsupported variable syntax appear under incomplete coverage.
-- **No reference within the semantic model** identifies an object with no incoming model reference, including DAX, relationships, security filters, hierarchy levels, sort columns and Power Query references. A role or a deliberately kept object is exempt. External reports and Excel clients may still use the object. Supply reports to `ripbi scan --report <path>` to check observed usage before removing it. This informational rule falls below the usual warning threshold.
+- **Hidden object with no references within the semantic model** checks hidden columns, measures and tables. A column or measure inherits its table’s hidden status. An incoming use in DAX, relationships, security, hierarchies, sorting or Power Query protects the target. For example, a hidden measure used by a visible KPI is exempt. A hidden measure that only calls other measures can still be a candidate. A hidden table is a candidate only if it and its members have no recorded uses or keep annotations. Merely declaring a column or partition is routine table structure. External reports and Excel clients may still use the object. Supply reports to `ripbi scan --report <path>` to check observed usage before removing it. This informational rule falls below the usual warning threshold.
 
 For removal candidates, CLI and desktop show the object's measured storage when available. Lint reads embedded statistics and accepts the same `--stats-from` sources and project setting as scan. A lower bound means the catalog lists only part of the storage. In-memory measurements come from VPAX. Different rules may identify the same bytes. Editing a DAX variable has no estimated storage saving.
 
@@ -161,7 +161,7 @@ Each native ripbi `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule 
 | --- | --- |
 | `model.column` | `name`, `hidden` and the [column checks in the rule schema](lint-rule-pack.schema.json#/$defs/model_column), including `floating_point`, `missing_source_column` and `visible_foreign_key` |
 | `model` | `name`, `marked_date_table`, `calculated_column_count`, `excessive_complex_relationships`, `direct_query_without_aggregations` |
-| `model.graph_object` | `name`, `no_internal_references` |
+| `model.graph_object` | `name`, `no_internal_references` for direct graph checks, `hidden_without_internal_references` for the hidden-object cleanup check |
 | `model.object` | `name` and cross-object naming and description checks, such as `missing_description` and `name_has_outer_spaces` |
 | `model.table` | `name`, `hidden`, `relationship_count` and the table checks listed in the schema |
 | `model.relationship` | `name`, `cross_filter`, `from_cardinality`, `to_cardinality`, `invalid_rows` and relationship checks |

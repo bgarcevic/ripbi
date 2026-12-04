@@ -289,6 +289,22 @@ impl DependencyGraph {
         })
     }
 
+    /// Incoming model uses other than declaring a member or loading its own partition.
+    pub(crate) fn has_non_ownership_reference(&self, id: &ObjectId) -> bool {
+        self.nodes.get(id).is_some_and(|&index| {
+            self.graph
+                .edges_directed(index, Direction::Incoming)
+                .any(|edge| {
+                    !matches!(
+                        edge.weight(),
+                        Provenance::Structural {
+                            role: StructuralEdge::TableMember | StructuralEdge::TablePartition
+                        }
+                    )
+                })
+        })
+    }
+
     /// The objects that use `id`, with what kind of use each edge records —
     /// the query the `ripbi deps` view is built on. Report bindings are not
     /// object-to-object edges; they are answered by

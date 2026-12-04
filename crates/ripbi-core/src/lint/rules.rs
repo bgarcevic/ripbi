@@ -372,10 +372,10 @@ pub fn curated_rules() -> Vec<Rule> {
         ),
         (
             "RIPBI_MODEL_INTERNAL_ORPHAN",
-            "No reference within the semantic model",
+            "Hidden object with no references within the semantic model",
             Scope::GraphObject,
             Severity::Info,
-            Predicate::boolean(super::Field::NoInternalReferences, true),
+            Predicate::boolean(super::Field::HiddenWithoutInternalReferences, true),
             "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
             "ripbi",
         ),

@@ -182,7 +182,7 @@
             {"properties": {"field": {"enum": ["name"]}}}
           ]
         },
-        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["no_internal_references"]}}}]}
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["no_internal_references", "hidden_without_internal_references"]}}}]}
       ]
     },
     "dax_object": {
