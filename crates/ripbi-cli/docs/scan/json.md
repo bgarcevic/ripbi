@@ -237,6 +237,7 @@ and later releases can add fields.
   `Odbc.Query`; SQL text is not analyzed), `not_analyzed` (an Excel workbook input
   ripbi cannot read statically: a CUBE formula argument computed at run time, a
   connection that does not query an OLAP model, or the workbook's own Data Model),
+  `unknown_dax_row_source` (a DAX iterator reads a field whose row source could not be established),
   `incomplete_report_set` (the model was
   fetched by `ripbi fetch` and its `.ripbi/source.json` lists downstream reports that
   could not be downloaded; see [fetch](../fetch.md)), and — when reports are discovered by walking search folders —

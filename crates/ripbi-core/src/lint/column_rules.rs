@@ -263,6 +263,8 @@ fn endpoints(t: &Table, c: &Column, r: &Relationship) -> (bool, bool) {
 #[derive(Default)]
 struct DaxUses {
     referenced: HashSet<ObjectId>,
+    uncertain: HashSet<ObjectId>,
+    unknown_row: Option<String>,
     aggregated: HashSet<ObjectId>,
     unreadable_expression: bool,
 }
@@ -277,7 +279,21 @@ impl DaxUses {
         for expression in db.dax_expressions() {
             for binding in dax::bind_expression(db, &index, &expression) {
                 if matches!(binding.raw(), RawRef::Field { .. }) {
-                    uses.referenced.extend(binding.targets().iter().cloned());
+                    if let dax::Binding::UnknownRow {
+                        candidates,
+                        raw: RawRef::Field { name, .. },
+                    } = binding
+                    {
+                        uses.unknown_row.get_or_insert_with(|| {
+                            format!(
+                                "Row source of [{name}] in {} could not be determined.",
+                                expression.owner.to_object_id()
+                            )
+                        });
+                        uses.uncertain.extend(candidates);
+                    } else {
+                        uses.referenced.extend(binding.targets().iter().cloned());
+                    }
                 }
             }
             if expression.kind != DaxExpressionKind::Measure {
@@ -643,7 +659,7 @@ impl Inputs<'_> {
         all([
             self.hidden(),
             self.protected().map(|protected| !protected),
-            (!uses.unreadable_expression).then_some(true),
+            (!uses.unreadable_expression && !uses.uncertain.contains(&id)).then_some(true),
         ])
     }
 }
@@ -691,6 +707,14 @@ pub(super) fn evaluate(rule: &Rule, db: &TabularDatabase) -> Evaluation {
                 )
             });
         }
+    }
+    if rule
+        .when
+        .uses_field(Field::Column(ColumnField::UnusedHiddenColumn))
+        && let Some(reason) = dax.get_or_init(|| DaxUses::read(db)).unknown_row.as_ref()
+    {
+        result.status = CoverageStatus::Incomplete;
+        result.reason = Some(reason.clone());
     }
     result
 }

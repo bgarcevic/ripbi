@@ -41,8 +41,12 @@ Calculation items, their format strings and calculation-group selection expressi
 have no implicit column table. Analysis Services rejected `MAX([Ordinal])` in a
 calculation item and recorded a column dependency for `MAX('Time Intelligence'[Ordinal])`.
 A bare measure can still resolve model-wide. Inside a supported iterator over a
-named table, a bare column can resolve against that table. The binder does not
-infer a row table from variables or computed table arguments.
+named table, a bare column can resolve against that table. The binder follows lexical `VAR` bindings, grouped expressions, and the input
+of row-preserving operations such as `FILTER`, `CALCULATETABLE`, and `TOPN`.
+A projected alias reads its inputs at its declaration. When the source remains
+ambiguous, scan records `unknown_dax_row_source` with the field and owner. Possible
+dependencies participate in reachability and carry separate provenance. Hidden-object
+cleanup reports incomplete coverage for the affected candidates.
 
 A `primary()` helper exists for diagnostics and display, where a single answer is needed.
 The graph layer must not use it — it drops a candidate by design.

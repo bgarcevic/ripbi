@@ -1,6 +1,8 @@
 //! Parse expression boundaries and bind bare names to lexical VAR declarations.
 //! Operators all have the same precedence here: their grouping cannot change
 //! name resolution. Argument, constructor and VAR/RETURN boundaries can.
+use std::{collections::HashMap, ops::Range};
+
 use super::{Token, TokenKind as K, tokenize, tokens_structural_error};
 
 /// Unreferenced declarations in source order. Unsupported syntax has no verdict.
@@ -16,12 +18,7 @@ pub(crate) fn unused_variables(source: &str) -> Option<Vec<&str>> {
         return None;
     }
     tokens.retain(|t| t.kind != K::Comment);
-    let mut parser = Parser {
-        tokens: &tokens,
-        pos: 0,
-        declarations: Vec::new(),
-        visible: Vec::new(),
-    };
+    let mut parser = Parser::new(&tokens);
     parser.expression(0)?;
     (parser.current()?.kind == K::Eof).then(|| {
         parser
@@ -32,14 +29,40 @@ pub(crate) fn unused_variables(source: &str) -> Option<Vec<&str>> {
     })
 }
 
+/// Initializer of each lexically bound variable use, plus the result of each
+/// VAR/RETURN block. Indices refer to the comment-free token stream.
+pub(super) fn sources(tokens: &[Token<'_>]) -> HashMap<usize, Range<usize>> {
+    if !tokens.iter().any(|t| t.text.eq_ignore_ascii_case("VAR")) {
+        return HashMap::new();
+    }
+    let mut parser = Parser::new(tokens);
+    if parser.expression(0).is_some() && parser.current().is_some_and(|t| t.kind == K::Eof) {
+        parser.sources
+    } else {
+        HashMap::new()
+    }
+}
+
 struct Parser<'t, 's> {
     tokens: &'t [Token<'s>],
     pos: usize,
     declarations: Vec<(&'s str, bool)>,
     visible: Vec<usize>,
+    initializers: Vec<Range<usize>>,
+    sources: HashMap<usize, Range<usize>>,
 }
 
-impl<'s> Parser<'_, 's> {
+impl<'t, 's> Parser<'t, 's> {
+    fn new(tokens: &'t [Token<'s>]) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            declarations: Vec::new(),
+            visible: Vec::new(),
+            initializers: Vec::new(),
+            sources: HashMap::new(),
+        }
+    }
     fn current(&self) -> Option<&Token<'s>> {
         self.tokens.get(self.pos)
     }
@@ -85,6 +108,7 @@ impl<'s> Parser<'_, 's> {
         if self.keyword("RETURN") {
             return None;
         }
+        let position = self.pos;
         let token = *self.current()?;
         self.pos += 1;
         match token.kind {
@@ -104,6 +128,7 @@ impl<'s> Parser<'_, 's> {
                         .find(|&&id| self.declarations[id].0.eq_ignore_ascii_case(token.text))
                 {
                     self.declarations[id].1 = true;
+                    self.sources.insert(position, self.initializers[id].clone());
                 }
                 Some(())
             }
@@ -130,6 +155,7 @@ impl<'s> Parser<'_, 's> {
         Some(())
     }
     fn block(&mut self, depth: usize) -> Option<()> {
+        let block = self.pos;
         let start = self.visible.len();
         while self.keyword("VAR") {
             self.pos += 1;
@@ -155,14 +181,18 @@ impl<'s> Parser<'_, 's> {
             self.pos += 1;
             let id = self.declarations.len();
             self.declarations.push((name, false));
+            self.initializers.push(self.pos..self.pos);
             self.expression(depth)?;
+            self.initializers[id].end = self.pos;
             self.visible.push(id);
         }
         if !self.keyword("RETURN") {
             return None;
         }
         self.pos += 1;
+        let result = self.pos;
         self.expression(depth)?;
+        self.sources.insert(block, result..self.pos);
         self.visible.truncate(start);
         Some(())
     }

@@ -63,6 +63,18 @@ pub enum Binding<'a> {
         /// The objects the reference keeps alive.
         targets: Vec<ObjectId>,
     },
+    /// A computed row field whose declaration already records its inputs.
+    Local {
+        /// The reference as authored.
+        raw: RawRef<'a>,
+    },
+    /// The source of an iterator row could not be determined statically.
+    UnknownRow {
+        /// The unqualified reference in the iterator.
+        raw: RawRef<'a>,
+        /// Possible targets, retained conservatively for reachability.
+        candidates: Vec<ObjectId>,
+    },
     /// The reference matched nothing — a stale expression, a typo, a renamed
     /// object, or a built-in function. Never an error: the graph layer decides
     /// what an unresolvable reference means (typically: ignore).
@@ -77,7 +89,10 @@ impl<'a> Binding<'a> {
     #[must_use]
     pub fn raw(&self) -> &RawRef<'a> {
         match self {
-            Self::Bound { raw, .. } | Self::Unresolved { raw } => raw,
+            Self::Bound { raw, .. }
+            | Self::Unresolved { raw }
+            | Self::Local { raw }
+            | Self::UnknownRow { raw, .. } => raw,
         }
     }
 
@@ -86,7 +101,8 @@ impl<'a> Binding<'a> {
     pub fn targets(&self) -> &[ObjectId] {
         match self {
             Binding::Bound { targets, .. } => targets,
-            Binding::Unresolved { .. } => &[],
+            Binding::Local { .. } | Binding::Unresolved { .. } => &[],
+            Binding::UnknownRow { candidates, .. } => candidates,
         }
     }
 

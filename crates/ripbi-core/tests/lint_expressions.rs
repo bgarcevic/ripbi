@@ -326,6 +326,66 @@ fn unreadable_visibility_is_incomplete_for_otherwise_unreferenced_objects() {
 #[case::bare("Bare Ordinal", "MAX([Ordinal])", false)]
 #[case::qualified("Qualified Ordinal", "MAX('Time Intelligence'[Ordinal])", true)]
 #[case::row_context("Iterator", "MAXX('Time Intelligence', [Ordinal])", true)]
+#[case::filtered(
+    "Filtered",
+    "MAXX(FILTER('Time Intelligence', TRUE()), [Ordinal])",
+    true
+)]
+#[case::variable(
+    "Variable",
+    "VAR RowsToCheck = FILTER('Time Intelligence', TRUE()) VAR AliasRows = RowsToCheck RETURN MAXX(AliasRows, [Ordinal])",
+    true
+)]
+#[case::top(
+    "Top",
+    "MAXX(TOPN(1, 'Time Intelligence', [Ordinal], DESC), [Ordinal])",
+    true
+)]
+#[case::calculate(
+    "Calculate",
+    "MAXX(CALCULATETABLE(VALUES('Time Intelligence'[Ordinal])), [Ordinal])",
+    true
+)]
+#[case::addcolumns(
+    "Extended",
+    "MAXX(ADDCOLUMNS('Time Intelligence', \"Spare\", 7), [Ordinal])",
+    true
+)]
+#[case::except(
+    "Except",
+    "MAXX(EXCEPT('Time Intelligence', 'Time Intelligence'), [Ordinal])",
+    true
+)]
+#[case::lexical_block(
+    "Nested VAR",
+    "MAXX((VAR RowsToCheck = 'Time Intelligence' RETURN RowsToCheck), [Ordinal])",
+    true
+)]
+#[case::sample(
+    "Sample",
+    "MAXX(SAMPLE(1, 'Time Intelligence', [Ordinal], ASC), [Ordinal])",
+    true
+)]
+#[case::crossjoin(
+    "Join",
+    "MAXX(CROSSJOIN('Time Intelligence', ROW(\"Other\", 1)), [Ordinal])",
+    true
+)]
+#[case::intersection(
+    "Intersection",
+    "MAXX(INTERSECT('Time Intelligence', 'Time Intelligence'), [Ordinal])",
+    true
+)]
+#[case::group(
+    "Current group",
+    r#"MAXX(GROUPBY('Time Intelligence', "Score", MAXX(CURRENTGROUP(), [Ordinal])), [Score])"#,
+    true
+)]
+#[case::same_schema_union(
+    "Union",
+    "VAR R = FILTER('Time Intelligence', TRUE()) RETURN MAXX(UNION(R, 'Time Intelligence'), [Ordinal])",
+    true
+)]
 fn calculation_item_binding_agrees_across_breakage_dax_edges_and_cleanup(
     #[case] name: &str,
     #[case] maximum: &str,
@@ -359,6 +419,7 @@ fn calculation_item_binding_agrees_across_breakage_dax_edges_and_cleanup(
             .any(|(id, edge)| id == &column && matches!(edge, Provenance::Dax { .. })),
         binds_column
     );
+    assert!(graph.unknown_row_sources().is_empty());
     let broken = graph.broken_artifacts();
     if binds_column {
         assert!(broken.is_empty());
@@ -405,4 +466,86 @@ fn calculation_item_iterators_restore_scope_and_bare_measures_still_bind() {
         .collect();
     assert!(targets.iter().any(|id| id == "'Metrics'[Threshold]"));
     assert!(targets.iter().any(|id| id == "'Source'[Weight]"));
+}
+
+#[test]
+fn unknown_row_sources_are_incomplete_without_fabricating_a_dependency_or_breakage() {
+    use ripbi_core::{DependencyGraph, Provenance};
+    let model = read(
+        json!([{"name":"Time Intelligence","columns":[
+            {"name":"Ordinal","dataType":"int64","sourceColumn":"Ordinal","isHidden":true}
+        ],"calculationGroup":{"calculationItems":[{"name":"Union probe",
+            "expression":r#"MAXX(UNION(ROW("Ordinal",41), ROW("Ordinal",91)), [Ordinal])"#}]}},{"name":"Independent","columns":[{"name":"Unrelated","sourceColumn":"Unrelated","dataType":"int64","isHidden":true}]}]),
+        json!([]),
+    );
+    let graph = DependencyGraph::build(&model, &[]);
+    assert!(graph.broken_artifacts().is_empty());
+    let [source] = graph.unknown_row_sources() else {
+        panic!("expected exactly one coverage gap")
+    };
+    assert_eq!(source.field, "[Ordinal]");
+    assert_eq!(source.candidates.len(), 1);
+    assert_eq!(
+        source.candidates[0].to_string(),
+        "'Time Intelligence'[Ordinal]"
+    );
+    assert_eq!(
+        graph
+            .producers_of(&source.owner)
+            .into_iter()
+            .filter(|(id, _)| id == &source.candidates[0])
+            .collect::<Vec<_>>(),
+        [(source.candidates[0].clone(), Provenance::PossibleRowColumn)]
+    );
+    for rule in ["UNNECESSARY_COLUMNS", "RIPBI_MODEL_INTERNAL_ORPHAN"] {
+        let result = evaluate(rule, &model);
+        assert_eq!(result.status, lint::CoverageStatus::Incomplete);
+        assert!(result.reason.unwrap().contains("[Ordinal]"));
+        assert_eq!(owners(rule, &model), ["'Independent'[Unrelated]"]);
+    }
+}
+
+#[test]
+fn aliased_fields_and_shadowed_variables_keep_only_their_lexically_bound_columns() {
+    use ripbi_core::DependencyGraph;
+    let model = read(
+        json!([
+            {"name":"A","columns":[{"name":"Weight","isHidden":true},{"name":"Alias","isHidden":true}]},
+            {"name":"B","columns":[{"name":"Weight","isHidden":true},{"name":"Alias","isHidden":true}]},
+            {"name":"CG","calculationGroup":{"calculationItems":[{
+                "name":"Result","expression":r#"VAR R = A RETURN MAXX(SELECTCOLUMNS(R, "Alias", [Weight]), [Alias]) + (VAR R = B RETURN MAXX(R,[Weight]))"#
+            }]}}
+        ]),
+        json!([]),
+    );
+    let graph = DependencyGraph::build(&model, &[]);
+    assert!(graph.broken_artifacts().is_empty());
+    assert!(graph.unknown_row_sources().is_empty());
+    assert_eq!(
+        owners("UNNECESSARY_COLUMNS", &model),
+        ["'A'[Alias]", "'B'[Alias]"]
+    );
+}
+
+#[test]
+fn positional_union_preserves_possible_inputs_even_when_their_names_differ() {
+    let model = read(
+        json!([
+            {"name":"First","columns":[{"name":"Weight","isHidden":true}]},
+            {"name":"Second","columns":[{"name":"OtherName","isHidden":true}]},
+            {"name":"CG","calculationGroup":{"calculationItems":[{
+                "name":"Result","expression":"VAR DifferentNames = Second RETURN MAXX(UNION(First, DifferentNames), [Weight])"
+            }]}}
+        ]),
+        json!([]),
+    );
+    let graph = ripbi_core::DependencyGraph::build(&model, &[]);
+    let [source] = graph.unknown_row_sources() else {
+        panic!("expected positional uncertainty")
+    };
+    let names: Vec<_> = source.candidates.iter().map(ToString::to_string).collect();
+    assert_eq!(names, ["'First'[Weight]", "'Second'[OtherName]"]);
+    let cleanup = evaluate("UNNECESSARY_COLUMNS", &model);
+    assert_eq!(cleanup.unknown, 2);
+    assert!(cleanup.findings.is_empty());
 }

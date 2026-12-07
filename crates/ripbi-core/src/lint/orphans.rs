@@ -48,6 +48,15 @@ pub(super) fn evaluate(rule: &Rule, db: &TabularDatabase, inputs_complete: bool)
     let graph = DependencyGraph::build(db, &[]);
     let objects: BTreeMap<_, _> = db.bpa_objects.values().map(|o| (o.owner(), o)).collect();
     let mut result = Evaluation::new(CoverageStatus::Evaluated);
+    let uncertain: HashSet<_> = graph
+        .unknown_row_sources()
+        .iter()
+        .flat_map(|s| &s.candidates)
+        .collect();
+    let uncertain_tables: HashSet<_> = uncertain
+        .iter()
+        .filter_map(|id| id.owning_table())
+        .collect();
     let used_tables = OnceCell::new();
     for id in graph.object_ids() {
         // A role is itself a security root. A keep annotation declares a known consumer.
@@ -62,6 +71,11 @@ pub(super) fn evaluate(rule: &Rule, db: &TabularDatabase, inputs_complete: bool)
                 if hidden == Some(false) {
                     return Some(Fact::Boolean(false));
                 }
+                if uncertain.contains(id)
+                    || matches!(id, ObjectId::Table{table} if uncertain_tables.contains(table))
+                {
+                    return None;
+                }
                 let used = match id {
                     ObjectId::Table { table } => used_tables
                         .get_or_init(|| tables_with_uses(&graph))
@@ -75,6 +89,9 @@ pub(super) fn evaluate(rule: &Rule, db: &TabularDatabase, inputs_complete: bool)
                 }
             }
             Field::NoInternalReferences => {
+                if uncertain.contains(id) {
+                    return None;
+                }
                 if graph.has_incoming_reference(id) || !graph.named_by_m(id).is_empty() {
                     Some(Fact::Boolean(false))
                 } else {
@@ -91,6 +108,13 @@ pub(super) fn evaluate(rule: &Rule, db: &TabularDatabase, inputs_complete: bool)
                 object.map_or(&[][..], |o| &o.ignores),
             )
         });
+    }
+    if let Some(source) = graph.unknown_row_sources().first() {
+        result.status = CoverageStatus::Incomplete;
+        result.reason = Some(format!(
+            "Row source of {} in {} could not be determined.",
+            source.field, source.owner
+        ));
     }
     result
 }

@@ -377,6 +377,19 @@ impl Predicate {
         })
     }
 
+    pub(super) fn uses_field(&self, field: Field) -> bool {
+        match &self.0 {
+            Node::Imported => false,
+            Node::Test {
+                field: candidate, ..
+            } => field == *candidate,
+            Node::Not { not } => not.uses_field(field),
+            Node::All { all: parts } | Node::Any { any: parts } => {
+                parts.iter().any(|part| part.uses_field(field))
+            }
+        }
+    }
+
     pub(super) fn evaluate<'a>(&self, fact: &impl Fn(Field) -> Option<Fact<'a>>) -> Option<bool> {
         let (parts, decisive) = match &self.0 {
             Node::Imported => return None,

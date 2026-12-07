@@ -196,6 +196,15 @@ python3 scripts/verify_lint_catalog.py /tmp/pbiplint-samples
 
 The model comparison uses 11 Tabular Editor captures with 780 scored rule–model pairs and one upstream skip. Seven checks on the untyped-columns sample depend on data types inferred by the live engine. ripbi reports incomplete coverage for those missing types. On Rule Zoo, the bare `MAX([Ordinal])` in a calculation item is broken and leaves the hidden column unused. Qualifying it as `MAX('Time Intelligence'[Ordinal])` resolves the column. A live Fabric Analysis Services run confirmed both outcomes. In another comparison, the user-defined function `Set.Intersect` is distinct from the DAX function `INTERSECT`. The Rule Zoo duplicate-measure comparison expects the two matching SUM measures. Its two constant measures both return 1, below ripbi’s four-token minimum. The verifier checks the specific owners for each difference. Both Fab Inspector report captures contribute 11 checks each. [Verification script](../scripts/verify_lint_catalog.py)
 
+The calculation-item row-source regression also has a live Analysis Services control.
+In an isolated model, calculation items with ordinals 3, 4 and 5 evaluated
+`MAXX` over a filtered table, chained table variables and `TOPN`. Each returned
+its own ordinal and appeared in `DISCOVER_CALC_DEPENDENCY` with a dependency on
+`'Time Intelligence'[Ordinal]`. A fourth item iterated a positional union of
+two literal rows named `Ordinal`. It returned 91 and had no physical column
+dependency. The offline tests require incomplete coverage for that positional
+union, alongside the exact bindings for the three known row sources.
+
 ## Imported Tabular Editor rule coverage
 
 The acceptance test imports Microsoft's pinned `BPARules.json` unchanged. **70 of 71 rules run (99%)**. The remaining skipped rule is listed below. A custom file that shares an ID with Microsoft still uses its own scope and expression. [Microsoft catalog](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/BestPracticeRules/BPARules.json)

@@ -125,6 +125,15 @@ impl<'a> Context<'a> {
                     let graph = self
                         .graph
                         .get_or_init(|| DependencyGraph::build(self.db, &[]));
+                    if graph.unknown_row_sources().iter().any(|source| {
+                        if collection == "dependson" {
+                            source.owner == id
+                        } else {
+                            source.candidates.contains(&id)
+                        }
+                    }) {
+                        return None;
+                    }
                     let edges = if collection == "dependson" {
                         graph.producers_of(&id)
                     } else {

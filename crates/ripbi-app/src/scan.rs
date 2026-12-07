@@ -633,6 +633,12 @@ fn analyze(
     observer.stage(Stage::Graph);
     let report_refs: Vec<&ReportModel> = reports.iter().collect();
     let graph = DependencyGraph::build_with_queries(&model.value, &report_refs, &query_log);
+    skips.extend(graph.unknown_row_sources().iter().map(|source| SkipNoticeOut {
+        path: source.report_index.map_or(target, |i| report_paths[i].as_path()).display().to_string(),
+        location: Some(source.owner.to_string()),
+        kind: "unknown_dax_row_source",
+        detail: format!("Incomplete DAX coverage for {} in {}: the iterator's row source could not be determined.", source.field, source.owner),
+    }));
     let unused = graph.unused_objects();
     let verdicts = graph.auto_date_time_tables(&model.value);
     let objects = graph.object_ids().count();

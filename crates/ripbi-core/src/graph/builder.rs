@@ -55,6 +55,7 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
             })
             .collect(),
         filter_flows: Vec::new(),
+        unknown_rows: Vec::new(),
     };
 
     builder.add_model_objects(db, reports);
@@ -97,6 +98,7 @@ struct Builder {
     /// The direction filters travel along each relationship, between table
     /// nodes — what bridge-table detection walks.
     filter_flows: Vec<FilterFlow>,
+    unknown_rows: Vec<super::UnknownRowSource>,
 }
 
 impl Builder {
@@ -163,6 +165,9 @@ impl Builder {
             artifacts,
             self.kept,
         );
+        graph.unknown_row_sources = self.unknown_rows;
+        graph.unknown_row_sources.sort();
+        graph.unknown_row_sources.dedup();
         graph.filter_flows = self.filter_flows;
         graph
     }
@@ -458,9 +463,9 @@ impl Builder {
         for expression in db.dax_expressions() {
             self.add_expression_edges(db, index, &expression, None);
         }
-        for report in reports {
+        for (position, report) in reports.iter().enumerate() {
             for expression in report.dax_expressions() {
-                self.add_expression_edges(db, index, &expression, Some(report));
+                self.add_expression_edges(db, index, &expression, Some((position, report)));
             }
         }
     }
@@ -473,7 +478,7 @@ impl Builder {
         db: &'a TabularDatabase,
         index: &ModelIndex,
         expression: &DaxExpressionRef<'a>,
-        report: Option<&ReportModel>,
+        report: Option<(usize, &ReportModel)>,
     ) {
         let owner = expression.owner.to_object_id();
         let site = DaxSite {
@@ -486,6 +491,18 @@ impl Builder {
         let bindings = dax::bind_expression(db, index, expression);
         for (position, binding) in bindings.iter().enumerate() {
             let raw = binding.raw();
+            if let dax::Binding::UnknownRow {
+                raw: RawRef::Field { name, .. },
+                candidates,
+            } = binding
+            {
+                self.unknown_rows.push(super::UnknownRowSource {
+                    owner: owner.clone(),
+                    report_index: report.map(|(i, _)| i),
+                    field: format!("[{name}]"),
+                    candidates: candidates.clone(),
+                });
+            }
             // `USERELATIONSHIP('A'[X], 'B'[Y])` is the only DAX that can
             // switch an inactive relationship on at query time — the
             // activation edge is what keeps the relationship alive. The two
@@ -503,11 +520,12 @@ impl Builder {
             }
 
             if let (
-                Some(report),
+                Some((_, report)),
                 RawRef::Field {
                     table: None, name, ..
                 },
             ) = (report, raw)
+                && !matches!(binding, dax::Binding::Local { .. })
             {
                 let folded = fold_name(unescape_name(name).as_ref());
                 for measure in report
@@ -525,8 +543,13 @@ impl Builder {
                 }
             }
 
+            let provenance = if matches!(binding, dax::Binding::UnknownRow { .. }) {
+                &Provenance::PossibleRowColumn
+            } else {
+                &site.provenance
+            };
             for target in binding.targets() {
-                self.edge(site.owner, target, site.provenance.clone());
+                self.edge(site.owner, target, provenance.clone());
             }
             if let RawRef::Field {
                 table: Some(table),

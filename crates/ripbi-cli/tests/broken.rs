@@ -631,3 +631,44 @@ fn skips_in_the_model_ingest_suppress_breakage() {
     let (strict_code, _, _) = run_scan(&args, &temp.0, "");
     assert_eq!(strict_code, 2);
 }
+
+#[test]
+fn unknown_iterator_source_is_a_strict_coverage_notice_and_keeps_possible_columns() {
+    let temp = TempDir::new("unknown-dax-row-source");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&path).unwrap().replace(
+        "SUM('Sales'[Amount])",
+        r#"MAXX(UNION(ROW("Legacy",41), ROW("Legacy",91)), [Legacy])"#,
+    );
+    std::fs::write(path, source).unwrap();
+    let args = json_args(temp.0.join("Mini.pbip"));
+    let (_, out, _) = run_scan(&args, &temp.0, "");
+    let json = json_payload(&out);
+    let notices = json["skips"]["notices"].as_array().unwrap();
+    let notice = notices
+        .iter()
+        .find(|row| row["kind"] == "unknown_dax_row_source")
+        .unwrap();
+    assert_eq!(notice["location"], "'Sales'[Total]");
+    assert!(notice["detail"].as_str().unwrap().contains("[Legacy]"));
+    assert_eq!(json["summary"]["broken_artifacts"], 0);
+    assert!(
+        !json["unused"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "'Sales'[Legacy]")
+    );
+    let (code, _, _) = run_scan(
+        &ScanArgs {
+            strict: true,
+            ..args
+        },
+        &temp.0,
+        "",
+    );
+    assert_eq!(code, 2);
+}

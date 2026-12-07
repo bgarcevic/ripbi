@@ -293,7 +293,7 @@ fn bracket_at<'a, 'b>(tokens: &'a [Token<'b>], index: usize) -> Option<&'a Token
 
 /// The name inside a quoted-table or bracketed-name token, delimiters stripped.
 /// Unterminated input has no closing delimiter; the opening one is still dropped.
-fn quoted_inner(text: &str) -> &str {
+pub(super) fn quoted_inner(text: &str) -> &str {
     let bytes = text.as_bytes();
     let closed = text.len() >= 2
         && match bytes[0] {
@@ -311,7 +311,7 @@ fn quoted_inner(text: &str) -> &str {
 /// The content of a string-literal token: delimiters stripped and doubled-quote
 /// escapes resolved. Unterminated input has no closing delimiter; the opening
 /// one is still dropped.
-fn string_inner(text: &str) -> Cow<'_, str> {
+pub(super) fn string_inner(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let closed = text.len() >= 2 && bytes[0] == b'"' && bytes[text.len() - 1] == b'"';
     let inner = if closed {

@@ -209,6 +209,20 @@ pub struct DependencyGraph {
     /// nodes. Not edges: a table on a filter path between two live tables is
     /// live only because *both* ends are, which no single edge can say.
     filter_flows: Vec<FilterFlow>,
+    unknown_row_sources: Vec<UnknownRowSource>,
+}
+
+/// A bare field read from an iterator whose output schema is unavailable.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnknownRowSource {
+    /// Expression owner.
+    pub owner: ObjectId,
+    /// Report index for a report-local expression.
+    pub report_index: Option<usize>,
+    /// Field as authored.
+    pub field: String,
+    /// Model objects that could supply this field.
+    pub candidates: Vec<ObjectId>,
 }
 
 /// One direction a relationship carries filters in: from the `filtering`
@@ -271,7 +285,13 @@ impl DependencyGraph {
             kept,
             queried: Vec::new(),
             filter_flows: Vec::new(),
+            unknown_row_sources: Vec::new(),
         }
+    }
+
+    /// Fields whose row source could not be established during DAX binding.
+    pub fn unknown_row_sources(&self) -> &[UnknownRowSource] {
+        &self.unknown_row_sources
     }
 
     /// Every object in the graph, in build order (model order, then

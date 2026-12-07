@@ -381,11 +381,18 @@ pub(super) fn has_unreadable_expression(db: &TabularDatabase) -> bool {
     })
 }
 
+#[derive(Default)]
+struct MeasureUses {
+    confirmed: HashSet<ObjectId>,
+    possible: HashSet<ObjectId>,
+    unreadable: bool,
+}
+
 struct Context<'a> {
     db: &'a TabularDatabase,
     index: OnceCell<ModelIndex>,
     duplicates: OnceCell<HashSet<ObjectId>>,
-    referenced: OnceCell<(HashSet<ObjectId>, bool)>,
+    referenced: OnceCell<MeasureUses>,
     direct_query: OnceCell<Option<bool>>,
 }
 impl<'a> Context<'a> {
@@ -399,12 +406,20 @@ impl<'a> Context<'a> {
             .get_or_init(|| super::duplicates::model_member_ids(self.db));
         Some(ids.contains(&target.expr.owner.to_object_id()))
     }
-    fn referenced(&self) -> &(HashSet<ObjectId>, bool) {
+    fn referenced(&self) -> &MeasureUses {
         self.referenced.get_or_init(|| {
-            let mut used = HashSet::new();
+            let mut uses = MeasureUses {
+                unreadable: has_unreadable_expression(self.db),
+                ..Default::default()
+            };
             for expr in self.db.dax_expressions() {
                 for binding in dax::bind_expression(self.db, self.index(), &expr) {
                     if matches!(binding.raw(), RawRef::Field { .. }) {
+                        let used = if matches!(binding, dax::Binding::UnknownRow { .. }) {
+                            &mut uses.possible
+                        } else {
+                            &mut uses.confirmed
+                        };
                         for target in binding.targets() {
                             if matches!(target, ObjectId::Measure { .. }) {
                                 used.insert(target.clone());
@@ -413,8 +428,7 @@ impl<'a> Context<'a> {
                     }
                 }
             }
-            let incomplete = has_unreadable_expression(self.db);
-            (used, incomplete)
+            uses
         })
     }
 
@@ -480,11 +494,12 @@ impl<'a> Context<'a> {
                 if !m.lint_hidden(t)? {
                     return Some(false);
                 }
-                let (used, incomplete) = self.referenced();
-                if used.contains(&target.expr.owner.to_object_id()) {
+                let uses = self.referenced();
+                let id = target.expr.owner.to_object_id();
+                if uses.confirmed.contains(&id) {
                     return Some(false);
                 }
-                if *incomplete {
+                if uses.unreadable || uses.possible.contains(&id) {
                     return None;
                 }
                 true

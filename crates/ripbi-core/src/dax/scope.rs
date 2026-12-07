@@ -1,7 +1,11 @@
 //! Column lookup context for references in authored DAX expressions.
-use std::collections::HashMap;
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
-use super::{Binding, RawRef, Token, TokenKind, bind, refs, tokenize, unescape_name};
+use super::{Binding, RawRef, Token, TokenKind as K, bind, refs, tokenize, unescape_name};
 use crate::{DaxExpressionKind as Kind, DaxExpressionRef, ModelIndex, TabularDatabase};
 
 /// Bind the references in a model or report expression, in source order. The
@@ -23,21 +27,57 @@ pub fn bind_expression<'a>(
         _ => expression.home_table,
     };
     let mut tokens = tokenize(expression.text);
-    tokens.retain(|t| t.kind != TokenKind::Comment);
-    let contexts = iterator_contexts(&tokens);
-    refs::extract(&tokens)
-        .into_iter()
+    tokens.retain(|t| t.kind != K::Comment);
+    let refs = refs::extract(&tokens);
+    if !refs
+        .iter()
+        .any(|r| matches!(r, RawRef::Field { table: None, .. }))
+    {
+        return refs
+            .into_iter()
+            .map(|r| bind(db, index, default_table, r))
+            .collect();
+    }
+    let syntax = RowContexts::new(&tokens);
+    refs.into_iter()
         .map(|raw| {
             if let RawRef::Field {
                 table: None,
+                name,
                 ref span,
-                ..
             } = raw
-                && let Some(table) = contexts.get(&span.start)
+                && let Some(input) = syntax.at_field.get(&span.start)
             {
-                let table = unescape_name(table);
-                if index.resolve_table(&table).is_some() {
-                    return bind(db, index, Some(&table), raw);
+                match syntax.column(input.clone(), name, index, 0, &Cell::new(0)) {
+                    Column::Table(table) => {
+                        return bind(db, index, Some(&unescape_name(table)), raw);
+                    }
+                    Column::Local => return Binding::Local { raw },
+                    Column::Unknown => {
+                        let mut candidates = bind(db, index, None, raw.clone()).targets().to_vec();
+                        candidates.extend(
+                            index
+                                .resolve_columns(name)
+                                .into_iter()
+                                .filter_map(|column| db.object_id(crate::Resolved::Column(column))),
+                        );
+                        // UNION aligns by position. In later inputs even a differently
+                        // named column may supply this field.
+                        for table in syntax.positional_tables(input.clone(), index) {
+                            if let Some(table) = db.tables.get(table.0) {
+                                candidates.extend(table.columns.iter().map(|column| {
+                                    crate::ObjectId::Column {
+                                        table: table.name.as_str().into(),
+                                        column: column.name.as_str().into(),
+                                    }
+                                }));
+                            }
+                        }
+                        candidates.sort();
+                        candidates.dedup();
+                        return Binding::UnknownRow { raw, candidates };
+                    }
+                    Column::Absent => return bind(db, index, None, raw),
                 }
             }
             bind(db, index, default_table, raw)
@@ -45,86 +85,406 @@ pub fn bind_expression<'a>(
         .collect()
 }
 
-#[derive(Clone, Copy)]
-enum IteratorArgs {
-    Second,
-    AddedColumns,
-    Concatenate,
+enum Column<'a> {
+    Table(&'a str),
+    /// A projected value. Its defining expression supplies its dependencies.
+    Local,
+    Absent,
+    Unknown,
 }
 
-impl IteratorArgs {
-    fn for_function(name: &str) -> Option<Self> {
-        match name.to_ascii_uppercase().as_str() {
+/// Each call owns its delimited argument ranges. Row contexts point to the
+/// table argument, so nested calls and lexical variables use the same lookup.
+struct Call {
+    name: String,
+    args: Vec<Range<usize>>,
+    end: usize,
+}
+
+impl Call {
+    /// Argument supplying the unchanged output columns. The function can
+    /// filter, sort, deduplicate or navigate the rows.
+    fn preserved_input(&self) -> Option<&Range<usize>> {
+        let arg = match self.name.as_str() {
+            "FILTER" | "CALCULATETABLE" | "KEEPFILTERS" | "DISTINCT" | "VALUES" | "EXCEPT"
+            | "INTERSECT" | "EVALUATEANDLOG" => 0,
+            "TOPN" | "SAMPLE" | "INDEX" | "OFFSET" => 1,
+            "TOPNSKIP" => 2,
+            "WINDOW" => 4,
+            _ => return None,
+        };
+        self.args.get(arg)
+    }
+
+    fn row_input(&self, arg: usize) -> Option<&Range<usize>> {
+        let input = match self.name.as_str() {
             "SUMX" | "AVERAGEX" | "MINX" | "MAXX" | "COUNTX" | "COUNTAX" | "PRODUCTX"
             | "FILTER" | "RANKX" | "GENERATE" | "GENERATEALL" | "MEDIANX" | "PERCENTILEX.INC"
-            | "PERCENTILEX.EXC" | "STDEVX.P" | "STDEVX.S" | "VARX.P" | "VARX.S" => {
-                Some(Self::Second)
+            | "PERCENTILEX.EXC" | "STDEVX.P" | "STDEVX.S" | "VARX.P" | "VARX.S" | "GEOMEANX"
+                if arg == 1 =>
+            {
+                0
             }
-            "ADDCOLUMNS" | "SELECTCOLUMNS" => Some(Self::AddedColumns),
-            "CONCATENATEX" => Some(Self::Concatenate),
-            _ => None,
+            "ADDCOLUMNS" | "SELECTCOLUMNS" if arg >= 1 => 0,
+            "CONCATENATEX" if arg % 2 == 1 => 0,
+            "TOPN" | "SAMPLE" if arg >= 2 && arg.is_multiple_of(2) => 1,
+            "TOPNSKIP" if arg >= 3 && arg % 2 == 1 => 2,
+            "XIRR" | "XNPV" if matches!(arg, 1 | 2) => 0,
+            _ => return None,
+        };
+        self.args.get(input)
+    }
+}
+
+struct RowContexts<'t, 's> {
+    tokens: &'t [Token<'s>],
+    /// Indexed by the opening parenthesis (also includes grouping parentheses).
+    calls: HashMap<usize, Call>,
+    vars: HashMap<usize, Range<usize>>,
+    at_field: HashMap<usize, Range<usize>>,
+    groups: HashMap<usize, Range<usize>>,
+}
+
+impl<'t, 's> RowContexts<'t, 's> {
+    fn new(tokens: &'t [Token<'s>]) -> Self {
+        let mut calls = HashMap::new();
+        let mut stack = Vec::new();
+        for (i, t) in tokens.iter().enumerate() {
+            match t.kind {
+                K::OpenParen | K::OpenBrace => stack.push((i, i + 1, Vec::new())),
+                K::Comma | K::Semicolon => {
+                    if let Some((_, start, args)) = stack.last_mut() {
+                        args.push(*start..i);
+                        *start = i + 1;
+                    }
+                }
+                K::CloseParen | K::CloseBrace => {
+                    if let Some((open, start, mut args)) = stack.pop() {
+                        args.push(start..i);
+                        let name = open
+                            .checked_sub(1)
+                            .and_then(|j| tokens.get(j))
+                            .filter(|t| t.kind == K::Identifier)
+                            .map_or_else(String::new, |t| t.text.to_ascii_uppercase());
+                        calls.insert(
+                            open,
+                            Call {
+                                name,
+                                args,
+                                end: i + 1,
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut starts = HashMap::new();
+        let mut group_starts = HashMap::new();
+        for call in calls.values() {
+            if call.name == "GROUPBY"
+                && let Some(input) = call.args.first()
+            {
+                group_starts.insert(input.start, (call.end, input));
+            }
+            for (i, arg) in call.args.iter().enumerate() {
+                if let Some(input) = call.row_input(i)
+                    && !arg.is_empty()
+                {
+                    starts.insert(arg.start, (arg.end, input));
+                }
+            }
+        }
+        let mut active: Vec<(usize, &Range<usize>)> = Vec::new();
+        let mut at_field = HashMap::new();
+        let mut groups = HashMap::new();
+        let mut active_groups: Vec<(usize, &Range<usize>)> = Vec::new();
+        for (i, t) in tokens.iter().enumerate() {
+            while active_groups.last().is_some_and(|(end, _)| *end <= i) {
+                active_groups.pop();
+            }
+            if let Some(&entry) = group_starts.get(&i) {
+                active_groups.push(entry);
+            }
+            if t.kind == K::Identifier
+                && t.text.eq_ignore_ascii_case("CURRENTGROUP")
+                && let Some((_, input)) = active_groups.last()
+            {
+                groups.insert(i, (*input).clone());
+            }
+            while active.last().is_some_and(|(end, _)| *end <= i) {
+                active.pop();
+            }
+            if let Some(&entry) = starts.get(&i) {
+                active.push(entry);
+            }
+            if t.kind == K::BracketName
+                && let Some((_, source)) = active.last()
+            {
+                at_field.insert(t.start, (*source).clone());
+            }
+        }
+        Self {
+            tokens,
+            calls,
+            at_field,
+            groups,
+            vars: super::variables::sources(tokens),
         }
     }
 
-    fn evaluates_row(self, arg: usize) -> bool {
-        match self {
-            Self::Second => arg == 1,
-            Self::AddedColumns => arg >= 2 && arg.is_multiple_of(2),
-            Self::Concatenate => arg % 2 == 1,
+    /// Discover model tables that may contribute differently named positional
+    /// columns. Follow lexical initializers even outside the iterator argument.
+    fn positional_tables(
+        &self,
+        input: Range<usize>,
+        index: &ModelIndex,
+    ) -> HashSet<crate::model::index::TableHandle> {
+        let mut tables = HashSet::new();
+        let mut pending = vec![(input, false)];
+        let mut visited = HashSet::new();
+        while let Some((range, positional)) = pending.pop() {
+            for i in range {
+                if !visited.insert((i, positional)) {
+                    continue;
+                }
+                if let Some(init) = self.vars.get(&i) {
+                    pending.push((init.clone(), positional));
+                }
+                if let Some(call) = self.calls.get(&i)
+                    && call.name == "UNION"
+                {
+                    pending.extend(call.args.iter().skip(1).map(|r| (r.clone(), true)));
+                }
+                let t = self.tokens[i];
+                if positional && matches!(t.kind, K::Identifier | K::QuotedTable) {
+                    let name = if t.kind == K::QuotedTable {
+                        refs::quoted_inner(t.text)
+                    } else {
+                        t.text
+                    };
+                    if let Some(table) = index.resolve_table(&unescape_name(name)) {
+                        tables.insert(table);
+                    }
+                }
+            }
+        }
+        tables
+    }
+
+    /// UNION's positional alignment is unambiguous when every branch retains
+    /// the complete schema of the same model table.
+    fn whole_table(
+        &self,
+        mut range: Range<usize>,
+        index: &ModelIndex,
+    ) -> Option<crate::model::index::TableHandle> {
+        for _ in 0..96 {
+            let tokens = &self.tokens[range.clone()];
+            if let Some(source) = self.vars.get(&range.start) {
+                range = source.clone();
+                continue;
+            }
+            if let [table] = tokens {
+                let name = match table.kind {
+                    K::Identifier => table.text,
+                    K::QuotedTable => refs::quoted_inner(table.text),
+                    _ => return None,
+                };
+                return index.resolve_table(&unescape_name(name));
+            }
+            let grouped = tokens.first()?.kind == K::OpenParen;
+            let call = self
+                .calls
+                .get(&(range.start + usize::from(!grouped)))
+                .filter(|c| c.end == range.end)?;
+            range = if grouped {
+                call.args.first()?
+            } else {
+                call.preserved_input()?
+            }
+            .clone();
+        }
+        None
+    }
+
+    fn column(
+        &self,
+        range: Range<usize>,
+        field: &str,
+        index: &ModelIndex,
+        depth: usize,
+        steps: &Cell<usize>,
+    ) -> Column<'s> {
+        if depth > 96 || steps.get() >= 512 {
+            return Column::Unknown;
+        }
+        steps.set(steps.get() + 1);
+        let tokens = &self.tokens[range.clone()];
+        let from =
+            |input: &Range<usize>| self.column(input.clone(), field, index, depth + 1, steps);
+        if let Some(source) = self.vars.get(&range.start)
+            && (tokens.len() == 1
+                || tokens
+                    .first()
+                    .is_some_and(|t| t.text.eq_ignore_ascii_case("VAR")))
+        {
+            return from(source);
+        }
+        if let [table] = tokens
+            && matches!(table.kind, K::Identifier | K::QuotedTable)
+        {
+            let name = table
+                .text
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+                .unwrap_or(table.text);
+            return if index.resolve_column(&unescape_name(name), field).is_some() {
+                Column::Table(name)
+            } else if index.resolve_table(&unescape_name(name)).is_some() {
+                Column::Absent
+            } else {
+                Column::Unknown
+            };
+        }
+        if let [table, column] = tokens
+            && matches!(table.kind, K::Identifier | K::QuotedTable)
+            && column.kind == K::BracketName
+        {
+            return if same_name(refs::quoted_inner(column.text), field) {
+                self.column(range.start..range.start + 1, field, index, depth + 1, steps)
+            } else {
+                Column::Absent
+            };
+        }
+        if tokens.first().is_some_and(|t| t.kind == K::OpenBrace) {
+            return if field.eq_ignore_ascii_case("Value")
+                || field
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("Value"))
+                    && field.get(5..).is_some_and(|s| s.parse::<usize>().is_ok())
+            {
+                Column::Local
+            } else {
+                Column::Absent
+            };
+        }
+        let grouped = tokens.first().is_some_and(|t| t.kind == K::OpenParen);
+        let Some(call) = self
+            .calls
+            .get(&(range.start + usize::from(!grouped)))
+            .filter(|c| c.end == range.end)
+        else {
+            return Column::Unknown;
+        };
+        let Some(first) = call.args.first() else {
+            return Column::Unknown;
+        };
+        if grouped {
+            return from(first);
+        }
+        if let Some(input) = call.preserved_input() {
+            return from(input);
+        }
+        let named = |arg: &Range<usize>| {
+            let [token] = &self.tokens[arg.clone()] else {
+                return false;
+            };
+            token.kind == K::String && same_name(&refs::string_inner(token.text), field)
+        };
+        let projected = |found| if found { Column::Local } else { Column::Absent };
+        match call.name.as_str() {
+            "UNION" => {
+                let Some(base) = self.whole_table(first.clone(), index) else {
+                    return Column::Unknown;
+                };
+                if call.args[1..]
+                    .iter()
+                    .all(|arg| self.whole_table(arg.clone(), index) == Some(base))
+                {
+                    from(first)
+                } else {
+                    Column::Unknown
+                }
+            }
+            "ALLEXCEPT" => {
+                let excluded = call.args[1..].iter().any(|arg| {
+                    let [_, column] = &self.tokens[arg.clone()] else {
+                        return false;
+                    };
+                    column.kind == K::BracketName
+                        && same_name(refs::quoted_inner(column.text), field)
+                });
+                if excluded {
+                    Column::Absent
+                } else {
+                    from(first)
+                }
+            }
+            "ALL" | "ALLSELECTED" | "ALLNOBLANKROW" => {
+                for arg in &call.args {
+                    let source = from(arg);
+                    if !matches!(source, Column::Absent) {
+                        return source;
+                    }
+                }
+                Column::Absent
+            }
+            "CROSSJOIN"
+            | "GENERATE"
+            | "GENERATEALL"
+            | "NATURALINNERJOIN"
+            | "NATURALLEFTOUTERJOIN" => {
+                let mut found = Column::Absent;
+                for arg in &call.args {
+                    match from(arg) {
+                        Column::Absent => {}
+                        source if matches!(found, Column::Absent) => found = source,
+                        _ => return Column::Unknown,
+                    }
+                }
+                found
+            }
+            "CURRENTGROUP" => self.groups.get(&range.start).map_or(Column::Unknown, from),
+            "ADDCOLUMNS" => {
+                if call.args.iter().skip(1).step_by(2).any(named) {
+                    Column::Local
+                } else {
+                    from(first)
+                }
+            }
+            "ROW" => projected(call.args.iter().step_by(2).any(named)),
+            "SELECTCOLUMNS" | "SUMMARIZE" | "SUMMARIZECOLUMNS" | "GROUPBY" => {
+                // Both grouping columns and expressions are read at their declaration sites.
+                let start = usize::from(call.name != "SUMMARIZECOLUMNS");
+                let mut args = call.args.iter().skip(start);
+                while let Some(arg) = args.next() {
+                    let tokens = &self.tokens[arg.clone()];
+                    if matches!(tokens, [t] if t.kind == K::String) {
+                        if named(arg) {
+                            return Column::Local;
+                        }
+                        args.next();
+                    } else if let Some(t) = tokens.last()
+                        && t.kind == K::BracketName
+                        && same_name(refs::quoted_inner(t.text), field)
+                    {
+                        return Column::Local;
+                    }
+                }
+                Column::Absent
+            }
+            "CALENDAR" | "CALENDARAUTO" => projected(same_name(field, "Date")),
+            "GENERATESERIES" => projected(same_name(field, "Value")),
+            "DATATABLE" => projected(call.args.iter().step_by(2).any(named)),
+            // Navigation, joins, set operations by position and table-valued
+            // functions can change the origin of a column. Preserve uncertainty.
+            _ => Column::Unknown,
         }
     }
 }
 
-/// Map bracket tokens to a named iterator input when its table is known.
-fn iterator_contexts<'a>(tokens: &[Token<'a>]) -> HashMap<usize, &'a str> {
-    let mut contexts = HashMap::new();
-    let mut stack = Vec::new();
-    let mut current = None;
-    for (i, token) in tokens.iter().enumerate() {
-        match token.kind {
-            TokenKind::OpenParen | TokenKind::OpenBrace => {
-                let iterator = if token.kind == TokenKind::OpenParen {
-                    i.checked_sub(1)
-                        .and_then(|j| IteratorArgs::for_function(tokens[j].text))
-                } else {
-                    None
-                };
-                let table = match tokens.get(i + 1..i + 3) {
-                    Some([t, sep])
-                        if matches!(sep.kind, TokenKind::Comma | TokenKind::Semicolon) =>
-                    {
-                        match t.kind {
-                            TokenKind::QuotedTable => {
-                                t.text.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
-                            }
-                            TokenKind::Identifier => Some(t.text),
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                stack.push((current, iterator, table, 0usize));
-            }
-            TokenKind::Comma | TokenKind::Semicolon => {
-                if let Some((outer, iterator, table, arg)) = stack.last_mut() {
-                    *arg += 1;
-                    current = if iterator.is_some_and(|it| it.evaluates_row(*arg)) {
-                        *table
-                    } else {
-                        *outer
-                    };
-                }
-            }
-            TokenKind::CloseParen | TokenKind::CloseBrace => {
-                current = stack.pop().and_then(|(outer, _, _, _)| outer);
-            }
-            TokenKind::BracketName => {
-                if let Some(table) = current {
-                    contexts.insert(token.start, table);
-                }
-            }
-            _ => {}
-        }
-    }
-    contexts
+fn same_name(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+        || (!a.is_ascii() && crate::identity::fold_name(a) == crate::identity::fold_name(b))
 }

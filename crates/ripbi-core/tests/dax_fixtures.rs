@@ -252,15 +252,17 @@ fn every_sample_lexes_and_binds_without_failure() {
             .value;
         let index = ModelIndex::build(&db);
 
-        let mut bound_targets = 0usize;
+        let mut resolved_fields_and_targets = 0usize;
         for expression in db.dax_expressions() {
             for binding in dax::bind_expression(&db, &index, &expression) {
-                bound_targets += binding.targets().len();
+                // CALENDAR's [Date], for example, resolves inside the row without a model edge.
+                resolved_fields_and_targets += binding.targets().len()
+                    + usize::from(matches!(binding, dax::Binding::Local { .. }));
             }
         }
         assert!(
-            bound_targets >= 10,
-            "{} resolved only {bound_targets} references",
+            resolved_fields_and_targets >= 10,
+            "{} resolved only {resolved_fields_and_targets} references",
             sample.display()
         );
     }

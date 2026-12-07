@@ -48,6 +48,8 @@ Desktop findings show the severity, issue, affected page or model object and sug
 
 Full pins the [Microsoft Analysis Services BPA catalog](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/BestPracticeRules/BPARules.json) and the [Fab Inspector PBIR base catalog](https://github.com/NatVanG/fab-inspector/blob/3bd9eee3bc06f6be9f5f1c0fec60bd2c446572db/Rules/Base-rules.json). The latter also contains a disabled rule-writing example. ripbi preserves the rule IDs, including upstream punctuation and the spelling of `HIDE_TOOLTIP_DRILLTROUGH_PAGES`. Quote rule IDs containing punctuation in TOML section names. Full includes both Fab Inspector's ten-page check and the existing ripbi page budget (12 pages by default).
 
+When a DAX iterator reads a field whose source ripbi cannot determine, hidden-object cleanup withholds affected candidates. **Coverage** identifies the expression and field.
+
 Some model checks require measured row counts, cardinalities or VertiPaq annotations. A project folder can omit those statistics. Open **Coverage** or inspect `coverage` in JSON to distinguish a completed check from one that lacks evidence. Legacy report Layout exposes fewer visual and page properties than PBIR. Workbooks, RDL, Fabric apps and report stubs are inapplicable to canvas rules. Reader diagnostics appear under `notices`.
 
 ### Why these rules are Essential
