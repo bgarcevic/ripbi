@@ -569,3 +569,137 @@ fn time_intelligence_validates_only_the_date_input() {
     assert_clean("DATESMTD(VALUES('Probe'[Value]))");
     assert_clean("FIRSTNONBLANKVALUE(VALUES('Probe'[Value]),[Probe value])");
 }
+
+#[test]
+fn weekly_dates_bind_named_calendars_and_enforce_week_overloads() {
+    use ripbi_core::{Calendar, dax::ExpectedArgument};
+
+    for (name, position, template) in [
+        ("DATESWTD", 1, "COUNTROWS(DATESWTD(@))"),
+        ("STARTOFWEEK", 1, "COUNTROWS(STARTOFWEEK(@))"),
+        ("ENDOFWEEK", 1, "COUNTROWS(ENDOFWEEK(@))"),
+        ("PREVIOUSWEEK", 1, "COUNTROWS(PREVIOUSWEEK(@))"),
+        ("NEXTWEEK", 1, "COUNTROWS(NEXTWEEK(@))"),
+        ("TOTALWTD", 2, "TOTALWTD([Probe value],@)"),
+        (
+            "OPENINGBALANCEWEEK",
+            2,
+            "OPENINGBALANCEWEEK([Probe value],@)",
+        ),
+        (
+            "CLOSINGBALANCEWEEK",
+            2,
+            "CLOSINGBALANCEWEEK([Probe value],@)",
+        ),
+        ("DATEADD", 1, "COUNTROWS(DATEADD(@,1,WEEK))"),
+        (
+            "DATESINPERIOD",
+            1,
+            "COUNTROWS(DATESINPERIOD(@,DATE(2024,1,1),1,WEEK))",
+        ),
+        ("PARALLELPERIOD", 1, "COUNTROWS(PARALLELPERIOD(@,1,WEEK))"),
+    ] {
+        for (input, valid) in [
+            ("'Audit Weeks'", true),
+            ("+(('audit weeks'))", true),
+            ("'Probe'", false),
+            ("'Probe'[Date]", false),
+            ("[Probe value]", false),
+            ("'Undeclared'", false),
+            ("CALENDAR(DATE(2024,1,1),DATE(2024,2,1))", false),
+            ("weekVar", false),
+        ] {
+            let expression = template.replace('@', input);
+            let expression = if input == "weekVar" {
+                format!("VAR weekVar = 'Audit Weeks' RETURN {expression}")
+            } else {
+                expression
+            };
+            let mut db = model(&expression);
+            db.tables[0].calendars.push(Calendar {
+                name: "Audit Weeks".into(),
+                columns: vec!["Date".into()],
+            });
+            let graph = DependencyGraph::build(&db, &[]);
+            if valid {
+                assert!(graph.broken_artifacts().is_empty(), "{expression}");
+            } else {
+                let [broken] = graph.broken_artifacts() else {
+                    panic!("{expression}")
+                };
+                let [error] = broken.invalid_arguments.as_slice() else {
+                    panic!("{expression}")
+                };
+                assert_eq!(
+                    (error.function.as_str(), error.position, error.expected),
+                    (name, position, ExpectedArgument::Calendar),
+                    "{expression}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn visual_only_functions_report_their_model_and_report_measure_owner() {
+    for name in [
+        "LOOKUP",
+        "LOOKUPWITHTOTALS",
+        "ISATLEVEL",
+        "FIRST",
+        "LAST",
+        "NEXT",
+        "PREVIOUS",
+        "MOVINGAVERAGE",
+        "RUNNINGSUM",
+        "RANGE",
+        "COLLAPSE",
+        "COLLAPSEALL",
+        "EXPAND",
+        "EXPANDALL",
+    ] {
+        let expr = format!("{name}('Probe'[Value])");
+        let report = ReportModel {
+            measures: vec![ReportMeasure {
+                name: "Local".into(),
+                expression: expr.clone(),
+                format_string: None,
+            }],
+            ..Default::default()
+        };
+        let graph = DependencyGraph::build(&model(&expr), &[&report]);
+        assert_eq!(graph.broken_artifacts().len(), 2, "{expr}");
+        for broken in graph.broken_artifacts() {
+            assert_eq!(broken.visual_only_functions, [name]);
+        }
+    }
+    assert_clean(r#""ISATLEVEL([Year])" /* FIRST([Value]) */"#);
+}
+
+#[test]
+fn a_calendar_reference_binds_its_owning_table() {
+    use ripbi_core::{Calendar, ModelIndex, NameKey, ObjectId, dax::bind_expression};
+    for expression in [
+        "COUNTROWS(DATESWTD(AuditWeeks))",
+        "COUNTROWS(DATESWTD('auditweeks'))",
+    ] {
+        let mut db = model(expression);
+        db.tables[1].calendars.push(Calendar {
+            name: "AuditWeeks".into(),
+            columns: vec!["Key".into()],
+        });
+        let owner = db
+            .dax_expressions()
+            .into_iter()
+            .find(|e| e.text == expression)
+            .unwrap();
+        let bindings = bind_expression(&db, &ModelIndex::build(&db), &owner);
+        let table = ObjectId::Table {
+            table: NameKey::new("Rows"),
+        };
+        assert!(
+            bindings.iter().any(|b| b.targets().contains(&table)),
+            "{expression}: {bindings:?}"
+        );
+    }
+}

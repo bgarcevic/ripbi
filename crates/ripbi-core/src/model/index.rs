@@ -156,6 +156,8 @@ struct TableEntry {
 pub struct ModelIndex {
     /// Folded table name → that table's names.
     tables: HashMap<String, TableEntry>,
+    /// Model calendar name to its owning table.
+    calendars: HashMap<String, TableHandle>,
     /// Folded measure name → measure handle. Global: measure names are unique
     /// across the whole model, not just within their home table.
     measures: HashMap<String, MeasureHandle>,
@@ -178,7 +180,13 @@ impl ModelIndex {
         let mut expressions: HashMap<String, ExpressionHandle> = HashMap::new();
         let mut functions: HashMap<String, FunctionHandle> = HashMap::new();
 
+        let mut calendars = HashMap::new();
         for (table_idx, table) in db.tables.iter().enumerate() {
+            for calendar in &table.calendars {
+                calendars
+                    .entry(fold_name(&calendar.name))
+                    .or_insert(TableHandle(table_idx));
+            }
             // `or_insert_with` — not `insert` — is what makes the first occurrence win.
             let entry = tables
                 .entry(fold_name(&table.name))
@@ -230,6 +238,7 @@ impl ModelIndex {
         }
 
         Self {
+            calendars,
             tables,
             measures,
             expressions,
@@ -243,6 +252,11 @@ impl ModelIndex {
         self.tables
             .get(&fold_name(name))
             .map(|entry| TableHandle(entry.table))
+    }
+
+    /// The table owning a named calendar, independently of table names.
+    pub fn calendar_table(&self, name: &str) -> Option<TableHandle> {
+        self.calendars.get(&fold_name(name)).copied()
     }
 
     /// Resolves a qualified reference, `Table[Name]`.

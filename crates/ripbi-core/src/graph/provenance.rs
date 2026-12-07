@@ -267,7 +267,7 @@ impl BindingSite {
     /// of the kind.
     pub fn key(&self) -> &'static str {
         match self {
-            BindingSite::FieldWell { .. } => "visual_binding",
+            BindingSite::FieldWell { .. } | BindingSite::VisualCalculation => "visual_binding",
             BindingSite::Filter => "filter",
             BindingSite::Sort => "sort",
             BindingSite::Drillthrough => "drillthrough",
@@ -342,6 +342,8 @@ impl DaxExpressionKind {
 /// the report AST.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BindingSite {
+    /// A named calculation on a visual matrix.
+    VisualCalculation,
     /// A field projected into a visual's field well.
     FieldWell {
         /// Role name as written, e.g. `"Category"`, `"Y"`.
@@ -381,6 +383,7 @@ pub enum BindingSite {
 
 fn write_site(f: &mut fmt::Formatter<'_>, site: &BindingSite) -> fmt::Result {
     match site {
+        BindingSite::VisualCalculation => f.write_str("visual calculation"),
         BindingSite::FieldWell { role } => {
             write!(f, "field well {}", Quoted(role.as_str()))
         }

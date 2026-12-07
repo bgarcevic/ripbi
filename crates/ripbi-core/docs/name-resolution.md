@@ -62,7 +62,7 @@ Bare search columns can resolve in the lookup table. A known virtual column
 can also serve as a column in an iterator. An uncertain row source keeps its
 own coverage notice.
 
-The validator covers 101 built-ins. The [DAX Guide function catalog](https://dax.guide/)
+The [DAX Guide function catalog](https://dax.guide/)
 supplied the candidate signatures. Paired Analysis Services queries on a Power BI
 workspace determined which forms ripbi diagnoses. Each probe changed one argument
 in a query-scoped measure and evaluated it. The regression suite exercises the
@@ -77,10 +77,22 @@ same distinctions through the dependency graph.
 | Sampling and query helpers | `SAMPLEAXISWITHLOCALMINMAX` requires columns for its axis and first sampled series. `DEPENDON` and `ALLSELECTEDREMOVE` require columns after their table input. |
 
 The full per-position checks live in [arguments.rs](../src/dax/scope/arguments.rs).
-The scan has no visual-calculation axis or calendar metadata for validating
-visual-only functions such as `ISATLEVEL` and `LOOKUP`, or calendar-only weekly
-signatures. Extra argument counts, column data types, and ambiguous optional
-series settings also fall outside this check. A missing field and a wrong
+Weekly time intelligence requires the **name of a calendar** declared on a model table.
+This applies to `DATESWTD`, `STARTOFWEEK`, `ENDOFWEEK`, `NEXTWEEK`, `PREVIOUSWEEK`,
+`TOTALWTD`, both weekly balance functions, and the `WEEK` overloads of
+`DATEADD`, `DATESINPERIOD` and `PARALLELPERIOD`. The reference keeps its owning
+table reachable. The engine evaluates the calendar's category assignments and date values.
+
+Visual calculations use the projected fields of their own visual. For example,
+`LOOKUP([Revenue], [Year], 2024)` accepts a projected coordinate, while
+`ISATLEVEL([Year])` requires a grouping level. A static PBIR matrix provides
+both the field names and the Rows, Columns and Values roles. On other visuals,
+legacy layouts and field-parameter-driven shapes, ripbi checks explicit argument
+forms and limits name and role checks to what the report establishes.
+Calling a visual-only function from a model or report measure is a broken
+reference. See [visual.rs](../src/dax/scope/visual.rs) for the function list.
+General arity, column data types, data-dependent results and ambiguous optional
+series settings fall outside these checks. A missing field and a wrong
 argument type appear separately on the same owning artifact.
 
 ## Qualified `Table[Name]` falls through to a global measure

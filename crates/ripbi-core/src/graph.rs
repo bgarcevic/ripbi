@@ -110,6 +110,7 @@
 //!             name: NameKey::new("V1"),
 //!             visual_type: "card".to_string(),
 //!             title: None,
+//!             calculations: Default::default(),
 //!             wells: vec![FieldWell {
 //!                 role: "Values".to_string(),
 //!                 projections: vec![Projection {
@@ -876,6 +877,7 @@ mod tests {
                 filters: Vec::new(),
                 binding: None,
                 visuals: vec![Visual {
+                    calculations: Default::default(),
                     name: NameKey::new(visual),
                     visual_type: "card".to_string(),
                     title: None,
@@ -3716,6 +3718,7 @@ mod tests {
                     filters: Vec::new(),
                     binding: None,
                     visuals: vec![Visual {
+                        calculations: Default::default(),
                         name: NameKey::new("V1"),
                         visual_type: "card".to_string(),
                         title: None,

@@ -50,6 +50,7 @@ fn report_binding(table: &str, column: &str) -> ReportModel {
             filters: Vec::new(),
             binding: None,
             visuals: vec![Visual {
+                calculations: Default::default(),
                 name: NameKey::new("V1"),
                 visual_type: "card".to_string(),
                 title: None,

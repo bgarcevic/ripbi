@@ -241,6 +241,7 @@ mod tests {
                 filters: Vec::new(),
                 binding: None,
                 visuals: vec![Visual {
+                    calculations: Default::default(),
                     name: NameKey::new("V1"),
                     visual_type: "card".to_string(),
                     title: None,

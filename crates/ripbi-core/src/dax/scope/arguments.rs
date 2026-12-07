@@ -23,6 +23,8 @@ pub enum ExpectedArgument {
     Column,
     /// A column or a table, depending on the overload.
     ColumnOrTable,
+    /// A named TOM calendar.
+    Calendar,
 }
 
 impl ExpectedArgument {
@@ -57,6 +59,7 @@ impl fmt::Display for InvalidColumnArgument {
             match self.expected {
                 ExpectedArgument::Column => "a column reference",
                 ExpectedArgument::ColumnOrTable => "a column or table",
+                ExpectedArgument::Calendar => "a named calendar",
             }
         )?;
         if self.actual == ArgumentKind::Measure {
@@ -127,6 +130,20 @@ impl Call {
     ) -> Option<ExpectedArgument> {
         use ExpectedArgument::{Column, ColumnOrTable};
         let arity = self.args.len();
+        let calendar = match self.name.as_str() {
+            "STARTOFWEEK" | "ENDOFWEEK" | "DATESWTD" | "PREVIOUSWEEK" | "NEXTWEEK" => i == 0,
+            "TOTALWTD" | "OPENINGBALANCEWEEK" | "CLOSINGBALANCEWEEK" => i == 1,
+            "DATEADD" | "PARALLELPERIOD" | "DATESINPERIOD" if i == 0 => {
+                let interval = if self.name == "DATESINPERIOD" { 3 } else { 2 };
+                self.args.get(interval).is_some_and(
+                    |r| matches!(&tokens[r.clone()], [t] if t.text.eq_ignore_ascii_case("WEEK")),
+                )
+            }
+            _ => false,
+        };
+        if calendar {
+            return Some(ExpectedArgument::Calendar);
+        }
         if requires_column(&self.name, arity, i) {
             return Some(Column);
         }
@@ -206,6 +223,7 @@ impl RowContexts<'_, '_> {
         index: &ModelIndex,
         bindings: &[Binding<'_>],
         report_measures: &HashSet<String>,
+        udf: bool,
     ) -> Vec<InvalidColumnArgument> {
         if super::super::tokens_structural_error(self.tokens).is_some() {
             return Vec::new();
@@ -232,7 +250,29 @@ impl RowContexts<'_, '_> {
                 else {
                     continue;
                 };
-                let Some(actual) = self.non_column(direct, index, &fields, report_measures) else {
+                let actual = self.non_column(direct.clone(), index, &fields, report_measures);
+                let actual = if expected == ExpectedArgument::Calendar {
+                    if let [t] = &self.tokens[direct.clone()]
+                        && matches!(t.kind, K::QuotedTable | K::Identifier)
+                    {
+                        let name = super::unescape_name(if t.kind == K::QuotedTable {
+                            super::refs::quoted_inner(t.text)
+                        } else {
+                            t.text
+                        });
+                        if !self.vars.contains_key(&direct.start)
+                            && (index.calendar_table(&name).is_some()
+                                || (udf
+                                    && t.kind == K::Identifier
+                                    && index.resolve_table(&name).is_none()))
+                        {
+                            continue;
+                        }
+                    }
+                    actual.unwrap_or(ArgumentKind::Expression)
+                } else if let Some(actual) = actual {
+                    actual
+                } else {
                     continue;
                 };
                 // A resolved measure is scalar. More complex expressions and VARs

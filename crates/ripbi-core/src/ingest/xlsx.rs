@@ -212,6 +212,7 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
 
 fn empty_visual() -> Visual {
     Visual {
+        calculations: Default::default(),
         name: NameKey::new(""),
         visual_type: String::new(),
         title: None,

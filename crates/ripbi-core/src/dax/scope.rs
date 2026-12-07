@@ -9,7 +9,9 @@ use super::{Binding, RawRef, Token, TokenKind as K, bind, refs, tokenize, unesca
 use crate::{DaxExpressionKind as Kind, DaxExpressionRef, ModelIndex, TabularDatabase};
 
 mod arguments;
+mod visual;
 pub use arguments::{ArgumentKind, ExpectedArgument, InvalidColumnArgument};
+pub(crate) use visual::{visual_errors, visual_only};
 
 /// Bind the references in a model or report expression, in source order. The
 /// containing table identifies the owner. An iterator can establish a different
@@ -99,7 +101,13 @@ pub(crate) fn analyze<'s>(
             })
             .collect();
     let invalid = report_measures.map_or_else(Vec::new, |measures| {
-        syntax.invalid_arguments(expression.text, index, &bindings, measures)
+        syntax.invalid_arguments(
+            expression.text,
+            index,
+            &bindings,
+            measures,
+            expression.kind == Kind::Function,
+        )
     });
     (bindings, invalid)
 }

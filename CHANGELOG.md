@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIN`. Coverage spans 101 functions, including relationship endpoints,
   grouping columns and date inputs. Diagnostics name the function, argument
   position and supplied expression.
+- Broken references now checks 14 visual-only DAX functions against their
+  evaluation context. Matrix diagnostics identify the visual calculation and its
+  invalid projected column or grouping level. Eight weekly time-intelligence
+  functions and three `WEEK` overloads check for a declared model calendar.
 - Desktop **Broken references** shows the report and location of each broken
   binding. Broken DAX definitions show their source file, declaration line when
   available, and any affected visuals found by the scan.

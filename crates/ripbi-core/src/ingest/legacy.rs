@@ -187,9 +187,11 @@ fn visual(
     collect_targets(&config, &source_aliases, &mut targets);
     collect_targets(&query, &source_aliases, &mut targets);
     collect_targets(&transforms, &source_aliases, &mut targets);
-    collect_visual_calculations(container, &mut targets);
-    collect_visual_calculations(&config, &mut targets);
-    collect_visual_calculations(&query, &mut targets);
+    let mut calculations = crate::report::VisualCalculations::default();
+    collect_visual_calculations(container, &mut targets, &mut calculations);
+    collect_visual_calculations(&config, &mut targets, &mut calculations);
+    collect_visual_calculations(&query, &mut targets, &mut calculations);
+    collect_visual_calculations(&transforms, &mut targets, &mut calculations);
     let mut unique = HashSet::new();
     targets.retain(|target| unique.insert(target.clone()));
     let wells = vec![FieldWell {
@@ -234,6 +236,7 @@ fn visual(
     Visual {
         name: NameKey::new(&name),
         visual_type: visual_type.to_string(),
+        calculations,
         title: super::pbir::visual_title(inner.get("vcObjects")),
         wells,
         filters,
@@ -493,14 +496,39 @@ fn source_ref_table<'a>(
     })
 }
 
-fn collect_visual_calculations(value: &Value, targets: &mut Vec<FieldTarget>) {
+fn collect_visual_calculations(
+    value: &Value,
+    targets: &mut Vec<FieldTarget>,
+    calculations: &mut crate::report::VisualCalculations,
+) {
     match value {
         Value::Array(items) => {
             for item in items {
-                collect_visual_calculations(item, targets);
+                collect_visual_calculations(item, targets, calculations);
             }
         }
         Value::Object(object) => {
+            for calc in object
+                .get("visualCalculations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .chain(object.get("NativeVisualCalculation"))
+            {
+                if let (Some(name), Some(expr)) = (
+                    calc.get("Name").and_then(Value::as_str),
+                    calc.get("Expression").and_then(Value::as_str),
+                ) && calc
+                    .get("Language")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.eq_ignore_ascii_case("dax"))
+                {
+                    let pair = (name.to_owned(), expr.to_owned());
+                    if !calculations.expressions.contains(&pair) {
+                        calculations.expressions.push(pair);
+                    }
+                }
+            }
             if object.get("Name").and_then(Value::as_str).is_some()
                 && let Some(expression) = object.get("Expression").and_then(Value::as_str)
             {
@@ -511,7 +539,7 @@ fn collect_visual_calculations(value: &Value, targets: &mut Vec<FieldTarget>) {
                 }
             }
             for child in object.values() {
-                collect_visual_calculations(child, targets);
+                collect_visual_calculations(child, targets, calculations);
             }
         }
         _ => {}

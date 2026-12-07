@@ -29,6 +29,10 @@ use super::provenance::BindingEdge;
 pub enum BrokenReason {
     /// The written qualifier names a table the model does not have.
     TableNotFound,
+    /// A native visual calculation violates its visual-matrix signature.
+    InvalidVisualCalculation(String),
+    /// A report's inline DAX measure supplies an invalid built-in argument or context.
+    InvalidNativeMeasure(String),
     /// The table exists but the written column does not.
     FieldNotFound,
     /// The written measure matches no report measure and no model measure.
@@ -49,6 +53,17 @@ pub enum BrokenReason {
     },
 }
 
+impl BrokenReason {
+    /// The diagnostic for DAX authored in a visual.
+    pub fn detail(&self) -> Option<&str> {
+        if let Self::InvalidVisualCalculation(detail) | Self::InvalidNativeMeasure(detail) = self {
+            Some(detail)
+        } else {
+            None
+        }
+    }
+}
+
 /// An artifact with a missing DAX field or an invalid column argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenArtifact {
@@ -60,12 +75,15 @@ pub struct BrokenArtifact {
     pub unresolved_references: Vec<String>,
     /// Invalid arguments at known column-only parameter positions.
     pub invalid_arguments: Vec<dax::InvalidColumnArgument>,
+    /// Calls requiring a visual matrix in a model or report measure.
+    pub visual_only_functions: Vec<String>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct ArtifactErrors {
     pub missing: Vec<String>,
     pub arguments: Vec<dax::InvalidColumnArgument>,
+    pub visual_only_functions: Vec<String>,
 }
 
 /// Artifact identity must include the report because report measures are only
@@ -165,6 +183,12 @@ pub(super) fn broken_artifacts(
         }
         for binding in bindings {
             let raw = binding.raw();
+            if let Some(function) = model_visual_call(raw, index) {
+                out.entry(key.clone())
+                    .or_default()
+                    .visual_only_functions
+                    .push(function);
+            }
             if binding.is_unresolved()
                 && matches!(raw, RawRef::Field { .. })
                 && !extra_field_resolves(db, index, raw, report_measures, &query_time)
@@ -195,10 +219,20 @@ pub(super) fn broken_artifacts(
     for errors in out.values_mut() {
         errors.missing.sort();
         errors.missing.dedup();
+        errors.visual_only_functions.sort();
+        errors.visual_only_functions.dedup();
         errors.arguments.sort();
         errors.arguments.dedup();
     }
     out
+}
+
+fn model_visual_call(raw: &RawRef<'_>, index: &ModelIndex) -> Option<String> {
+    let RawRef::Function { name, .. } = raw else {
+        return None;
+    };
+    let function = name.to_ascii_uppercase();
+    (dax::visual_only(&function) && index.resolve_function(name).is_none()).then_some(function)
 }
 
 /// Whether a Fabric-app literal reads as DAX: it carries a field reference
@@ -330,9 +364,10 @@ pub(super) fn native_measure_breakage(
     index: &ModelIndex,
     report: &ReportModel,
     report_index: usize,
-    text: &str,
+    native: &crate::report::NativeMeasure,
     broken_artifacts: &HashMap<ArtifactKey, ArtifactErrors>,
 ) -> Vec<(FieldTarget, BrokenReason)> {
+    let text = native.expression.as_str();
     let report_measures: HashSet<String> = report
         .measures
         .iter()
@@ -345,8 +380,22 @@ pub(super) fn native_measure_breakage(
     query_time.extend(constructors::COLUMN_NAMES.map(str::to_string));
     let variables = variable_names(text);
     let mut out: Vec<(FieldTarget, BrokenReason)> = Vec::new();
-    for raw in dax::references(text) {
-        let RawRef::Field { table, name, .. } = &raw else {
+    let expression = crate::DaxExpressionRef {
+        owner: crate::ExpressionOwner::ReportMeasure {
+            measure: native.proposed_name.as_deref().unwrap_or(""),
+        },
+        kind: crate::DaxExpressionKind::ReportMeasure,
+        home_table: None,
+        text,
+    };
+    let (bindings, arguments) = dax::analyze(db, index, &expression, Some(&report_measures));
+    let mut diagnostics: Vec<_> = arguments.iter().map(ToString::to_string).collect();
+    for binding in bindings {
+        let raw = binding.raw();
+        if let Some(function) = model_visual_call(raw, index) {
+            diagnostics.push(format!("{function} requires a visual calculation."));
+        }
+        let RawRef::Field { table, name, .. } = raw else {
             continue;
         };
         let name = NameKey::new(unescape_name(name).as_ref());
@@ -374,7 +423,7 @@ pub(super) fn native_measure_breakage(
             table.is_none() && !index.resolve_columns(name.as_str()).is_empty();
         let mut reasons = Vec::new();
         if !row_context_column
-            && !field_resolves(db, index, None, &raw, &report_measures, &query_time)
+            && !field_resolves(db, index, None, raw, &report_measures, &query_time)
         {
             reasons.push(match &table {
                 None => BrokenReason::MeasureNotFound,
@@ -419,6 +468,14 @@ pub(super) fn native_measure_breakage(
                 out.push(finding);
             }
         }
+    }
+    if !diagnostics.is_empty() {
+        diagnostics.sort();
+        diagnostics.dedup();
+        out.push((
+            FieldTarget::NativeMeasure(Box::new(native.clone())),
+            BrokenReason::InvalidNativeMeasure(diagnostics.join(" ")),
+        ));
     }
     out
 }

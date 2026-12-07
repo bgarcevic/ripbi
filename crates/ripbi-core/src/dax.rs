@@ -38,8 +38,8 @@ pub mod duplicates;
 pub mod lexer;
 pub mod refs;
 mod scope;
-pub(crate) use scope::analyze;
 pub use scope::{ArgumentKind, ExpectedArgument, InvalidColumnArgument, bind_expression};
+pub(crate) use scope::{analyze, visual_errors, visual_only};
 pub(crate) mod variables;
 
 pub use duplicates::{DuplicateGroup, DuplicateMember, duplicate_measures, fingerprint};
@@ -206,7 +206,11 @@ pub fn bind<'a>(
         }
         RawRef::Table { name, .. } => {
             let name = unescape_name(name);
-            if let Some(table) = index.resolve_table(&name).and_then(|h| db.table(h)) {
+            if let Some(table) = index
+                .resolve_table(&name)
+                .or_else(|| index.calendar_table(&name))
+                .and_then(|h| db.table(h))
+            {
                 targets.push(ObjectId::Table {
                     table: NameKey::new(table.name.as_str()),
                 });

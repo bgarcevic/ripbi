@@ -298,3 +298,36 @@ fn native_measures_compare_against_a_baseline() {
     let (code, stdout, _) = run_scan(&args(), &head, "");
     assert_eq!(code, 0, "baseline breakage does not gate:\n{stdout}");
 }
+
+#[test]
+fn inline_measures_require_model_context_and_declared_calendars() {
+    let temp = copy("native-visual-context");
+    edit(
+        &temp.0,
+        V1,
+        V1_TAIL,
+        "_rows[Amount]), [Example Total]) + ISATLEVEL([Example Total]) + TOTALWTD(1,ExampleTable[Amount])",
+    );
+    let (code, stdout, _) = run_scan(
+        &ScanArgs {
+            broken: true,
+            ..scan_args(&temp.0)
+        },
+        &temp.0,
+        "",
+    );
+    assert_eq!(code, 1, "{stdout}");
+    let payload = json_payload(&stdout);
+    let broken = payload["broken"].as_array().unwrap();
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0]["reason"], "invalid_native_measure");
+    let detail = broken[0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("ISATLEVEL requires a visual calculation."),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("TOTALWTD argument 2 requires a named calendar."),
+        "{detail}"
+    );
+}

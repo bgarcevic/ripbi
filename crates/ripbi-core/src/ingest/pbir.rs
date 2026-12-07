@@ -711,8 +711,10 @@ fn visual(value: &Value, folder: &str, ctx: &mut Ctx) -> Option<Visual> {
         ctx,
         "/visual/visualContainerObjects",
     );
+    let calculations = visual_calculations(query, visual_type);
     let mut wells = wells(
         query.and_then(|query| query.get("queryState")),
+        &calculations,
         ctx,
         "/visual/query/queryState",
     );
@@ -728,6 +730,7 @@ fn visual(value: &Value, folder: &str, ctx: &mut Ctx) -> Option<Visual> {
         name: NameKey::new(value.get("name").and_then(Value::as_str).unwrap_or(folder)),
         visual_type: visual_type.to_string(),
         title: visual_title(inner.get("visualContainerObjects")),
+        calculations,
         wells,
         filters,
         sorts: query
@@ -1606,11 +1609,96 @@ fn collect_fields(
 
 // --- Visual binding sites ----------------------------------------------------
 
+/// Read local names from projections, before computed fields are flattened
+/// into model dependency edges. A renamed or hidden projection still exists.
+fn visual_calculations(
+    query: Option<&Value>,
+    visual_type: &str,
+) -> crate::report::VisualCalculations {
+    use crate::report::{VisualCalculations, VisualFieldRole};
+    let mut shape = VisualCalculations::default();
+    let Some(query) = query else { return shape };
+    let Some(state) = query.get("queryState").and_then(Value::as_object) else {
+        return shape;
+    };
+    for role in state.values() {
+        for p in role
+            .get("projections")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(calc) = p.pointer("/field/NativeVisualCalculation")
+                && calc
+                    .get("Language")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.eq_ignore_ascii_case("dax"))
+                && let Some(expr) = calc.get("Expression").and_then(Value::as_str)
+            {
+                let name = calc
+                    .get("Name")
+                    .and_then(Value::as_str)
+                    .or_else(|| p.get("nativeQueryRef").and_then(Value::as_str))
+                    .unwrap_or("Visual calculation");
+                shape.expressions.push((name.to_owned(), expr.to_owned()));
+            }
+        }
+    }
+    if shape.expressions.is_empty() {
+        return shape;
+    }
+    // A matrix's Rows and Columns are dimensions. Other visual types and
+    // field parameters may supply extra levels or names at runtime.
+    let matrix = visual_type.eq_ignore_ascii_case("pivotTable");
+    shape.complete = matrix && query.get("queryFieldParametersByRole").is_none();
+    for (role, data) in state {
+        if data.get("fieldParameters").is_some() {
+            shape.complete = false;
+        }
+        let Some(projections) = data.get("projections").and_then(Value::as_array) else {
+            shape.complete = false;
+            continue;
+        };
+        for p in projections {
+            let field_role = match (matrix, role.as_str()) {
+                (true, "Rows" | "Columns") => VisualFieldRole::Grouping,
+                (true, "Values") => VisualFieldRole::Value,
+                _ => VisualFieldRole::Unknown,
+            };
+            let names = [
+                p.get("displayName"),
+                p.get("nativeQueryRef"),
+                p.pointer("/field/NativeVisualCalculation/Name"),
+            ];
+            if names.iter().all(|n| n.and_then(Value::as_str).is_none()) {
+                shape.complete = false;
+            }
+            for name in names.into_iter().flatten().filter_map(Value::as_str) {
+                shape
+                    .fields
+                    .entry(NameKey::new(name))
+                    .and_modify(|current| {
+                        if *current != field_role {
+                            *current = VisualFieldRole::Unknown;
+                        }
+                    })
+                    .or_insert(field_role);
+            }
+        }
+    }
+    shape
+}
+
 /// Parses a visual query's `queryState`: role name → projections, plus the
 /// report-local field parameters behind which the role's fields can swap.
 /// Roles follow the JSON library's map order (alphabetical); projections keep
 /// their file order.
-fn wells(query_state: Option<&Value>, ctx: &mut Ctx, location: &str) -> Vec<FieldWell> {
+fn wells(
+    query_state: Option<&Value>,
+    calculations: &crate::report::VisualCalculations,
+    ctx: &mut Ctx,
+    location: &str,
+) -> Vec<FieldWell> {
     let Some(state) = query_state.and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -1646,6 +1734,18 @@ fn wells(query_state: Option<&Value>, ctx: &mut Ctx, location: &str) -> Vec<Fiel
                                 {
                                     for raw in dax::references(expression) {
                                         if let dax::RawRef::Field { table, name, .. } = raw {
+                                            // A projected alias belongs to the visual. Its own
+                                            // field well supplies the model dependency.
+                                            if table.is_none()
+                                                && (calculations.complete
+                                                    || calculations.fields.contains_key(
+                                                        &NameKey::new(
+                                                            dax::unescape_name(name).as_ref(),
+                                                        ),
+                                                    ))
+                                            {
+                                                continue;
+                                            }
                                             found.push(FieldTarget::Written(FieldRef {
                                                 table: table.map(NameKey::new),
                                                 name: NameKey::new(name),
@@ -1682,7 +1782,12 @@ fn wells(query_state: Option<&Value>, ctx: &mut Ctx, location: &str) -> Vec<Fiel
                                         unique.push(target);
                                     }
                                 }
-                                if unique.is_empty() {
+                                if unique.is_empty()
+                                    && field
+                                        .pointer("/NativeVisualCalculation/Expression")
+                                        .and_then(Value::as_str)
+                                        .is_none()
+                                {
                                     ctx.notice(
                                         field_location.clone(),
                                         SkipKind::MalformedValue,
@@ -2894,7 +2999,12 @@ mod tests {
                 path: Path::new("test/visual.json"),
                 skips: &mut skips,
             };
-            let out = wells(Some(&value), &mut ctx, "/visual/query/queryState");
+            let out = wells(
+                Some(&value),
+                &Default::default(),
+                &mut ctx,
+                "/visual/query/queryState",
+            );
             (out, skips)
         }
 

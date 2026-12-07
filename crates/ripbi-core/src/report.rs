@@ -277,6 +277,8 @@ pub struct Visual {
     /// tells a user which visual a finding means, since `name` is a generated
     /// ID nobody sees in Power BI Desktop. `None` for auto-generated titles.
     pub title: Option<String>,
+    /// Native DAX evaluated over the visual matrix.
+    pub calculations: VisualCalculations,
     /// Field wells (PBIR `query.queryState`): role → projections.
     pub wells: Vec<FieldWell>,
     /// Filters applied to this visual only.
@@ -292,6 +294,28 @@ pub struct Visual {
     /// Page used as this visual's tooltip, by page object name. A report-internal
     /// reference: it keeps the page reachable, not a model object.
     pub tooltip_page: Option<NameKey>,
+}
+
+/// The field namespace of a single visual, including hidden projections.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VisualCalculations {
+    /// Author-facing calculation name and its DAX expression.
+    pub expressions: Vec<(String, String)>,
+    /// The role each projected name plays in the visual matrix.
+    pub fields: std::collections::BTreeMap<NameKey, VisualFieldRole>,
+    /// Every projection has a known visual name and the shape is static.
+    pub complete: bool,
+}
+
+/// What the report establishes about a projected field in a visual calculation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisualFieldRole {
+    /// A grouping level on the rows or columns axis.
+    Grouping,
+    /// A projected value such as a measure.
+    Value,
+    /// The visual does not identify this role, or assigns it conflicting roles.
+    Unknown,
 }
 
 /// One field well of a visual: everything projected into a single role.
@@ -946,6 +970,7 @@ mod tests {
 
     fn visual(name: &str, visual_type: &str) -> Visual {
         Visual {
+            calculations: Default::default(),
             name: NameKey::new(name),
             visual_type: visual_type.to_string(),
             title: None,

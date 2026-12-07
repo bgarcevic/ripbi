@@ -129,6 +129,7 @@ fn golden_report() -> ReportModel {
                 binding: None,
                 visuals: vec![
                     Visual {
+                        calculations: Default::default(),
                         name: NameKey::new("V1"),
                         visual_type: "slicer".to_string(),
                         title: None,
@@ -159,6 +160,7 @@ fn golden_report() -> ReportModel {
                         tooltip_page: None,
                     },
                     Visual {
+                        calculations: Default::default(),
                         name: NameKey::new("V2"),
                         visual_type: "card".to_string(),
                         title: None,
@@ -225,6 +227,7 @@ fn golden_report() -> ReportModel {
             filters: Vec::new(),
             binding: None,
             visuals: vec![Visual {
+                calculations: Default::default(),
                 name: NameKey::new("VM"),
                 visual_type: "card".to_string(),
                 title: None,

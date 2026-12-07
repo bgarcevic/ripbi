@@ -759,3 +759,83 @@ fn json_distinguishes_a_column_or_table_argument_from_a_scalar_measure() {
         }
     }
 }
+
+#[test]
+fn visual_calculation_errors_follow_the_projected_names_and_report_location() {
+    use serde_json::json;
+    let temp = TempDir::new("visual-calculation-bindings");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.Report/definition/pages/P1/visuals/V1/visual.json");
+    let mut visual: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    visual["visual"]["visualType"] = json!("pivotTable");
+    let state = &mut visual["visual"]["query"]["queryState"];
+    state["Rows"] = json!({"projections":[{
+        "field":{"Column":{"Expression":{"SourceRef":{"Entity":"Sales"}},"Property":"Amount"}},
+        "queryRef":"Sales.Amount","nativeQueryRef":"Year"
+    }]});
+    let values = state["Values"]["projections"].as_array_mut().unwrap();
+    values[0]["nativeQueryRef"] = json!("Revenue");
+    for (name, expression) in [
+        ("Lookup revenue", "LOOKUP([Revenue],[Year],2024)"),
+        ("Check level", "ISATLEVEL([Revenue])"),
+        ("Missing coordinate", "LOOKUP([Revenue],[Legacy],0)"),
+    ] {
+        values.push(json!({"field":{"NativeVisualCalculation":{"Name":name,"Language":"dax","Expression":expression}},
+                           "queryRef":name,"nativeQueryRef":name}));
+    }
+    std::fs::write(&path, visual.to_string()).unwrap();
+    let args = ScanArgs {
+        broken: true,
+        ..json_args(temp.0.join("Mini.pbip"))
+    };
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    let payload = json_payload(&stdout);
+    assert_eq!(code, 1);
+    let broken = payload["broken"].as_array().unwrap();
+    assert_eq!(broken.len(), 2, "{stdout}");
+    for row in broken {
+        assert_eq!(row["reason"], "invalid_visual_calculation");
+        let location = row["location"].as_str().unwrap();
+        assert!(
+            location.contains("P1") && location.contains("V1"),
+            "{location}"
+        );
+    }
+    assert!(broken.iter().any(|r| {
+        r["detail"]
+            .as_str()
+            .unwrap()
+            .contains("[Revenue]) is a value")
+    }));
+    assert!(broken.iter().any(|r| {
+        r["detail"]
+            .as_str()
+            .unwrap()
+            .contains("[Legacy]) is absent")
+    }));
+    // When a field parameter supplies the rows, the complete list of names is
+    // determined at runtime. The statically projected value still has a known role.
+    let mut dynamic = visual.clone();
+    dynamic["visual"]["query"]["queryState"]["Rows"]["fieldParameters"] = json!([{
+        "index": 0, "length": 1, "parameterExpr": {
+            "Column": {"Expression": {"SourceRef": {"Entity": "Sales"}}, "Property": "Amount"}
+        }
+    }]);
+    std::fs::write(&path, dynamic.to_string()).unwrap();
+    let (_, stdout, _) = run_scan(&args, &temp.0, "");
+    let payload = json_payload(&stdout);
+    let broken = payload["broken"].as_array().unwrap();
+    assert_eq!(broken.len(), 1, "{stdout}");
+    assert!(broken[0]["detail"].as_str().unwrap().contains("ISATLEVEL"));
+
+    let fixed = visual
+        .to_string()
+        .replace("ISATLEVEL([Revenue])", "ISATLEVEL([Year])")
+        .replace("LOOKUP([Revenue],[Legacy],0)", "LOOKUP([Revenue],[Year],0)");
+    std::fs::write(&path, fixed).unwrap();
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0, "{stdout}");
+}

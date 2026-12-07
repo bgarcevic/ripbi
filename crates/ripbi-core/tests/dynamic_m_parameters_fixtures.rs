@@ -41,6 +41,7 @@ fn report() -> ReportModel {
             filters: Vec::new(),
             binding: None,
             visuals: vec![Visual {
+                calculations: Default::default(),
                 name: NameKey::new("Slicer"),
                 visual_type: "slicer".to_string(),
                 title: None,

@@ -540,6 +540,7 @@ fn report_node(path: &Path, report: &ReportModel, broken: &[&BrokenBinding]) -> 
             UnresolvedNode {
                 target: r.target.label(),
                 reason: r.missing_reason(),
+                detail: None,
                 artifact: None,
                 binding_site: format!("{} of {} at line {}", r.property, r.owner, r.line),
             }
@@ -673,6 +674,8 @@ fn unresolved_node(binding: &BrokenBinding) -> UnresolvedNode {
         BrokenReason::BoundArtifactBroken { artifact, .. } => {
             ("bound_artifact_broken", Some(artifact.to_string()))
         }
+        BrokenReason::InvalidNativeMeasure(_) => ("invalid_native_measure", None),
+        BrokenReason::InvalidVisualCalculation(_) => ("invalid_visual_calculation", None),
         BrokenReason::TableNotFound => ("table_not_found", None),
         BrokenReason::FieldNotFound => ("field_not_found", None),
         BrokenReason::MeasureNotFound => ("measure_not_found", None),
@@ -681,6 +684,7 @@ fn unresolved_node(binding: &BrokenBinding) -> UnresolvedNode {
     };
     UnresolvedNode {
         target: binding.target.to_string(),
+        detail: binding.reason.detail().map(str::to_owned),
         reason,
         artifact,
         binding_site: site_of(&binding.edge.kind),
@@ -706,6 +710,7 @@ fn kind_of(target: &FieldTarget) -> &'static str {
 /// `app_code:<file>:<line>`, `query:<connection>`.
 fn site_of(site: &BindingSite) -> String {
     match site {
+        BindingSite::VisualCalculation => "visual_calculation".to_owned(),
         BindingSite::FieldWell { role } => format!("field_well:{role}"),
         BindingSite::Filter => "filter".to_string(),
         BindingSite::Sort => "sort".to_string(),
@@ -858,6 +863,8 @@ pub struct FilterNode {
 /// One reference that resolves to nothing in the model.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UnresolvedNode {
+    /// Detailed DAX diagnostic for a visual calculation or an inline measure.
+    pub detail: Option<String>,
     /// The written reference, e.g. `'Sales'[Color]`.
     pub target: String,
     /// Why it does not resolve — snake_case, the same vocabulary as `scan`'s

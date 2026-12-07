@@ -149,6 +149,7 @@ impl Builder {
                 report_index: key.report_index,
                 unresolved_references: errors.missing,
                 invalid_arguments: errors.arguments,
+                visual_only_functions: errors.visual_only_functions,
             })
             .collect();
         artifacts.sort_by(|a, b| {
@@ -710,6 +711,39 @@ impl Builder {
         report_index: usize,
     ) {
         let report_name = report.name.as_ref().map(NameKey::new);
+        for (pages, mobile) in [(&report.pages, false), (&report.mobile_pages, true)] {
+            for page in pages {
+                for visual in &page.visuals {
+                    for (name, expr) in &visual.calculations.expressions {
+                        let errors = dax::visual_errors(expr, &visual.calculations);
+                        if !errors.is_empty() {
+                            self.broken.push(BrokenBinding {
+                                report_index,
+                                edge: BindingEdge {
+                                    kind: BindingSite::VisualCalculation,
+                                    report: report_name.clone(),
+                                    page: Some(page.name.clone()),
+                                    visual: Some(visual.name.clone()),
+                                    bookmark: None,
+                                    mobile,
+                                    labels: site_labels(
+                                        report,
+                                        Some(&page.name),
+                                        Some(&visual.name),
+                                        mobile,
+                                    ),
+                                },
+                                target: FieldTarget::Written(crate::FieldRef {
+                                    table: None,
+                                    name: NameKey::new(name),
+                                }),
+                                reason: BrokenReason::InvalidVisualCalculation(errors.join(" ")),
+                            });
+                        }
+                    }
+                }
+            }
+        }
         for binding in report.bindings() {
             let edge = BindingEdge {
                 kind: binding_site(binding.kind),
@@ -734,7 +768,7 @@ impl Builder {
                     index,
                     report,
                     report_index,
-                    &native.expression,
+                    native,
                     &self.broken_artifacts,
                 ) {
                     self.broken.push(BrokenBinding {

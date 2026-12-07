@@ -123,6 +123,7 @@ fn dead_chain() -> (TabularDatabase, ReportModel) {
             filters: Vec::new(),
             binding: None,
             visuals: vec![Visual {
+                calculations: Default::default(),
                 name: NameKey::new("Card"),
                 visual_type: "card".to_string(),
                 title: None,

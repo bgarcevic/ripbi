@@ -928,6 +928,7 @@ fn analyze(
                 .as_mut()
                 .map(|loc| loc.line(&entry, path, r.line).clone());
             let out = BrokenOut {
+                detail: None,
                 source,
                 report: path.display().to_string(),
                 target,
@@ -992,6 +993,7 @@ fn analyze(
             _ => (None, None),
         };
         let out = BrokenOut {
+            detail: binding.reason.detail().map(str::to_owned),
             source,
             report: report_paths[binding.report_index].display().to_string(),
             target,
@@ -1054,6 +1056,7 @@ fn analyze(
                 .map(|index| report_paths[index].display().to_string()),
             unresolved_references: artifact.unresolved_references.clone(),
             invalid_arguments: artifact.invalid_arguments.clone(),
+            visual_only_functions: artifact.visual_only_functions.clone(),
         };
         if is_existing {
             kept_existing.broken_artifacts.push(out);
@@ -2312,6 +2315,8 @@ fn unused_storage(
 fn reason_code(reason: &BrokenReason) -> &'static str {
     match reason {
         BrokenReason::BoundArtifactBroken { .. } => "bound_artifact_broken",
+        BrokenReason::InvalidNativeMeasure(_) => "invalid_native_measure",
+        BrokenReason::InvalidVisualCalculation(_) => "invalid_visual_calculation",
         BrokenReason::TableNotFound => "table_not_found",
         BrokenReason::FieldNotFound => "field_not_found",
         BrokenReason::MeasureNotFound => "measure_not_found",

@@ -321,8 +321,11 @@ field, or an unknown property produces a notice.
   it produces no binding and no notice; a subquery's own `Select` columns are
   walked with the subquery's aliases, so the model fields behind a
   calculation do bind. A `SelectRef` name (a calculation output referenced
-  elsewhere in the same visual) cannot be resolved here, and a
-  `NativeVisualCalculation` projection in a field well is not yet modeled.
+  elsewhere in the same visual) can still lack an identifiable source. For
+  `NativeVisualCalculation` projections, ripbi reads the authored DAX and
+  resolves visual column arguments against the owning visual's projected names.
+  Static matrices also distinguish group levels from values. See
+  [DAX name resolution](name-resolution.md).
 - **Bookmark-saved display state.** `singleVisual.orderBy` (saved sort),
   saved formatting merges (`singleVisual.objects`, `explorationState.objects`
   — a conditional-formatting rule changed only inside a bookmark would be

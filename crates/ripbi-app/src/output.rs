@@ -249,6 +249,8 @@ pub struct BrokenOut {
     pub target: String,
     /// Why it does not resolve — a snake_case code, the `--plain`/JSON form.
     pub reason: &'static str,
+    /// Detailed DAX diagnostic for a visual calculation or an inline measure.
+    pub detail: Option<String>,
     /// The broken artifact the binding lands on, for the
     /// `bound_artifact_broken` reason; `None` otherwise.
     pub bound_artifact: Option<String>,
@@ -279,6 +281,8 @@ pub struct BrokenArtifactOut {
     pub unresolved_references: Vec<String>,
     /// Authored arguments that violate a built-in column-only signature.
     pub invalid_arguments: Vec<ripbi_core::dax::InvalidColumnArgument>,
+    /// Visual-only calls in this expression.
+    pub visual_only_functions: Vec<String>,
 }
 
 /// Two or more measures whose DAX is the same once whitespace, comments,
@@ -470,6 +474,9 @@ pub const KEEP_HINT: &str = "Remove the new unused objects, or if something outs
 /// The human phrase for one broken binding's reason: what the engine would
 /// render as an error state, said statically.
 pub fn reason_phrase(binding: &BrokenOut) -> String {
+    if let Some(detail) = &binding.detail {
+        return detail.clone();
+    }
     match (binding.reason, binding.bound_artifact.as_deref()) {
         ("bound_artifact_broken", Some(artifact)) => {
             format!("bound artifact {artifact} has a DAX error")

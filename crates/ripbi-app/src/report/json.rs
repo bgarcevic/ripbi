@@ -95,6 +95,7 @@ fn json_unresolved(unresolved: &UnresolvedNode) -> JsonUnresolved {
     JsonUnresolved {
         target: unresolved.target.clone(),
         reason: unresolved.reason,
+        detail: unresolved.detail.clone(),
         bound_artifact: unresolved.artifact.clone(),
         binding_site: unresolved.binding_site.clone(),
     }
@@ -172,6 +173,8 @@ struct JsonFilter {
 
 #[derive(Serialize)]
 struct JsonUnresolved {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     target: String,
     /// The same vocabulary as `scan`'s broken bindings.
     reason: &'static str,
@@ -234,6 +237,7 @@ mod tests {
                             target: "'Sales'[Gone]".to_string(),
                             reason: "field_not_found",
                             artifact: None,
+                            detail: None,
                             binding_site: "field_well:Values".to_string(),
                         }],
                     }],

@@ -447,6 +447,9 @@ impl<'a> Context<'a> {
                 artifact.unresolved_references.join(", ")
             )
         };
+        for name in &artifact.visual_only_functions {
+            message.push_str(&format!(" {name} requires a visual calculation."));
+        }
         for error in &artifact.invalid_arguments {
             message.push(' ');
             message.push_str(&error.to_string());

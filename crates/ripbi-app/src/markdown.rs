@@ -151,6 +151,12 @@ fn rows(report: &ScanOutput) -> Vec<(String, String, String)> {
         }
         details.extend(
             artifact
+                .visual_only_functions
+                .iter()
+                .map(|name| format!("{name} requires a visual calculation.")),
+        );
+        details.extend(
+            artifact
                 .invalid_arguments
                 .iter()
                 .map(|error| cell(&error.to_string())),

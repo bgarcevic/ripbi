@@ -164,6 +164,9 @@ fn write_broken_artifacts(
             Some(path) => writeln!(out, "  {} — in report {path}", artifact.id)?,
             None => writeln!(out, "  {}", artifact.id)?,
         }
+        for name in &artifact.visual_only_functions {
+            writeln!(out, "    {name} requires a visual calculation.")?;
+        }
         for error in &artifact.invalid_arguments {
             writeln!(out, "    {error}")?;
         }
@@ -985,6 +988,7 @@ mod tests {
 
     fn broken(target: &str, reason: &'static str, artifact: Option<&str>) -> BrokenOut {
         BrokenOut {
+            detail: None,
             report: "Mini.Report".to_string(),
             source: None,
             target: target.to_string(),
