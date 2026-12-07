@@ -86,9 +86,6 @@ def expected_owners(sample, rule_id, capture):
     expected = list(capture["findings"].get(rule_id, []))
     if sample == "untyped-columns" and rule_id in INFERRED_TYPE_RULES:
         return capture["ours"][rule_id]
-    if (sample, rule_id) == ("rule-zoo", "UNNECESSARY_COLUMNS"):
-        # The calculation item 'Bare Ordinal' uses this column in MAX([Ordinal]).
-        expected.remove("'Time Intelligence'[Ordinal]")
     if (sample, rule_id) == ("rule-zoo", "AVOID_DUPLICATE_MEASURES"):
         # Both formulas are the literal 1. ripbi groups expressions of four
         # or more tokens. The two SUM measures still have to match the capture.

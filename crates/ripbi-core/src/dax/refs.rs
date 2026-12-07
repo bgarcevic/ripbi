@@ -197,7 +197,7 @@ impl RawRef<'_> {
     }
 }
 
-fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
+pub(super) fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
     let mut out = Vec::new();
     let mut index = 0usize;
 

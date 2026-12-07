@@ -130,9 +130,7 @@ pub(super) fn broken_artifacts(
     index: &ModelIndex,
 ) -> HashMap<ArtifactKey, Vec<String>> {
     let mut out: HashMap<ArtifactKey, Vec<String>> = HashMap::new();
-    let mut scan = |text: &str,
-                    home_table: Option<&str>,
-                    owner: &ObjectId,
+    let mut scan = |expression: &crate::DaxExpressionRef,
                     report_index: Option<usize>,
                     report_measures: &HashSet<String>| {
         // The names query time can introduce: extension columns named by a
@@ -143,18 +141,20 @@ pub(super) fn broken_artifacts(
         // lexically visible without scope analysis, and the
         // over-approximation is under-claim — the worst case is a typo that
         // coincides with a string in the same measure going unflagged.
-        let mut query_time: HashSet<String> = dax::quoted_names(text)
+        let mut query_time: HashSet<String> = dax::quoted_names(expression.text)
             .into_iter()
             .map(|name| fold_name(name.as_ref()))
             .collect();
         query_time.extend(constructors::COLUMN_NAMES.map(str::to_string));
-        for raw in dax::references(text) {
-            if matches!(raw, RawRef::Field { .. })
-                && !field_resolves(db, index, home_table, &raw, report_measures, &query_time)
+        for binding in dax::bind_expression(db, index, expression) {
+            let raw = binding.raw();
+            if binding.is_unresolved()
+                && matches!(raw, RawRef::Field { .. })
+                && !extra_field_resolves(db, index, raw, report_measures, &query_time)
                 && let Some(field) = raw.to_field_ref()
             {
                 out.entry(ArtifactKey {
-                    id: owner.clone(),
+                    id: expression.owner.to_object_id(),
                     report_index,
                 })
                 .or_default()
@@ -163,14 +163,7 @@ pub(super) fn broken_artifacts(
         }
     };
     for expression in db.dax_expressions() {
-        let owner = expression.owner.to_object_id();
-        scan(
-            expression.text,
-            expression.home_table,
-            &owner,
-            None,
-            &HashSet::new(),
-        );
+        scan(&expression, None, &HashSet::new());
     }
     for (report_index, report) in reports.iter().enumerate() {
         // A report measure referencing a sibling report measure is the graph's
@@ -181,14 +174,7 @@ pub(super) fn broken_artifacts(
             .map(|measure| fold_name(measure.name.as_str()))
             .collect();
         for expression in report.dax_expressions() {
-            let owner = expression.owner.to_object_id();
-            scan(
-                expression.text,
-                expression.home_table,
-                &owner,
-                Some(report_index),
-                &report_measures,
-            );
+            scan(&expression, Some(report_index), &report_measures);
         }
     }
     for refs in out.values_mut() {
@@ -458,6 +444,16 @@ fn field_resolves(
     if !dax::bind(db, index, home_table, raw.clone()).is_unresolved() {
         return true;
     }
+    extra_field_resolves(db, index, raw, report_measures, query_time)
+}
+
+fn extra_field_resolves(
+    db: &TabularDatabase,
+    index: &ModelIndex,
+    raw: &RawRef<'_>,
+    report_measures: &HashSet<String>,
+    query_time: &HashSet<String>,
+) -> bool {
     let RawRef::Field { table, name, .. } = raw else {
         return false;
     };

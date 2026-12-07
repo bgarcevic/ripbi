@@ -403,11 +403,9 @@ impl<'a> Context<'a> {
         self.referenced.get_or_init(|| {
             let mut used = HashSet::new();
             for expr in self.db.dax_expressions() {
-                for raw in dax::references(expr.text) {
-                    if matches!(raw, RawRef::Field { .. }) {
-                        for target in
-                            dax::bind(self.db, self.index(), expr.home_table, raw).targets()
-                        {
+                for binding in dax::bind_expression(self.db, self.index(), &expr) {
+                    if matches!(binding.raw(), RawRef::Field { .. }) {
+                        for target in binding.targets() {
                             if matches!(target, ObjectId::Measure { .. }) {
                                 used.insert(target.clone());
                             }

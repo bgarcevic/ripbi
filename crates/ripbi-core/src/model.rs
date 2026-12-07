@@ -1101,7 +1101,7 @@ pub struct DaxExpressionRef<'a> {
     pub owner: ExpressionOwner<'a>,
     /// Which property of `owner` this expression is.
     pub kind: DaxExpressionKind,
-    /// Context table for unqualified-column resolution by the lexer.
+    /// Associated model table. [`crate::dax::bind_expression`] derives the column scope for each reference.
     pub home_table: Option<&'a str>,
     /// The expression text, borrowed from the model.
     pub text: &'a str,

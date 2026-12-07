@@ -37,6 +37,8 @@
 pub mod duplicates;
 pub mod lexer;
 pub mod refs;
+mod scope;
+pub use scope::bind_expression;
 pub(crate) mod variables;
 
 pub use duplicates::{DuplicateGroup, DuplicateMember, duplicate_measures, fingerprint};
@@ -70,7 +72,15 @@ pub enum Binding<'a> {
     },
 }
 
-impl Binding<'_> {
+impl<'a> Binding<'a> {
+    /// The reference as written, including its source span.
+    #[must_use]
+    pub fn raw(&self) -> &RawRef<'a> {
+        match self {
+            Self::Bound { raw, .. } | Self::Unresolved { raw } => raw,
+        }
+    }
+
     /// The bound objects, empty for an unresolved reference.
     #[must_use]
     pub fn targets(&self) -> &[ObjectId] {
@@ -90,8 +100,8 @@ impl Binding<'_> {
 /// Resolves one extracted reference against the model.
 ///
 /// `home_table` is the row-context table of the expression the reference was
-/// found in — [`DaxExpressionRef::home_table`](crate::DaxExpressionRef) carries
-/// it. Resolution rules live in [`ModelIndex`]; this wrapper only turns its
+/// found in. For an authored expression, use [`bind_expression`] to derive it.
+/// Resolution rules live in [`ModelIndex`]; this wrapper only turns its
 /// answers into graph-ready data:
 ///
 /// - qualified `'Table'[Name]` → the table's column, falling back to the

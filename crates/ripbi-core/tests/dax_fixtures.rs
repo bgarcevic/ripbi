@@ -10,7 +10,7 @@ use ripbi_core::dax;
 use ripbi_core::identity::{NameKey, ObjectId};
 use ripbi_core::ingest::semantic_model;
 use ripbi_core::model::index::ModelIndex;
-use ripbi_core::model::{DaxExpressionKind, DaxExpressionRef, TabularDatabase};
+use ripbi_core::model::{DaxExpressionKind, TabularDatabase};
 
 fn fixture(groups: &[&str]) -> PathBuf {
     let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -27,18 +27,6 @@ fn golden() -> TabularDatabase {
     semantic_model(&fixture(&["golden", "Mini.SemanticModel"]))
         .expect("golden fixture parses")
         .value
-}
-
-/// Binds every reference of one expression, returning the bindings.
-fn bound<'a>(
-    db: &TabularDatabase,
-    index: &ModelIndex,
-    expression: &DaxExpressionRef<'a>,
-) -> Vec<ripbi_core::Binding<'a>> {
-    dax::references(expression.text)
-        .into_iter()
-        .map(|raw| dax::bind(db, index, expression.home_table, raw))
-        .collect()
 }
 
 #[test]
@@ -61,7 +49,7 @@ fn golden_calculated_column_binds_to_its_column() {
         }
     );
 
-    let bindings = bound(&db, &index, &expression);
+    let bindings = dax::bind_expression(&db, &index, &expression);
     assert_eq!(bindings.len(), 2, "DIVIDE( plus [Sales Amount]");
     assert!(
         bindings[0].is_unresolved(),
@@ -90,7 +78,7 @@ fn golden_measures_bind_in_both_reference_forms() {
                 && expression.text == "SUM('Sales'[Sales Amount])"
         })
         .expect("the Sales measure exists");
-    let bindings = bound(&db, &index, sales);
+    let bindings = dax::bind_expression(&db, &index, sales);
     assert_eq!(bindings.len(), 2);
     assert_eq!(
         bindings[1].targets(),
@@ -109,7 +97,7 @@ fn golden_measures_bind_in_both_reference_forms() {
             expression.kind == DaxExpressionKind::Measure && expression.text.contains("DATEADD")
         })
         .expect("the Growth % measure exists");
-    let bindings = bound(&db, &index, growth);
+    let bindings = dax::bind_expression(&db, &index, growth);
     let measure_targets = bindings
         .iter()
         .filter(|binding| {
@@ -161,7 +149,7 @@ fn golden_rls_filter_binds_its_table_and_column() {
     // The home table of an RLS filter is the filtered table, not the role.
     assert_eq!(expression.home_table, Some("Sales"));
 
-    let bindings = bound(&db, &index, &expression);
+    let bindings = dax::bind_expression(&db, &index, &expression);
     assert_eq!(bindings.len(), 3, "FILTER(, 'Sales', [Sales Amount]");
     assert_eq!(
         bindings[1].targets(),
@@ -224,7 +212,7 @@ fn every_golden_expression_lexes_and_binds() {
     let mut bound_targets = 0usize;
     let mut unresolved = 0usize;
     for expression in &expressions {
-        for binding in bound(&db, &index, expression) {
+        for binding in dax::bind_expression(&db, &index, expression) {
             if binding.is_unresolved() {
                 unresolved += 1;
             } else {
@@ -266,10 +254,7 @@ fn every_sample_lexes_and_binds_without_failure() {
 
         let mut bound_targets = 0usize;
         for expression in db.dax_expressions() {
-            for binding in dax::references(expression.text)
-                .into_iter()
-                .map(|raw| dax::bind(&db, &index, expression.home_table, raw))
-            {
+            for binding in dax::bind_expression(&db, &index, &expression) {
                 bound_targets += binding.targets().len();
             }
         }

@@ -1,8 +1,5 @@
 //! Microsoft best-practice rules whose entire TOM scope consists of columns.
-use std::{
-    cell::OnceCell,
-    collections::{HashMap, HashSet},
-};
+use std::{cell::OnceCell, collections::HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -278,22 +275,16 @@ impl DaxUses {
         };
         let index = ModelIndex::build(db);
         for expression in db.dax_expressions() {
-            let mut tokens = dax::tokenize(expression.text);
-            tokens.retain(|t| t.kind != TokenKind::Comment);
-            let row_tables = iterator_contexts(&tokens);
-            for raw in dax::references(expression.text) {
-                if let RawRef::Field { ref span, .. } = raw {
-                    let row_table = row_tables
-                        .get(&span.start)
-                        .map(|name| dax::unescape_name(name));
-                    let home = row_table.as_deref().or(expression.home_table);
-                    let bound = dax::bind(db, &index, home, raw);
-                    uses.referenced.extend(bound.targets().iter().cloned());
+            for binding in dax::bind_expression(db, &index, &expression) {
+                if matches!(binding.raw(), RawRef::Field { .. }) {
+                    uses.referenced.extend(binding.targets().iter().cloned());
                 }
             }
             if expression.kind != DaxExpressionKind::Measure {
                 continue;
             }
+            let mut tokens = dax::tokenize(expression.text);
+            tokens.retain(|t| t.kind != TokenKind::Comment);
             for window in tokens.windows(5) {
                 let [function, open, table, column, close] = window else {
                     continue;
@@ -337,74 +328,6 @@ impl DaxUses {
         }
         uses
     }
-}
-
-/// A named table passed directly to a DAX iterator establishes the row context
-/// for bare columns, including references inside nested calls and UDF bodies.
-fn iterator_contexts<'a>(tokens: &[dax::Token<'a>]) -> HashMap<usize, &'a str> {
-    let mut contexts = HashMap::new();
-    let mut stack: Vec<Option<&str>> = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
-        match token.kind {
-            TokenKind::OpenParen => {
-                let prev = i.checked_sub(1).and_then(|i| tokens.get(i));
-                let iterator = prev.is_some_and(|t| {
-                    t.kind == TokenKind::Identifier
-                        && [
-                            "SUMX",
-                            "AVERAGEX",
-                            "MINX",
-                            "MAXX",
-                            "COUNTX",
-                            "COUNTAX",
-                            "PRODUCTX",
-                            "CONCATENATEX",
-                            "FILTER",
-                            "ADDCOLUMNS",
-                            "SELECTCOLUMNS",
-                            "RANKX",
-                            "GENERATE",
-                            "GENERATEALL",
-                        ]
-                        .iter()
-                        .any(|name| t.text.eq_ignore_ascii_case(name))
-                });
-                let table = if iterator {
-                    match tokens.get(i + 1..i + 3) {
-                        Some([table, separator])
-                            if matches!(
-                                separator.kind,
-                                TokenKind::Comma | TokenKind::Semicolon
-                            ) =>
-                        {
-                            match table.kind {
-                                TokenKind::QuotedTable => table
-                                    .text
-                                    .strip_prefix('\'')
-                                    .and_then(|s| s.strip_suffix('\'')),
-                                TokenKind::Identifier => Some(table.text),
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    }
-                } else {
-                    stack.last().copied().flatten()
-                };
-                stack.push(table);
-            }
-            TokenKind::CloseParen => {
-                stack.pop();
-            }
-            TokenKind::BracketName => {
-                if let Some(Some(table)) = stack.last() {
-                    contexts.insert(token.start, *table);
-                }
-            }
-            _ => {}
-        }
-    }
-    contexts
 }
 
 struct Inputs<'a> {

@@ -321,3 +321,88 @@ fn unreadable_visibility_is_incomplete_for_otherwise_unreferenced_objects() {
     assert_eq!(evaluation.unknown, 1);
     assert!(evaluation.findings.is_empty());
 }
+
+#[rstest::rstest]
+#[case::bare("Bare Ordinal", "MAX([Ordinal])", false)]
+#[case::qualified("Qualified Ordinal", "MAX('Time Intelligence'[Ordinal])", true)]
+#[case::row_context("Iterator", "MAXX('Time Intelligence', [Ordinal])", true)]
+fn calculation_item_binding_agrees_across_breakage_dax_edges_and_cleanup(
+    #[case] name: &str,
+    #[case] maximum: &str,
+    #[case] binds_column: bool,
+) {
+    use ripbi_core::{DependencyGraph, ObjectId, Provenance};
+
+    let model = read(
+        json!([{
+            "name":"Time Intelligence",
+            "columns":[{"name":"Ordinal","dataType":"int64","sourceColumn":"Ordinal","isHidden":true}],
+            "calculationGroup":{"calculationItems":[{
+                "name":name, "expression":format!("IF({maximum} > 1, SELECTEDMEASURE())")
+            }]}
+        }]),
+        json!([]),
+    );
+    let graph = DependencyGraph::build(&model, &[]);
+    let item = ObjectId::CalculationItem {
+        table: "Time Intelligence".into(),
+        item: name.into(),
+    };
+    let column = ObjectId::Column {
+        table: "Time Intelligence".into(),
+        column: "Ordinal".into(),
+    };
+    assert_eq!(
+        graph
+            .producers_of(&item)
+            .iter()
+            .any(|(id, edge)| id == &column && matches!(edge, Provenance::Dax { .. })),
+        binds_column
+    );
+    let broken = graph.broken_artifacts();
+    if binds_column {
+        assert!(broken.is_empty());
+        assert!(owners("UNNECESSARY_COLUMNS", &model).is_empty());
+    } else {
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].id, item);
+        assert_eq!(broken[0].unresolved_references, ["[Ordinal]"]);
+        assert_eq!(
+            owners("UNNECESSARY_COLUMNS", &model),
+            ["'Time Intelligence'[Ordinal]"]
+        );
+    }
+}
+
+#[test]
+fn calculation_item_iterators_restore_scope_and_bare_measures_still_bind() {
+    use ripbi_core::DependencyGraph;
+
+    let model = read(
+        json!([
+            {"name":"Metrics","measures":[measure("Threshold","1")]},
+            {"name":"Source","columns":[{"name":"Weight","isHidden":true}]},
+            {"name":"Transforms","columns":[{"name":"Weight","isHidden":true},{"name":"Precision","isHidden":true}],
+             "calculationGroup":{"calculationItems":[{
+                 "name":"Weighted", "expression":"SUMX(Source, ABS([Weight])) + [Threshold] + [Weight]",
+                 "formatStringDefinition":{"expression":"IF([Precision] > 0, BLANK(), BLANK())"}
+             }]}}
+        ]),
+        json!([]),
+    );
+    let graph = DependencyGraph::build(&model, &[]);
+    let broken = graph.broken_artifacts();
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].unresolved_references, ["[Precision]", "[Weight]"]);
+    assert_eq!(
+        owners("UNNECESSARY_COLUMNS", &model),
+        ["'Transforms'[Weight]", "'Transforms'[Precision]"]
+    );
+    let targets: Vec<_> = graph
+        .producers_of(&broken[0].id)
+        .into_iter()
+        .map(|(id, _)| id.to_string())
+        .collect();
+    assert!(targets.iter().any(|id| id == "'Metrics'[Threshold]"));
+    assert!(targets.iter().any(|id| id == "'Source'[Weight]"));
+}

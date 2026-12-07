@@ -33,9 +33,16 @@ it binds to the measure of that name. Both can exist at once — a measure `[Ant
 table and a column `[Antal]` on another are both legal.
 
 A lexer cannot tell the two apart without a full parse and semantic analysis, so
-resolution returns **all** candidates: the model-global measure and the home table's
-column. The graph layer must add an edge to every candidate. Resolving to the measure
+resolution keeps the model-global measure and a matching column when a table
+context is available. The graph layer must add an edge to every candidate. Resolving to the measure
 alone would leave a live column with no incoming edge and report it unused.
+
+Calculation items, their format strings and calculation-group selection expressions
+have no implicit column table. Analysis Services rejected `MAX([Ordinal])` in a
+calculation item and recorded a column dependency for `MAX('Time Intelligence'[Ordinal])`.
+A bare measure can still resolve model-wide. Inside a supported iterator over a
+named table, a bare column can resolve against that table. The binder does not
+infer a row table from variables or computed table arguments.
 
 A `primary()` helper exists for diagnostics and display, where a single answer is needed.
 The graph layer must not use it — it drops a candidate by design.

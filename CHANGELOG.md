@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Broken-reference and lint checks now agree on calculation-item DAX. A bare
+  column outside row context is reported as unresolved. A qualified reference
+  keeps its column in use.
+
 - Desktop **Broken references** shows the report and location of each broken
   binding. Broken DAX definitions show their source file, declaration line when
   available, and any affected visuals found by the scan.

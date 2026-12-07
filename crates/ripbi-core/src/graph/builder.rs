@@ -483,19 +483,21 @@ impl Builder {
             },
         };
 
-        let refs = dax::references(expression.text);
-        for (position, raw) in refs.iter().enumerate() {
+        let bindings = dax::bind_expression(db, index, expression);
+        for (position, binding) in bindings.iter().enumerate() {
+            let raw = binding.raw();
             // `USERELATIONSHIP('A'[X], 'B'[Y])` is the only DAX that can
             // switch an inactive relationship on at query time — the
             // activation edge is what keeps the relationship alive. The two
             // arguments bind to their columns through the ordinary walk
             // below; the extraction emits the call and its qualified field
             // arguments adjacently.
-            if let (Some((a, b)), RawRef::Function { name, .. }) =
-                (refs.get(position + 1).zip(refs.get(position + 2)), &raw)
-                && fold_name(name) == "userelationship"
+            if let (Some((a, b)), RawRef::Function { name, .. }) = (
+                bindings.get(position + 1).zip(bindings.get(position + 2)),
+                raw,
+            ) && fold_name(name) == "userelationship"
             {
-                for target in userelationship_targets(db, a, b) {
+                for target in userelationship_targets(db, a.raw(), b.raw()) {
                     self.edge(site.owner, &target, site.provenance.clone());
                 }
             }
@@ -505,7 +507,7 @@ impl Builder {
                 RawRef::Field {
                     table: None, name, ..
                 },
-            ) = (report, &raw)
+            ) = (report, raw)
             {
                 let folded = fold_name(unescape_name(name).as_ref());
                 for measure in report
@@ -523,26 +525,18 @@ impl Builder {
                 }
             }
 
+            for target in binding.targets() {
+                self.edge(site.owner, target, site.provenance.clone());
+            }
             if let RawRef::Field {
                 table: Some(table),
                 name,
                 ..
-            } = &raw
+            } = raw
             {
-                // The binder's answer: the table's column, falling back to the
-                // model-global measure for a stale or wrong qualifier.
-                let binding = dax::bind(db, index, expression.home_table, raw.clone());
-                for target in binding.targets() {
-                    self.edge(site.owner, target, site.provenance.clone());
-                }
                 // Extended candidates the binder does not know, and the table
                 // fallback for a reference that matched nothing at all.
                 self.extend_qualified(db, index, &site, table, name, !binding.is_unresolved());
-            } else {
-                let binding = dax::bind(db, index, expression.home_table, raw.clone());
-                for target in binding.targets() {
-                    self.edge(site.owner, target, site.provenance.clone());
-                }
             }
         }
     }
