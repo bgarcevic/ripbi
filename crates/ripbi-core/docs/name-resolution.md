@@ -63,9 +63,8 @@ can also serve as a column in an iterator. An uncertain row source keeps its
 own coverage notice.
 
 The checks cover the aggregate, filter, ranking and lookup signatures listed
-in [arguments.rs](../src/dax/scope/arguments.rs). Live Analysis Services probes
-and the [regression cases](../tests/dax_column_arguments.rs) include forms such
-as `MEDIAN([Measure])` that the engine accepts. A missing field and a wrong
+in [arguments.rs](../src/dax/scope/arguments.rs). For example, Analysis Services
+accepts `MEDIAN([Measure])`, and ripbi permits that form. A missing field and a wrong
 argument type appear separately on the same owning artifact.
 
 ## Qualified `Table[Name]` falls through to a global measure
