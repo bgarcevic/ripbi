@@ -9,7 +9,7 @@ use super::{Binding, RawRef, Token, TokenKind as K, bind, refs, tokenize, unesca
 use crate::{DaxExpressionKind as Kind, DaxExpressionRef, ModelIndex, TabularDatabase};
 
 mod arguments;
-pub use arguments::{ArgumentKind, InvalidColumnArgument};
+pub use arguments::{ArgumentKind, ExpectedArgument, InvalidColumnArgument};
 
 /// Bind the references in a model or report expression, in source order. The
 /// containing table identifies the owner. An iterator can establish a different
@@ -54,7 +54,7 @@ pub(crate) fn analyze<'s>(
             Vec::new(),
         );
     }
-    let syntax = RowContexts::new(&tokens);
+    let syntax = RowContexts::new(&tokens, expression.kind);
     let bindings: Vec<_> =
         refs.into_iter()
             .map(|raw| {
@@ -117,6 +117,7 @@ enum Column<'a> {
 struct Call {
     name: String,
     args: Vec<Range<usize>>,
+    first_extension: usize,
     end: usize,
 }
 
@@ -153,6 +154,50 @@ impl Call {
             }
         }
 
+        // A subtotal flag such as [IsTotal] is a column of the grouped
+        // table passed to ADDMISSINGITEMS, even when a model measure shares its name.
+        if self.name == "ADDMISSINGITEMS"
+            && let Some(clause) = self.args.get(arg)
+            && tokens
+                .get(clause.start)
+                .is_some_and(|t| t.text.eq_ignore_ascii_case("ROLLUPISSUBTOTAL"))
+        {
+            return Some(
+                self.args[..arg]
+                    .iter()
+                    .find(|r| {
+                        tokens[r.start]
+                            .text
+                            .eq_ignore_ascii_case("SUMMARIZECOLUMNS")
+                    })
+                    .cloned()
+                    .unwrap_or(clause.start..clause.start),
+            );
+        }
+
+        // A window clause can refer to an extension column in its relation.
+        // An omitted or implicit relation leaves that lineage unknown.
+        if let Some(clause) = self.args.get(arg)
+            && matches!(&tokens[clause.clone()], [name, open, ..] if open.kind == K::OpenParen
+                && ["MATCHBY", "PARTITIONBY", "ORDERBY"].iter().any(|n| name.text.eq_ignore_ascii_case(n)))
+        {
+            let relation = match self.name.as_str() {
+                "INDEX" | "OFFSET" | "RANK" => Some(1),
+                "WINDOW" => Some(4),
+                "ROWNUMBER" => Some(0),
+                _ => None,
+            };
+            if let Some(i) = relation {
+                return Some(
+                    self.args
+                        .get(i)
+                        .filter(|r| r.start < clause.start)
+                        .cloned()
+                        .unwrap_or(clause.start..clause.start),
+                );
+            }
+        }
+
         let input = match self.name.as_str() {
             "SUMX" | "AVERAGEX" | "MINX" | "MAXX" | "COUNTX" | "COUNTAX" | "PRODUCTX"
             | "FILTER" | "RANKX" | "GENERATE" | "GENERATEALL" | "MEDIANX" | "PERCENTILEX.INC"
@@ -163,6 +208,8 @@ impl Call {
             }
             "ADDCOLUMNS" | "SELECTCOLUMNS" if arg >= 1 => 0,
             "CONTAINS" if arg % 2 == 1 => 0,
+            "SAMPLEAXISWITHLOCALMINMAX" if self.sampling_column(arg, tokens) => 1,
+            "GROUPBY" | "SUMMARIZE" if arg > 0 && arg < self.first_extension => 0,
             "CONCATENATEX" if arg % 2 == 1 => 0,
             "TOPN" | "SAMPLE" if arg >= 2 && arg.is_multiple_of(2) => 1,
             "TOPNSKIP" if arg >= 3 && arg % 2 == 1 => 2,
@@ -205,7 +252,7 @@ struct RowContexts<'t, 's> {
 }
 
 impl<'t, 's> RowContexts<'t, 's> {
-    fn new(tokens: &'t [Token<'s>]) -> Self {
+    fn new(tokens: &'t [Token<'s>], kind: Kind) -> Self {
         let mut calls = HashMap::new();
         let mut stack = Vec::new();
         for (i, t) in tokens.iter().enumerate() {
@@ -228,6 +275,7 @@ impl<'t, 's> RowContexts<'t, 's> {
                         calls.insert(
                             open,
                             Call {
+                                first_extension: args.iter().position(|a| matches!(&tokens[a.clone()], [t] if t.kind == K::String)).unwrap_or(args.len()),
                                 name,
                                 args,
                                 end: i + 1,
@@ -240,7 +288,16 @@ impl<'t, 's> RowContexts<'t, 's> {
         }
         let mut starts = HashMap::new();
         let mut group_starts = HashMap::new();
+        let mut earlier_fields = HashMap::new();
         for call in calls.values() {
+            if matches!(call.name.as_str(), "EARLIER" | "EARLIEST")
+                && let Some(arg) = call.args.first()
+            {
+                let field = direct_argument(tokens, &calls, arg.clone());
+                if matches!(&tokens[field.clone()], [t] if t.kind == K::BracketName) {
+                    earlier_fields.insert(field.start, call);
+                }
+            }
             if call.name == "GROUPBY"
                 && let Some(input) = call.args.first()
             {
@@ -277,10 +334,40 @@ impl<'t, 's> RowContexts<'t, 's> {
             if let Some(entry) = starts.remove(&i) {
                 active.push(entry);
             }
-            if t.kind == K::BracketName
-                && let Some((_, source)) = active.last()
-            {
-                at_field.insert(t.start, (*source).clone());
+            if t.kind != K::BracketName {
+                continue;
+            }
+            // EARLIER skips row contexts from the inside out. With no
+            // enclosing iterator left, normal binding uses the owner's row.
+            let source = match earlier_fields.get(&i) {
+                Some(call)
+                    if call.name == "EARLIEST"
+                        && matches!(kind, Kind::CalculatedColumn | Kind::RlsFilter) =>
+                {
+                    None
+                }
+                Some(call) if call.name == "EARLIEST" => {
+                    active.first().filter(|_| active.len() > 1)
+                }
+                Some(call) => {
+                    let offset =
+                        call.args
+                            .get(1)
+                            .map_or(Some(1), |arg| match &tokens[arg.clone()] {
+                                [n] if n.kind == K::Number => n.text.parse::<usize>().ok(),
+                                _ => None,
+                            });
+                    if let Some(n) = offset {
+                        active.iter().rev().nth(n)
+                    } else {
+                        at_field.insert(t.start, i..i);
+                        continue;
+                    }
+                }
+                None => active.last(),
+            };
+            if let Some((_, source)) = source {
+                at_field.insert(t.start, source.clone());
             }
         }
         Self {
@@ -524,6 +611,11 @@ impl<'t, 's> RowContexts<'t, 's> {
                             return Column::Local;
                         }
                         args.next();
+                    } else if matches!(tokens, [t, ..] if t.text.eq_ignore_ascii_case("ROLLUPADDISSUBTOTAL"))
+                        && let Some(rollup) = self.calls.get(&(arg.start + 1))
+                        && rollup.args.iter().any(|r| named(r) || matches!(self.tokens[r.clone()].last(), Some(t) if t.kind == K::BracketName && same_name(refs::quoted_inner(t.text), field)))
+                    {
+                        return Column::Local;
                     } else if let Some(t) = tokens.last()
                         && t.kind == K::BracketName
                         && same_name(refs::quoted_inner(t.text), field)

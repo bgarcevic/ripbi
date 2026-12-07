@@ -1,6 +1,6 @@
 //! Argument positions in built-in DAX overloads that require a column.
 //! Some similar-looking functions (including MAXA and MEDIAN) accept a measure.
-use super::{Binding, K, ModelIndex, Range, RawRef, RowContexts};
+use super::{Binding, Call, K, ModelIndex, Range, RawRef, RowContexts, Token};
 use crate::{ObjectId, identity::fold_name};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -15,6 +15,22 @@ pub enum ArgumentKind {
     Expression,
 }
 
+/// The alternatives accepted at this argument position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpectedArgument {
+    /// A column reference.
+    Column,
+    /// A column or a table, depending on the overload.
+    ColumnOrTable,
+}
+
+impl ExpectedArgument {
+    fn is_column(&self) -> bool {
+        *self == Self::Column
+    }
+}
+
 /// A proven mismatch at a column-only argument in an authored expression.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub struct InvalidColumnArgument {
@@ -24,6 +40,9 @@ pub struct InvalidColumnArgument {
     pub position: usize,
     /// Argument text as written.
     pub argument: String,
+    /// Permitted input. The original JSON schema implies a column when omitted.
+    #[serde(skip_serializing_if = "ExpectedArgument::is_column")]
+    pub expected: ExpectedArgument,
     /// Type of the supplied argument.
     pub actual: ArgumentKind,
 }
@@ -32,8 +51,13 @@ impl fmt::Display for InvalidColumnArgument {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} argument {} requires a column reference. ",
-            self.function, self.position
+            "{} argument {} requires {}. ",
+            self.function,
+            self.position,
+            match self.expected {
+                ExpectedArgument::Column => "a column reference",
+                ExpectedArgument::ColumnOrTable => "a column or table",
+            }
         )?;
         if self.actual == ArgumentKind::Measure {
             write!(f, "{} is a measure.", self.argument)
@@ -65,13 +89,113 @@ fn requires_column(name: &str, arity: usize, i: usize) -> bool {
         | "HASONEVALUE"
         | "HASONEFILTER"
         | "ISINSCOPE"
-        | "FILTERS" => arity == 1,
+        | "FILTERS"
+        | "APPROXIMATEDISTINCTCOUNT"
+        | "EARLIEST"
+        | "RELATED"
+        | "ISSUBTOTAL" => arity == 1,
+        "EARLIER" => i == 0 && arity <= 2,
+        "USERELATIONSHIP" | "PATH" => arity == 2,
+        "CROSSFILTER" => arity == 3 && i < 2,
+        "PARTITIONBY" | "MATCHBY" | "ROLLUPGROUP" => true,
+        "ALL" | "ALLSELECTED" | "REMOVEFILTERS" | "ALLNOBLANKROW" => arity > 1,
         "SELECTEDVALUE" => i == 0 && arity <= 2,
         "LOOKUPVALUE" => arity >= 3 && (i == 0 || (i % 2 == 1 && i + 1 < arity)),
         "CONTAINS" => arity >= 3 && arity % 2 == 1 && i % 2 == 1,
         "RANK.EQ" => (2..=3).contains(&arity) && i == 1,
-        "TREATAS" => i > 0,
+        "TREATAS" | "DEPENDON" | "ALLSELECTEDREMOVE" => i > 0,
         _ => false,
+    }
+}
+
+impl Call {
+    // The series list follows MinResolution. In the six-argument form a
+    // literal resolution makes the sixth argument unambiguously a series.
+    pub(super) fn sampling_column(&self, i: usize, tokens: &[Token<'_>]) -> bool {
+        self.args.len() >= 5
+            && (matches!(i, 2 | 3)
+                || (i == 5
+                    && self.args.len() == 6
+                    && matches!(&tokens[self.args[4].clone()], [t] if t.kind == K::Number)))
+    }
+
+    fn expected_argument(
+        &self,
+        i: usize,
+        tokens: &[Token<'_>],
+        direct: &[Token<'_>],
+    ) -> Option<ExpectedArgument> {
+        use ExpectedArgument::{Column, ColumnOrTable};
+        let arity = self.args.len();
+        if requires_column(&self.name, arity, i) {
+            return Some(Column);
+        }
+        let arg = &tokens[self.args[i].clone()];
+        let rollup = matches!(arg, [name, open, ..] if open.kind == K::OpenParen && (name.text.eq_ignore_ascii_case("ROLLUPGROUP") || name.text.eq_ignore_ascii_case("ROLLUP")));
+        let bare_field = matches!(direct, [field] if field.kind == K::BracketName);
+        let qualified_field = matches!(direct, [table, field] if matches!(table.kind, K::Identifier | K::QuotedTable) && field.kind == K::BracketName);
+        match self.name.as_str() {
+            "GROUPBY" | "SUMMARIZE" if i > 0 && i < self.first_extension && !rollup => Some(Column),
+            "ROLLUP" if !rollup => Some(Column),
+            "SAMPLEAXISWITHLOCALMINMAX" if self.sampling_column(i, tokens) => Some(Column),
+            "ROLLUPADDISSUBTOTAL"
+                if !rollup
+                    && self.args.get(i + 1).is_some_and(
+                        |next| matches!(&tokens[next.clone()], [t] if t.kind == K::String),
+                    ) =>
+            {
+                Some(Column)
+            }
+            // The engine accepts a qualified measure in LINEST and a bare
+            // measure in the A-aggregates, MEDIAN and percentiles.
+            "LINEST"
+                if arity >= 2 && !qualified_field && (i < 2 || i + 1 < arity || bare_field) =>
+            {
+                Some(Column)
+            }
+            "MEDIAN" | "MAXA" | "MINA" | "AVERAGEA" if arity == 1 && !bare_field => Some(Column),
+            "PERCENTILE.INC" | "PERCENTILE.EXC" if i == 0 && arity == 2 && !bare_field => {
+                Some(Column)
+            }
+            "VALUES" | "DISTINCT" | "ISFILTERED" | "ISCROSSFILTERED" | "ALL" | "ALLSELECTED"
+            | "ALLNOBLANKROW" | "REMOVEFILTERS"
+                if arity == 1 =>
+            {
+                Some(ColumnOrTable)
+            }
+            "ALLEXCEPT" if i > 0 => Some(ColumnOrTable),
+            "SUMMARIZECOLUMNS" | "GROUPCROSSAPPLY" | "GROUPCROSSAPPLYTABLE" | "FILTERCLUSTER"
+                if i < self.first_extension =>
+            {
+                Some(ColumnOrTable)
+            }
+            "FIRSTNONBLANK" | "LASTNONBLANK" | "FIRSTNONBLANKVALUE" | "LASTNONBLANKVALUE"
+            | "FIRSTDATE" | "LASTDATE" | "DATESMTD" | "DATESQTD" | "DATESYTD" | "STARTOFMONTH"
+            | "STARTOFQUARTER" | "STARTOFYEAR" | "ENDOFMONTH" | "ENDOFQUARTER" | "ENDOFYEAR"
+            | "NEXTDAY" | "NEXTMONTH" | "NEXTQUARTER" | "NEXTYEAR" | "PREVIOUSDAY"
+            | "PREVIOUSMONTH" | "PREVIOUSQUARTER" | "PREVIOUSYEAR" | "SAMEPERIODLASTYEAR"
+            | "DATEADD" | "DATESINPERIOD" | "DATESBETWEEN" | "PARALLELPERIOD"
+                if i == 0 =>
+            {
+                Some(ColumnOrTable)
+            }
+            "OPENINGBALANCEMONTH"
+            | "OPENINGBALANCEQUARTER"
+            | "OPENINGBALANCEYEAR"
+            | "CLOSINGBALANCEMONTH"
+            | "CLOSINGBALANCEQUARTER"
+            | "CLOSINGBALANCEYEAR"
+            | "TOTALMTD"
+            | "TOTALQTD"
+            | "TOTALYTD"
+                if i == 1 =>
+            {
+                Some(ColumnOrTable)
+            }
+            "ROLLUPISSUBTOTAL" if arity == 2 && !rollup => Some(Column),
+            "ADDMISSINGITEMS" | "ROLLUPISSUBTOTAL" => Some(ColumnOrTable),
+            _ => None,
+        }
     }
 }
 
@@ -95,19 +219,27 @@ impl RowContexts<'_, '_> {
             .collect();
         let mut errors = Vec::new();
         for (open, call) in &self.calls {
-            if self.tokens[*open].kind != K::OpenParen {
+            if call.name.is_empty()
+                || self.tokens[*open].kind != K::OpenParen
+                || index.resolve_function(&call.name).is_some()
+            {
                 continue;
             }
             for (i, arg) in call.args.iter().enumerate() {
-                if !requires_column(&call.name, call.args.len(), i)
-                    || index.resolve_function(&call.name).is_some()
-                {
-                    continue;
-                }
-                let Some(actual) = self.non_column(arg.clone(), index, &fields, report_measures)
+                let direct = super::direct_argument(self.tokens, &self.calls, arg.clone());
+                let Some(expected) =
+                    call.expected_argument(i, self.tokens, &self.tokens[direct.clone()])
                 else {
                     continue;
                 };
+                let Some(actual) = self.non_column(direct, index, &fields, report_measures) else {
+                    continue;
+                };
+                // A resolved measure is scalar. More complex expressions and VARs
+                // can produce tables, so leave those mixed overloads to the engine.
+                if expected == ExpectedArgument::ColumnOrTable && actual != ArgumentKind::Measure {
+                    continue;
+                }
                 let tokens = &self.tokens[arg.clone()];
                 if let Some((first, last)) = tokens.first().zip(tokens.last()) {
                     errors.push(InvalidColumnArgument {
@@ -115,6 +247,7 @@ impl RowContexts<'_, '_> {
                         position: i + 1,
                         argument: text[first.start..last.end()].into(),
                         actual,
+                        expected,
                     });
                 }
             }
@@ -131,7 +264,6 @@ impl RowContexts<'_, '_> {
         fields: &HashMap<usize, &Binding<'_>>,
         report_measures: &HashSet<String>,
     ) -> Option<ArgumentKind> {
-        let range = super::direct_argument(self.tokens, &self.calls, range);
         let arg = &self.tokens[range.clone()];
         let first = arg.first()?;
         if let Some(binding) = fields.get(&first.start)

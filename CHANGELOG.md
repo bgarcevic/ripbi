@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Scan and desktop **Broken references** flag measures and expressions supplied to
   built-in DAX arguments that require a column, including single-argument `MAX`
-  and `MIN`. Diagnostics name the function, argument position and supplied expression.
+  and `MIN`. Coverage spans 101 functions, including relationship endpoints,
+  grouping columns and date inputs. Diagnostics name the function, argument
+  position and supplied expression.
 - Desktop **Broken references** shows the report and location of each broken
   binding. Broken DAX definitions show their source file, declaration line when
   available, and any affected visuals found by the scan.

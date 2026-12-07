@@ -62,9 +62,25 @@ Bare search columns can resolve in the lookup table. A known virtual column
 can also serve as a column in an iterator. An uncertain row source keeps its
 own coverage notice.
 
-The checks cover the aggregate, filter, ranking and lookup signatures listed
-in [arguments.rs](../src/dax/scope/arguments.rs). For example, Analysis Services
-accepts `MEDIAN([Measure])`, and ripbi permits that form. A missing field and a wrong
+The validator covers 101 built-ins. The [DAX Guide function catalog](https://dax.guide/)
+supplied the candidate signatures. Paired Analysis Services queries on a Power BI
+workspace determined which forms ripbi diagnoses. Each probe changed one argument
+in a query-scoped measure and evaluated it. The regression suite exercises the
+same distinctions through the dependency graph.
+
+| Function family | What the check distinguishes |
+| --- | --- |
+| Relationships and parent-child hierarchies | Both endpoints of `USERELATIONSHIP`, `CROSSFILTER` and `PATH` require columns. `RELATED` requires one column. The scan checks argument types independently of whether a relationship exists. |
+| Grouping and windows | `GROUPBY` and `SUMMARIZE` bind grouping columns against the input table. Named extension expressions may use measures. Subtotal flags can be local to the grouped table. `MATCHBY` and `PARTITIONBY` take columns. `ORDERBY` permits a scalar sort expression. |
+| Filters and dates | `ISFILTERED`, `VALUES` and the single-input `ALL` overload accept a table or a column. Multi-column `ALL` requires columns. Date functions validate the dates input, so `TOTALYTD([Sales], 'Date'[Date])` is valid. For mixed signatures ripbi reports a known measure and leaves table expressions and calendar references available to the engine. |
+| Statistics | In the tested model `MEDIAN([Sales])` accepted a bare measure while `MEDIAN('Orders'[Sales])` rejected a qualified measure. The A-aggregates and percentiles showed the same distinction. `LINEST` rejected a bare measure and evaluated a qualified measure. Its optional final Boolean flag can be a variable. |
+| Sampling and query helpers | `SAMPLEAXISWITHLOCALMINMAX` requires columns for its axis and first sampled series. `DEPENDON` and `ALLSELECTEDREMOVE` require columns after their table input. |
+
+The full per-position checks live in [arguments.rs](../src/dax/scope/arguments.rs).
+The scan has no visual-calculation axis or calendar metadata for validating
+visual-only functions such as `ISATLEVEL` and `LOOKUP`, or calendar-only weekly
+signatures. Extra argument counts, column data types, and ambiguous optional
+series settings also fall outside this check. A missing field and a wrong
 argument type appear separately on the same owning artifact.
 
 ## Qualified `Table[Name]` falls through to a global measure

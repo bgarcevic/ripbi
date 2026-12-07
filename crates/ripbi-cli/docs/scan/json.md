@@ -174,7 +174,9 @@ and later releases can add fields.
   equally named report measures in different reports. When a built-in function
   receives an invalid column argument, the row also includes `invalid_arguments`.
   Each entry gives the `function`, one-based `position`, original `argument` text and
-  `actual` kind (`measure` or `expression`).
+  `actual` kind (`measure` or `expression`). An optional `expected` value of
+  `column_or_table` identifies an overload that accepts either. When omitted,
+  the argument requires a column reference.
 - `duplicates` carries one row per group of measures whose DAX is the same once
   whitespace, comments, name casing, and table-name quoting are ignored.
   `members` lists the measures, model measures first: `id`, `type` (`measure` or

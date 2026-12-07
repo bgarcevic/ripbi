@@ -728,3 +728,34 @@ fn invalid_column_argument_reaches_cli_output_and_the_bound_visual() {
     let (code, _, _) = run_scan(&args, &temp.0, "");
     assert_eq!(code, 0);
 }
+
+#[test]
+fn json_distinguishes_a_column_or_table_argument_from_a_scalar_measure() {
+    let temp = TempDir::new("table-argument");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut args = json_args(temp.0.join("Mini.pbip"));
+    args.broken = true;
+    for (argument, expected_code) in [("[Legacy Total]", 1), ("'Sales'", 0)] {
+        std::fs::write(
+            &path,
+            source.replace(
+                "SUM('Sales'[Amount])",
+                &format!("COUNTROWS(VALUES({argument}))"),
+            ),
+        )
+        .unwrap();
+        let (code, out, _) = run_scan(&args, &temp.0, "");
+        assert_eq!(code, expected_code, "{out}");
+        if code == 1 {
+            let json = json_payload(&out);
+            let error = &json["broken_artifacts"][0]["invalid_arguments"][0];
+            assert_eq!(error["expected"], "column_or_table");
+            assert_eq!(error["actual"], "measure");
+            assert_eq!(json["broken"][0]["bound_artifact"], "'Sales'[Total]");
+        }
+    }
+}
