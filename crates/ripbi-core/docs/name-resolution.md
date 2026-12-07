@@ -51,6 +51,23 @@ cleanup reports incomplete coverage for the affected candidates.
 A `primary()` helper exists for diagnostics and display, where a single answer is needed.
 The graph layer must not use it — it drops a candidate by design.
 
+## Function arguments that require columns
+
+Broken-artifact analysis checks the built-in function overload and argument
+position after binding the field. For example, a single argument to `MAX` or
+`MIN` must be a column, and both arguments to the two-scalar forms can be
+measures. The search-column positions in `LOOKUPVALUE` and `CONTAINS` have
+column requirements, while their search values can be scalar expressions.
+Bare search columns can resolve in the lookup table. A known virtual column
+can also serve as a column in an iterator. An uncertain row source keeps its
+own coverage notice.
+
+The checks cover the aggregate, filter, ranking and lookup signatures listed
+in [arguments.rs](../src/dax/scope/arguments.rs). Live Analysis Services probes
+and the [regression cases](../tests/dax_column_arguments.rs) include forms such
+as `MEDIAN([Measure])` that the engine accepts. A missing field and a wrong
+argument type appear separately on the same owning artifact.
+
 ## Qualified `Table[Name]` falls through to a global measure
 
 The binder first tries a column on the named table. If it finds no matching

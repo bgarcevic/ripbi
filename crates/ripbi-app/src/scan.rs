@@ -1053,6 +1053,7 @@ fn analyze(
                 .report_index
                 .map(|index| report_paths[index].display().to_string()),
             unresolved_references: artifact.unresolved_references.clone(),
+            invalid_arguments: artifact.invalid_arguments.clone(),
         };
         if is_existing {
             kept_existing.broken_artifacts.push(out);

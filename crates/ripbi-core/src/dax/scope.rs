@@ -8,6 +8,9 @@ use std::{
 use super::{Binding, RawRef, Token, TokenKind as K, bind, refs, tokenize, unescape_name};
 use crate::{DaxExpressionKind as Kind, DaxExpressionRef, ModelIndex, TabularDatabase};
 
+mod arguments;
+pub use arguments::{ArgumentKind, InvalidColumnArgument};
+
 /// Bind the references in a model or report expression, in source order. The
 /// containing table identifies the owner. An iterator can establish a different
 /// row table, and calculation-group expressions have no implicit column table.
@@ -17,6 +20,16 @@ pub fn bind_expression<'a>(
     index: &ModelIndex,
     expression: &DaxExpressionRef<'a>,
 ) -> Vec<Binding<'a>> {
+    analyze(db, index, expression, None).0
+}
+
+/// Bind fields and validate built-in calls for an authored DAX artifact.
+pub(crate) fn analyze<'s>(
+    db: &TabularDatabase,
+    index: &ModelIndex,
+    expression: &DaxExpressionRef<'s>,
+    report_measures: Option<&HashSet<String>>,
+) -> (Vec<Binding<'s>>, Vec<InvalidColumnArgument>) {
     let default_table = match expression.kind {
         Kind::CalculationItem
         | Kind::CalculationItemFormatString
@@ -29,60 +42,66 @@ pub fn bind_expression<'a>(
     let mut tokens = tokenize(expression.text);
     tokens.retain(|t| t.kind != K::Comment);
     let refs = refs::extract(&tokens);
-    if !refs
-        .iter()
-        .any(|r| matches!(r, RawRef::Field { table: None, .. }))
+    if report_measures.is_none()
+        && !refs
+            .iter()
+            .any(|r| matches!(r, RawRef::Field { table: None, .. }))
     {
-        return refs
-            .into_iter()
-            .map(|r| bind(db, index, default_table, r))
-            .collect();
+        return (
+            refs.into_iter()
+                .map(|r| bind(db, index, default_table, r))
+                .collect(),
+            Vec::new(),
+        );
     }
     let syntax = RowContexts::new(&tokens);
-    refs.into_iter()
-        .map(|raw| {
-            if let RawRef::Field {
-                table: None,
-                name,
-                ref span,
-            } = raw
-                && let Some(input) = syntax.at_field.get(&span.start)
-            {
-                match syntax.column(input.clone(), name, index, 0, &Cell::new(0)) {
-                    Column::Table(table) => {
-                        return bind(db, index, Some(&unescape_name(table)), raw);
-                    }
-                    Column::Local => return Binding::Local { raw },
-                    Column::Unknown => {
-                        let mut candidates = bind(db, index, None, raw.clone()).targets().to_vec();
-                        candidates.extend(
-                            index
-                                .resolve_columns(name)
-                                .into_iter()
-                                .filter_map(|column| db.object_id(crate::Resolved::Column(column))),
-                        );
-                        // UNION aligns by position. In later inputs even a differently
-                        // named column may supply this field.
-                        for table in syntax.positional_tables(input.clone(), index) {
-                            if let Some(table) = db.tables.get(table.0) {
-                                candidates.extend(table.columns.iter().map(|column| {
-                                    crate::ObjectId::Column {
-                                        table: table.name.as_str().into(),
-                                        column: column.name.as_str().into(),
-                                    }
-                                }));
-                            }
+    let bindings: Vec<_> =
+        refs.into_iter()
+            .map(|raw| {
+                if let RawRef::Field {
+                    table: None,
+                    name,
+                    ref span,
+                } = raw
+                    && let Some(input) = syntax.at_field.get(&span.start)
+                {
+                    match syntax.column(input.clone(), name, index, 0, &Cell::new(0)) {
+                        Column::Table(table) => {
+                            return bind(db, index, Some(&unescape_name(table)), raw);
                         }
-                        candidates.sort();
-                        candidates.dedup();
-                        return Binding::UnknownRow { raw, candidates };
+                        Column::Local => return Binding::Local { raw },
+                        Column::Unknown => {
+                            let mut candidates =
+                                bind(db, index, None, raw.clone()).targets().to_vec();
+                            candidates.extend(index.resolve_columns(name).into_iter().filter_map(
+                                |column| db.object_id(crate::Resolved::Column(column)),
+                            ));
+                            // UNION aligns by position. In later inputs even a differently
+                            // named column may supply this field.
+                            for table in syntax.positional_tables(input.clone(), index) {
+                                if let Some(table) = db.tables.get(table.0) {
+                                    candidates.extend(table.columns.iter().map(|column| {
+                                        crate::ObjectId::Column {
+                                            table: table.name.as_str().into(),
+                                            column: column.name.as_str().into(),
+                                        }
+                                    }));
+                                }
+                            }
+                            candidates.sort();
+                            candidates.dedup();
+                            return Binding::UnknownRow { raw, candidates };
+                        }
+                        Column::Absent => return bind(db, index, None, raw),
                     }
-                    Column::Absent => return bind(db, index, None, raw),
                 }
-            }
-            bind(db, index, default_table, raw)
-        })
-        .collect()
+                bind(db, index, default_table, raw)
+            })
+            .collect();
+    let invalid = report_measures.map_or_else(Vec::new, |measures| {
+        syntax.invalid_arguments(expression.text, index, &bindings, measures)
+    });
+    (bindings, invalid)
 }
 
 enum Column<'a> {
@@ -116,7 +135,24 @@ impl Call {
         self.args.get(arg)
     }
 
-    fn row_input(&self, arg: usize) -> Option<&Range<usize>> {
+    fn field_input(
+        &self,
+        arg: usize,
+        tokens: &[Token<'_>],
+        calls: &HashMap<usize, Call>,
+    ) -> Option<Range<usize>> {
+        // LOOKUPVALUE's bare search columns use the result column's table.
+        // Its search values and optional alternate result stay in the caller's context.
+        if self.name == "LOOKUPVALUE" && arg % 2 == 1 && arg + 1 < self.args.len() {
+            let result = direct_argument(tokens, calls, self.args.first()?.clone());
+            if let [table, column] = &tokens[result.clone()]
+                && matches!(table.kind, K::QuotedTable | K::Identifier)
+                && column.kind == K::BracketName
+            {
+                return Some(result.start..result.start + 1);
+            }
+        }
+
         let input = match self.name.as_str() {
             "SUMX" | "AVERAGEX" | "MINX" | "MAXX" | "COUNTX" | "COUNTAX" | "PRODUCTX"
             | "FILTER" | "RANKX" | "GENERATE" | "GENERATEALL" | "MEDIANX" | "PERCENTILEX.INC"
@@ -126,14 +162,37 @@ impl Call {
                 0
             }
             "ADDCOLUMNS" | "SELECTCOLUMNS" if arg >= 1 => 0,
+            "CONTAINS" if arg % 2 == 1 => 0,
             "CONCATENATEX" if arg % 2 == 1 => 0,
             "TOPN" | "SAMPLE" if arg >= 2 && arg.is_multiple_of(2) => 1,
             "TOPNSKIP" if arg >= 3 && arg % 2 == 1 => 2,
             "XIRR" | "XNPV" if matches!(arg, 1 | 2) => 0,
             _ => return None,
         };
-        self.args.get(input)
+        self.args.get(input).cloned()
     }
+}
+
+/// Grouping and unary plus preserve a direct column reference in DAX.
+fn direct_argument(
+    tokens: &[Token<'_>],
+    calls: &HashMap<usize, Call>,
+    mut range: Range<usize>,
+) -> Range<usize> {
+    while !range.is_empty() {
+        let first = tokens[range.start];
+        if first.text == "+" {
+            range.start += 1;
+        } else if first.kind == K::OpenParen
+            && calls.get(&range.start).is_some_and(|c| c.end == range.end)
+        {
+            range.start += 1;
+            range.end -= 1;
+        } else {
+            break;
+        }
+    }
+    range
 }
 
 struct RowContexts<'t, 's> {
@@ -188,14 +247,14 @@ impl<'t, 's> RowContexts<'t, 's> {
                 group_starts.insert(input.start, (call.end, input));
             }
             for (i, arg) in call.args.iter().enumerate() {
-                if let Some(input) = call.row_input(i)
+                if let Some(input) = call.field_input(i, tokens, &calls)
                     && !arg.is_empty()
                 {
                     starts.insert(arg.start, (arg.end, input));
                 }
             }
         }
-        let mut active: Vec<(usize, &Range<usize>)> = Vec::new();
+        let mut active: Vec<(usize, Range<usize>)> = Vec::new();
         let mut at_field = HashMap::new();
         let mut groups = HashMap::new();
         let mut active_groups: Vec<(usize, &Range<usize>)> = Vec::new();
@@ -215,7 +274,7 @@ impl<'t, 's> RowContexts<'t, 's> {
             while active.last().is_some_and(|(end, _)| *end <= i) {
                 active.pop();
             }
-            if let Some(&entry) = starts.get(&i) {
+            if let Some(entry) = starts.remove(&i) {
                 active.push(entry);
             }
             if t.kind == K::BracketName

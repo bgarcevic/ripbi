@@ -264,7 +264,7 @@ pub struct BrokenOut {
     pub location: String,
 }
 
-/// One DAX-owning artifact with unresolved references.
+/// One DAX owner with missing fields or invalid column arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenArtifactOut {
     /// Declaration file and optional line when source locations were requested.
@@ -277,6 +277,8 @@ pub struct BrokenArtifactOut {
     pub report: Option<String>,
     /// Field references in the expression that could not be resolved.
     pub unresolved_references: Vec<String>,
+    /// Authored arguments that violate a built-in column-only signature.
+    pub invalid_arguments: Vec<ripbi_core::dax::InvalidColumnArgument>,
 }
 
 /// Two or more measures whose DAX is the same once whitespace, comments,
@@ -470,7 +472,7 @@ pub const KEEP_HINT: &str = "Remove the new unused objects, or if something outs
 pub fn reason_phrase(binding: &BrokenOut) -> String {
     match (binding.reason, binding.bound_artifact.as_deref()) {
         ("bound_artifact_broken", Some(artifact)) => {
-            format!("bound artifact {artifact} has unresolvable references")
+            format!("bound artifact {artifact} has a DAX error")
         }
         ("rdl_field_not_found", _) => "field not found in the report dataset".into(),
         ("rdl_parameter_not_found", _) => "parameter not found in the report".into(),

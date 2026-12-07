@@ -39,9 +39,8 @@ pub enum BrokenReason {
     /// The hierarchy exists but the written level (or the column it drills
     /// through) does not.
     LevelNotFound,
-    /// The binding resolves, but to an artifact whose own DAX binds at least
-    /// one field reference to nothing — the visual inherits the artifact's
-    /// error state.
+    /// The binding resolves to an artifact with a DAX error. The visual
+    /// inherits that error state.
     BoundArtifactBroken {
         /// The broken artifact the binding lands on.
         artifact: Box<ObjectId>,
@@ -50,7 +49,7 @@ pub enum BrokenReason {
     },
 }
 
-/// An artifact whose DAX names one or more fields that cannot be resolved.
+/// An artifact with a missing DAX field or an invalid column argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenArtifact {
     /// The owning model object or report-level measure.
@@ -59,6 +58,14 @@ pub struct BrokenArtifact {
     pub report_index: Option<usize>,
     /// Written unresolved field references, sorted and deduplicated.
     pub unresolved_references: Vec<String>,
+    /// Invalid arguments at known column-only parameter positions.
+    pub invalid_arguments: Vec<dax::InvalidColumnArgument>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ArtifactErrors {
+    pub missing: Vec<String>,
+    pub arguments: Vec<dax::InvalidColumnArgument>,
 }
 
 /// Artifact identity must include the report because report measures are only
@@ -115,10 +122,9 @@ impl BrokenBinding {
     }
 }
 
-/// The artifacts — every model and report object owning DAX — whose
-/// expressions bind at least one field reference to nothing: the static
-/// approximation of the engine's error state. Key: the artifact. Value: the
-/// written forms of its unresolved references, sorted and deduplicated.
+/// Collect missing field references and invalid DAX arguments for each owning
+/// model object or report measure. A visual bound to that owner inherits its
+/// error state. Each diagnostic list is sorted and deduplicated.
 ///
 /// Built-in function calls and bare table candidates are never breakage (the
 /// lexer emits them conservatively), and a qualified reference naming a
@@ -128,8 +134,8 @@ pub(super) fn broken_artifacts(
     db: &TabularDatabase,
     reports: &[&ReportModel],
     index: &ModelIndex,
-) -> HashMap<ArtifactKey, Vec<String>> {
-    let mut out: HashMap<ArtifactKey, Vec<String>> = HashMap::new();
+) -> HashMap<ArtifactKey, ArtifactErrors> {
+    let mut out: HashMap<ArtifactKey, ArtifactErrors> = HashMap::new();
     let mut scan = |expression: &crate::DaxExpressionRef,
                     report_index: Option<usize>,
                     report_measures: &HashSet<String>| {
@@ -146,19 +152,28 @@ pub(super) fn broken_artifacts(
             .map(|name| fold_name(name.as_ref()))
             .collect();
         query_time.extend(constructors::COLUMN_NAMES.map(str::to_string));
-        for binding in dax::bind_expression(db, index, expression) {
+        let (bindings, arguments) = dax::analyze(db, index, expression, Some(report_measures));
+        let key = ArtifactKey {
+            id: expression.owner.to_object_id(),
+            report_index,
+        };
+        if !arguments.is_empty() {
+            out.entry(key.clone())
+                .or_default()
+                .arguments
+                .extend(arguments);
+        }
+        for binding in bindings {
             let raw = binding.raw();
             if binding.is_unresolved()
                 && matches!(raw, RawRef::Field { .. })
                 && !extra_field_resolves(db, index, raw, report_measures, &query_time)
                 && let Some(field) = raw.to_field_ref()
             {
-                out.entry(ArtifactKey {
-                    id: expression.owner.to_object_id(),
-                    report_index,
-                })
-                .or_default()
-                .push(field.to_string());
+                out.entry(key.clone())
+                    .or_default()
+                    .missing
+                    .push(field.to_string());
             }
         }
     };
@@ -177,9 +192,11 @@ pub(super) fn broken_artifacts(
             scan(&expression, Some(report_index), &report_measures);
         }
     }
-    for refs in out.values_mut() {
-        refs.sort();
-        refs.dedup();
+    for errors in out.values_mut() {
+        errors.missing.sort();
+        errors.missing.dedup();
+        errors.arguments.sort();
+        errors.arguments.dedup();
     }
     out
 }
@@ -217,7 +234,7 @@ pub(super) fn code_breakage(
     db: &TabularDatabase,
     index: &ModelIndex,
     report: &ReportModel,
-    broken_artifacts: &HashMap<ArtifactKey, Vec<String>>,
+    broken_artifacts: &HashMap<ArtifactKey, ArtifactErrors>,
 ) -> Vec<CodeBreakage> {
     let mut query_time: HashSet<String> = report
         .code
@@ -314,7 +331,7 @@ pub(super) fn native_measure_breakage(
     report: &ReportModel,
     report_index: usize,
     text: &str,
-    broken_artifacts: &HashMap<ArtifactKey, Vec<String>>,
+    broken_artifacts: &HashMap<ArtifactKey, ArtifactErrors>,
 ) -> Vec<(FieldTarget, BrokenReason)> {
     let report_measures: HashSet<String> = report
         .measures
@@ -755,7 +772,8 @@ mod tests {
                     measure: NameKey::new("Broken"),
                 },
                 report_index: None,
-            }];
+            }]
+                .missing;
             assert_eq!(refs, &["'Sales'[Nope]".to_string()]);
         }
 
@@ -859,7 +877,8 @@ mod tests {
                     measure: NameKey::new("Local"),
                 },
                 report_index: Some(0),
-            }];
+            }]
+                .missing;
             assert_eq!(refs, &["[Gone]".to_string()]);
         }
 
@@ -924,7 +943,8 @@ mod tests {
                     measure: NameKey::new("Kvalificerede"),
                 },
                 report_index: None,
-            }];
+            }]
+                .missing;
             assert_eq!(refs, &["'Sales'[Nope]".to_string()]);
         }
 
@@ -997,7 +1017,8 @@ mod tests {
                     measure: NameKey::new("Label"),
                 },
                 report_index: None,
-            }];
+            }]
+                .missing;
             assert_eq!(
                 refs,
                 &["'ColAxis'[Group]".to_string()],

@@ -127,7 +127,7 @@ const RULES: &[Rule] = &[
         id: "RIPBI-BROKEN-ARTIFACT",
         name: "BrokenArtifact",
         kind: "broken_artifact",
-        description: "DAX expression with references that no longer resolve",
+        description: "DAX expression with a missing field or invalid function argument",
         level: "error",
     },
     Rule {
@@ -438,11 +438,19 @@ impl<'a> Context<'a> {
                 .as_deref()
                 .map(|path| report_name(Path::new(path))),
         );
-        let message = format!(
-            "{} has references that no longer resolve: {}.",
-            artifact.id,
-            artifact.unresolved_references.join(", ")
-        );
+        let mut message = if artifact.unresolved_references.is_empty() {
+            format!("{} has invalid DAX.", artifact.id)
+        } else {
+            format!(
+                "{} has references that no longer resolve: {}.",
+                artifact.id,
+                artifact.unresolved_references.join(", ")
+            )
+        };
+        for error in &artifact.invalid_arguments {
+            message.push(' ');
+            message.push_str(&error.to_string());
+        }
         self.issue(
             &entry,
             "broken_artifact",

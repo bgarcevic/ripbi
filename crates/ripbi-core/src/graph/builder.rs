@@ -89,9 +89,8 @@ struct Builder {
     /// Report bindings whose written reference resolves to nothing, or lands
     /// on a broken artifact — the `broken_visual` findings (issue #60).
     broken: Vec<BrokenBinding>,
-    /// The artifacts whose own DAX binds a field reference to nothing. Key:
-    /// the artifact. Value: its unresolved references, as written.
-    broken_artifacts: HashMap<broken::ArtifactKey, Vec<String>>,
+    /// Model and report artifacts with missing fields or invalid function arguments.
+    broken_artifacts: HashMap<broken::ArtifactKey, broken::ArtifactErrors>,
     /// The objects a `ripbi_keep` annotation keeps: roots beside the report
     /// bindings (issue #151).
     kept: Vec<KeptObject>,
@@ -145,10 +144,11 @@ impl Builder {
         let mut artifacts: Vec<broken::BrokenArtifact> = self
             .broken_artifacts
             .into_iter()
-            .map(|(key, unresolved_references)| broken::BrokenArtifact {
+            .map(|(key, errors)| broken::BrokenArtifact {
                 id: key.id,
                 report_index: key.report_index,
-                unresolved_references,
+                unresolved_references: errors.missing,
+                invalid_arguments: errors.arguments,
             })
             .collect();
         artifacts.sort_by(|a, b| {
@@ -754,7 +754,7 @@ impl Builder {
                     reason: reason.clone(),
                 }),
                 // Direction 2: the binding resolves, but an artifact it lands
-                // on has unresolvable references of its own — the visual
+                // on has a DAX error of its own — the visual
                 // inherits the artifact's error state. The binding stays a
                 // root: resolving is what it does; *resolving to something
                 // broken* is what it says.

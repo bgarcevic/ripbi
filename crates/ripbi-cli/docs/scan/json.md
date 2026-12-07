@@ -171,7 +171,10 @@ and later releases can add fields.
   the arithmetic.
 - `broken_artifacts` carries one row per DAX owner: `id`, object `type`, nullable
   report path, and sorted `unresolved_references`. Report paths distinguish
-  equally named report measures in different reports.
+  equally named report measures in different reports. When a built-in function
+  receives an invalid column argument, the row also includes `invalid_arguments`.
+  Each entry gives the `function`, one-based `position`, original `argument` text and
+  `actual` kind (`measure` or `expression`).
 - `duplicates` carries one row per group of measures whose DAX is the same once
   whitespace, comments, name casing, and table-name quoting are ignored.
   `members` lists the measures, model measures first: `id`, `type` (`measure` or

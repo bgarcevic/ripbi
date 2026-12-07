@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and lexical table variables. Ambiguous row sources appear in scan notices and
   lint coverage, with possible dependencies kept out of cleanup findings.
 
+- Scan and desktop **Broken references** flag measures and expressions supplied to
+  built-in DAX arguments that require a column, including single-argument `MAX`
+  and `MIN`. Diagnostics name the function, argument position and supplied expression.
 - Desktop **Broken references** shows the report and location of each broken
   binding. Broken DAX definitions show their source file, declaration line when
   available, and any affected visuals found by the scan.

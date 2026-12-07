@@ -164,6 +164,9 @@ fn write_broken_artifacts(
             Some(path) => writeln!(out, "  {} — in report {path}", artifact.id)?,
             None => writeln!(out, "  {}", artifact.id)?,
         }
+        for error in &artifact.invalid_arguments {
+            writeln!(out, "    {error}")?;
+        }
         for reference in &artifact.unresolved_references {
             writeln!(
                 out,
@@ -1141,7 +1144,7 @@ mod tests {
 
         let text = String::from_utf8(out).unwrap();
         assert!(
-            text.contains("← bound artifact 'Sales'[Broken Total] has unresolvable references"),
+            text.contains("← bound artifact 'Sales'[Broken Total] has a DAX error"),
             "the artifact is named:\n{text}"
         );
     }

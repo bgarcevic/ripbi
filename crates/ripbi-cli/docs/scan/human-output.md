@@ -79,8 +79,10 @@ each group is sorted by object name. A type filter narrows the groups.
   only name a column it produces. `--json` always carries the underlying
   `named_in_power_query` field regardless of the flag.
 - The **Broken artifacts** section follows unused findings (issue #84): one row per
-  DAX owner with unresolved field references, whether or not a visual binds it.
-  Indented lines list the distinct written references. Report-level measures
+  DAX owner with a missing field or an invalid column argument, including owners with no bound visual.
+  For example, `MAX([Total Sales])` reports that argument 1 requires a column when
+  `[Total Sales]` is a measure. The scalar overload `MAX([Total Sales], 0)` is valid.
+  Indented lines identify each missing field or invalid argument. Report-level measures
   include their report path; model objects have no report path. Several broken
   properties of one object still produce one row. M expressions are not checked.
   The section is advisory unless `--broken` is selected.
@@ -98,7 +100,7 @@ each group is sorted by object name. A type filter narrows the groups.
     'Sales'[Color]
       ← field not found in the model — field well 'Values' — card visual 'Colors sold' (id 'V2') on page 'Overview' (id 'P1')
     'Sales'[Broken Total]
-      ← bound artifact 'Sales'[Broken Total] has unresolvable references — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')
+      ← bound artifact 'Sales'[Broken Total] has a DAX error — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')
   ```
 
   The section is a different verdict than reachability's — written references, not

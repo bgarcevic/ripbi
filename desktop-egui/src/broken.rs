@@ -78,6 +78,9 @@ pub(super) fn show(ui: &mut egui::Ui, scan: &ScanOutput) {
                     detail(ui, "Defined in", &source)
                         .on_hover_text(site.path.display().to_string());
                 }
+                for error in &artifact.invalid_arguments {
+                    detail(ui, "Invalid DAX argument", &error.to_string());
+                }
                 for missing in &artifact.unresolved_references {
                     detail(ui, "Missing reference", missing);
                 }

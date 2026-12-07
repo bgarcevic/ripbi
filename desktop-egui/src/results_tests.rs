@@ -230,7 +230,7 @@ fn broken_references_show_where_each_binding_or_expression_is_defined() {
         "field well 'Values'",
         "card visual 'Colors sold' (id 'V2') on page 'Overview' (id 'P1')",
         "card visual 'V3' on page 'Overview'",
-        "bound artifact 'Sales'[Broken Total] has unresolvable references",
+        "bound artifact 'Sales'[Broken Total] has a DAX error",
         "'Sales'[Nope]",
         "Sales.tmdl:12",
         "report measure 'Quarter target'",

@@ -71,6 +71,7 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
                 kind: artifact.kind,
                 report: artifact.report.clone(),
                 unresolved_references: artifact.unresolved_references.clone(),
+                invalid_arguments: artifact.invalid_arguments.clone(),
             })
             .collect(),
         duplicates: report
@@ -198,6 +199,8 @@ struct JsonBrokenArtifact {
     kind: &'static str,
     report: Option<String>,
     unresolved_references: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    invalid_arguments: Vec<ripbi_core::dax::InvalidColumnArgument>,
 }
 
 #[derive(Serialize)]

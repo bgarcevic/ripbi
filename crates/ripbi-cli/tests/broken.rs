@@ -347,7 +347,7 @@ fn the_human_output_names_field_reason_and_site() {
         "the dropped-column binding names the visual and page as Power BI Desktop shows them:\n{stdout}"
     );
     assert!(
-        stdout.contains("← bound artifact 'Sales'[Broken Total] has unresolvable references — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')"),
+        stdout.contains("← bound artifact 'Sales'[Broken Total] has a DAX error — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')"),
         "the inherited breakage names the artifact:\n{stdout}"
     );
     assert!(
@@ -671,4 +671,60 @@ fn unknown_iterator_source_is_a_strict_coverage_notice_and_keeps_possible_column
         "",
     );
     assert_eq!(code, 2);
+}
+
+#[test]
+fn invalid_column_argument_reaches_cli_output_and_the_bound_visual() {
+    let temp = TempDir::new("column-argument");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut args = json_args(temp.0.join("Mini.pbip"));
+    args.broken = true;
+    std::fs::write(
+        &path,
+        source.replace("SUM('Sales'[Amount])", "MAX([Legacy Total])"),
+    )
+    .unwrap();
+    let (code, out, _) = run_scan(&args, &temp.0, "");
+    let json = json_payload(&out);
+    assert_eq!(code, 1);
+    let artifact = &json["broken_artifacts"][0];
+    assert_eq!(artifact["id"], "'Sales'[Total]");
+    assert_eq!(artifact["unresolved_references"], serde_json::json!([]));
+    assert_eq!(
+        artifact["invalid_arguments"],
+        serde_json::json!([{"function":"MAX","position":1,"argument":"[Legacy Total]","actual":"measure"}])
+    );
+    assert_eq!(json["broken"][0]["bound_artifact"], "'Sales'[Total]");
+    args.json = false;
+    let message = "MAX argument 1 requires a column reference. [Legacy Total] is a measure.";
+    let markdown = temp.0.join("scan.md");
+    args.markdown_file = Some(markdown.clone());
+    let (_, out, _) = run_scan(&args, &temp.0, "");
+    assert!(out.contains(message), "{out}");
+    assert!(std::fs::read_to_string(markdown).unwrap().contains(message));
+    args.markdown_file = None;
+    args.sarif = true;
+    let (_, out, _) = run_scan(&args, &temp.0, "");
+    let sarif = json_payload(&out);
+    assert!(
+        sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["message"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(message)))
+    );
+    args.sarif = false;
+    std::fs::write(
+        path,
+        source.replace("SUM('Sales'[Amount])", "MAX([Legacy Total], 0)"),
+    )
+    .unwrap();
+    let (code, _, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0);
 }

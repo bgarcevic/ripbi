@@ -145,10 +145,20 @@ fn rows(report: &ScanOutput) -> Vec<(String, String, String)> {
             .iter()
             .map(|reference| code(reference))
             .collect();
+        let mut details = Vec::new();
+        if !references.is_empty() {
+            details.push(format!("unresolved: {}", references.join(", ")));
+        }
+        details.extend(
+            artifact
+                .invalid_arguments
+                .iter()
+                .map(|error| cell(&error.to_string())),
+        );
         rows.push((
             format!("broken {}", artifact.kind.replace('_', " ")),
             code(&artifact.id),
-            format!("unresolved: {}", references.join(", ")),
+            details.join(" "),
         ));
     }
     for binding in &report.broken {

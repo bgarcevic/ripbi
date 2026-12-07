@@ -38,7 +38,8 @@ pub mod duplicates;
 pub mod lexer;
 pub mod refs;
 mod scope;
-pub use scope::bind_expression;
+pub(crate) use scope::analyze;
+pub use scope::{ArgumentKind, InvalidColumnArgument, bind_expression};
 pub(crate) mod variables;
 
 pub use duplicates::{DuplicateGroup, DuplicateMember, duplicate_measures, fingerprint};
