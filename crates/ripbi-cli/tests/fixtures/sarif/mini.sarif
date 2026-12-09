@@ -222,7 +222,7 @@
               "id": "RIPBI-BROKEN-ARTIFACT",
               "name": "BrokenArtifact",
               "shortDescription": {
-                "text": "DAX expression with references that no longer resolve"
+                "text": "DAX expression with a missing field or invalid function argument"
               }
             },
             {

@@ -57,6 +57,7 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
             .map(|binding| JsonBroken {
                 target: binding.target.clone(),
                 reason: binding.reason,
+                detail: binding.detail.clone(),
                 bound_artifact: binding.bound_artifact.clone(),
                 bound_artifact_report: binding.bound_artifact_report.clone(),
                 provenance: binding.provenance.clone(),
@@ -71,6 +72,8 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
                 kind: artifact.kind,
                 report: artifact.report.clone(),
                 unresolved_references: artifact.unresolved_references.clone(),
+                invalid_arguments: artifact.invalid_arguments.clone(),
+                visual_only_functions: artifact.visual_only_functions.clone(),
             })
             .collect(),
         duplicates: report
@@ -179,6 +182,8 @@ struct JsonBroken {
     /// `field_not_found`, `measure_not_found`, `hierarchy_not_found`,
     /// `level_not_found`, or `bound_artifact_broken`.
     reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     /// The broken artifact the binding lands on — present exactly when
     /// `reason` is `bound_artifact_broken`.
     bound_artifact: Option<String>,
@@ -198,6 +203,10 @@ struct JsonBrokenArtifact {
     kind: &'static str,
     report: Option<String>,
     unresolved_references: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    invalid_arguments: Vec<ripbi_core::dax::InvalidColumnArgument>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    visual_only_functions: Vec<String>,
 }
 
 #[derive(Serialize)]

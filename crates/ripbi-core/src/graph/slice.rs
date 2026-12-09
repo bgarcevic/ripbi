@@ -234,12 +234,14 @@ mod tests {
         ReportModel {
             name: Some("Mini".to_string()),
             pages: vec![Page {
+                metadata: Default::default(),
                 name: NameKey::new("P1"),
                 display_name: None,
                 is_hidden: false,
                 filters: Vec::new(),
                 binding: None,
                 visuals: vec![Visual {
+                    calculations: Default::default(),
                     name: NameKey::new("V1"),
                     visual_type: "card".to_string(),
                     title: None,

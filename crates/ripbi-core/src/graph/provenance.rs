@@ -27,6 +27,8 @@ pub enum Provenance {
         /// Which property of the source object the expression came from.
         kind: DaxExpressionKind,
     },
+    /// A possible dependency of an iterator with unknown row lineage.
+    PossibleRowColumn,
     /// The target is bound by a report: a field well, filter, sort, drillthrough
     /// parameter, or conditional-formatting rule.
     Binding(
@@ -233,6 +235,9 @@ impl fmt::Display for Provenance {
         match self {
             Provenance::Dax { kind } => f.write_str(dax_site(*kind)),
             Provenance::Binding(edge) => edge.fmt(f),
+            Provenance::PossibleRowColumn => {
+                f.write_str("possible DAX dependency (unknown row source)")
+            }
             Provenance::M => f.write_str("Power Query expression"),
             Provenance::Structural { role } => write!(f, "{role}"),
         }
@@ -249,6 +254,7 @@ impl Provenance {
         match self {
             Provenance::Dax { kind } => kind.key(),
             Provenance::Binding(_) => "binding",
+            Provenance::PossibleRowColumn => "unknown_dax_row_source",
             Provenance::M => "power_query",
             Provenance::Structural { role } => role.key(),
         }
@@ -261,7 +267,7 @@ impl BindingSite {
     /// of the kind.
     pub fn key(&self) -> &'static str {
         match self {
-            BindingSite::FieldWell { .. } => "visual_binding",
+            BindingSite::FieldWell { .. } | BindingSite::VisualCalculation => "visual_binding",
             BindingSite::Filter => "filter",
             BindingSite::Sort => "sort",
             BindingSite::Drillthrough => "drillthrough",
@@ -336,6 +342,8 @@ impl DaxExpressionKind {
 /// the report AST.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BindingSite {
+    /// A named calculation on a visual matrix.
+    VisualCalculation,
     /// A field projected into a visual's field well.
     FieldWell {
         /// Role name as written, e.g. `"Category"`, `"Y"`.
@@ -375,6 +383,7 @@ pub enum BindingSite {
 
 fn write_site(f: &mut fmt::Formatter<'_>, site: &BindingSite) -> fmt::Result {
     match site {
+        BindingSite::VisualCalculation => f.write_str("visual calculation"),
         BindingSite::FieldWell { role } => {
             write!(f, "field well {}", Quoted(role.as_str()))
         }

@@ -1,0 +1,45 @@
+{
+  "name": "BPA examples",
+  "compatibilityLevel": 1600,
+  "model": {
+    "culture": "en-US",
+    "roles": [{
+      "name": "Readers", "modelPermission": "read",
+      "tablePermissions": [{
+        "name": "Sales", "filterExpression": "[Region] = USERPRINCIPALNAME()",
+        "columnPermissions": [{"name": "Private", "metadataPermission": "none"}]
+      }]
+    }],
+    "tables": [
+      {
+        "name": "Sales",
+        "columns": [
+          {"name": "Amount", "dataType": "decimal", "sourceColumn": "Amount", "isHidden": true},
+          {"name": "Draft", "dataType": "int64", "sourceColumn": "Draft", "isHidden": true},
+          {"name": "Region", "dataType": "string", "sourceColumn": "Region", "isHidden": true},
+          {"name": "Private", "dataType": "string", "sourceColumn": "Private", "isHidden": true},
+          {"name": "Ratio", "type": "calculated", "dataType": "double", "expression": "([Amount]) / 2"}
+        ],
+        "measures": [
+          {"name": "Total", "expression": "SUM(Sales[Amount])"},
+          {"name": "Fraction", "expression": "[Total]\n / 2"},
+          {"name": "Comment", "expression": "[Total] // comment"},
+          {"name": "Block", "expression": "([Total]) /* comment */"},
+          {"name": "Numeric numerator", "expression": "1 / 2"},
+          {"name": "Using DIVIDE", "expression": "DIVIDE([Total], 2)"},
+          {"name": "Literal", "expression": "\"[x] / 2\""},
+          {"name": "Trailing slash", "expression": "[Total] /"}
+        ]
+      },
+      {
+        "name": "Calculations",
+        "calculationGroup": {
+          "precedence": 1,
+          "calculationItems": [{"name": "Half", "expression": "SELECTEDMEASURE() / 2"}]
+        },
+        "partitions": [{"name":"Calculations","mode":"import","source":{"type":"calculationGroup"}}],
+        "columns": [{"name": "Name", "dataType": "string", "sourceColumn": "Name"}]
+      }
+    ]
+  }
+}

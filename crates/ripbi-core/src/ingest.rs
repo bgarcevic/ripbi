@@ -17,6 +17,7 @@
 mod abf;
 mod app;
 mod archive;
+mod bpa;
 mod legacy;
 mod pbir;
 mod rdl;
@@ -110,6 +111,9 @@ pub enum SkipKind {
     UnknownProperty,
     /// A modeled property whose value could not be parsed.
     MalformedValue,
+    /// The owner was retained and its typed property explicitly records the
+    /// missing evidence. Lint evaluates each rule against that property.
+    UnavailableProperty,
     /// A query alias that could not be resolved (PBIR `SourceRef.Source`).
     UnresolvedAlias,
     /// Saved or indexed state that refers to objects which no longer exist —
@@ -149,17 +153,29 @@ pub struct Ingested<T> {
 /// files but never referenced are appended in file-name order. The `cultures/`
 /// folder is deliberately not read.
 pub fn semantic_model(path: &Path) -> Result<Ingested<TabularDatabase>> {
+    read_model(path, false)
+}
+
+/// Parses a semantic model and retains the TOM properties, annotations and
+/// declaration locations needed for best practice analysis.
+/// # Errors
+/// Returns the same input and parsing errors as [`semantic_model`].
+pub fn semantic_model_for_lint(path: &Path) -> Result<Ingested<TabularDatabase>> {
+    read_model(path, true)
+}
+
+fn read_model(path: &Path, lint: bool) -> Result<Ingested<TabularDatabase>> {
     if path.is_file() {
         let mut signature = [0; 4];
         let count = fs::File::open(path)?.read(&mut signature)?;
         if count == 4 && signature == *b"PK\x03\x04" {
-            return archive::model(path);
+            return archive::model(path, lint);
         }
         let mut header = [0; abf::SIGNATURE_LEN];
         let count = read_prefix(&mut fs::File::open(path)?, &mut header)?;
         if abf::is_abf(&header[..count]) {
             let mut skips = Vec::new();
-            let value = abf::load(fs::File::open(path)?, path, &mut skips)?;
+            let value = abf::load(fs::File::open(path)?, path, &mut skips, lint)?;
             archive::ensure_m_coverage(&value, path)?;
             return Ok(Ingested { value, skips });
         }
@@ -179,7 +195,7 @@ pub fn semantic_model(path: &Path) -> Result<Ingested<TabularDatabase>> {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("bim"))
         {
             let mut skips = Vec::new();
-            let value = tmsl::load(&bytes, path, &mut skips)?;
+            let value = tmsl::load(&bytes, path, &mut skips, lint)?;
             archive::ensure_m_coverage(&value, path)?;
             return Ok(Ingested { value, skips });
         }
@@ -193,7 +209,7 @@ pub fn semantic_model(path: &Path) -> Result<Ingested<TabularDatabase>> {
     let item_root = definition.parent().unwrap_or(path);
     let name = platform_display_name(item_root);
     let mut skips = Vec::new();
-    let value = tmdl::load_database(&definition, name, &mut skips)?;
+    let value = tmdl::load_database(&definition, name, &mut skips, lint)?;
     Ok(Ingested { value, skips })
 }
 
@@ -312,7 +328,14 @@ pub fn fabric_app_models(path: &Path) -> AppModels {
 /// or an ABF `DataModel` member.
 #[must_use]
 pub fn archive_has_model(path: &Path) -> bool {
-    archive::has_model(path)
+    archive_model_member(path).is_some()
+}
+
+/// The member containing the definitions that lint results refer to in a PBIX or PBIT.
+/// When both forms exist, the model reader selects `DataModelSchema` first.
+#[must_use]
+pub fn archive_model_member(path: &Path) -> Option<&'static str> {
+    archive::model_member(path)
 }
 
 /// Whether `path` is a file that opens with an ABF backup signature

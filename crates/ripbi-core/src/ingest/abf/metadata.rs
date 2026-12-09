@@ -18,6 +18,9 @@
 
 mod storage;
 
+mod catalog_extra;
+mod catalog_facts;
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -39,6 +42,7 @@ use crate::model::{
 
 /// `ObjectType` codes of the objects `Annotation` rows can hang off
 /// (`Microsoft.AnalysisServices.Tabular.ObjectType`).
+const OBJECT_TYPE_MODEL: i64 = 1;
 const OBJECT_TYPE_TABLE: i64 = 3;
 const OBJECT_TYPE_COLUMN: i64 = 4;
 const OBJECT_TYPE_RELATIONSHIP: i64 = 7;
@@ -54,6 +58,7 @@ pub(super) fn load(
     files: &[LoggedFile],
     path: &Path,
     skips: &mut Vec<SkipNotice>,
+    lint: bool,
 ) -> Result<TabularDatabase> {
     let mut connection = Connection::open_with_flags(
         ":memory:",
@@ -66,7 +71,7 @@ pub(super) fn load(
     connection
         .pragma_update(None, "query_only", true)
         .map_err(sqlite)?;
-    Ok(Catalog::read(&connection)?.build(files, path, skips))
+    Ok(Catalog::read(&connection, lint)?.build(files, path, skips, lint))
 }
 
 fn sqlite(error: rusqlite::Error) -> crate::Error {
@@ -112,6 +117,11 @@ impl Row {
         self.text(name).filter(|text| !text.trim().is_empty())
     }
 
+    fn unknown_flag(&self, name: &str) -> bool {
+        self.value(name).is_some_and(|v| *v != Value::Null)
+            && !matches!(self.int(name), Some(0 | 1))
+    }
+
     fn flag(&self, name: &str) -> bool {
         self.int(name).is_some_and(|value| value != 0)
     }
@@ -126,6 +136,15 @@ impl Row {
 
 /// Every catalog table the mapping reads, loaded once.
 struct Catalog {
+    compatibility_level: Option<u32>,
+    model_id: Option<i64>,
+    models: Vec<Row>,
+    data_sources: Vec<Row>,
+    perspectives: Vec<Row>,
+    perspective_tables: Vec<Row>,
+    role_memberships: Vec<Row>,
+    alternate_of: Vec<Row>,
+    catalog_tables: HashSet<String>,
     tables: Vec<Row>,
     columns: Vec<Row>,
     measures: Vec<Row>,
@@ -137,6 +156,7 @@ struct Catalog {
     table_permissions: Vec<Row>,
     column_permissions: Vec<Row>,
     calculation_groups: Vec<Row>,
+    has_calculation_item_catalog: bool,
     calculation_items: Vec<Row>,
     calculation_expressions: Vec<Row>,
     format_strings: Vec<Row>,
@@ -159,7 +179,7 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn read(connection: &Connection) -> Result<Self> {
+    fn read(connection: &Connection, lint: bool) -> Result<Self> {
         let existing: HashSet<String> = connection
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
             .and_then(|mut statement| {
@@ -219,7 +239,21 @@ impl Catalog {
                 Some((key, a.text("Value").unwrap_or_default()))
             })
             .collect();
+        let models = rows("Model")?;
+        let lint_rows = |name| if lint { rows(name) } else { Ok(Vec::new()) };
         Ok(Self {
+            compatibility_level: lint_rows("Database")?
+                .first()
+                .and_then(|r| r.int("CompatibilityLevel"))
+                .and_then(|v| v.try_into().ok()),
+            model_id: models.first().map(Row::id),
+            models,
+            data_sources: lint_rows("DataSource")?,
+            perspectives: lint_rows("Perspective")?,
+            perspective_tables: lint_rows("PerspectiveTable")?,
+            role_memberships: lint_rows("RoleMembership")?,
+            alternate_of: lint_rows("AlternateOf")?,
+            catalog_tables: existing.clone(),
             tables: rows("Table")?,
             columns: rows("Column")?,
             measures: rows("Measure")?,
@@ -231,6 +265,7 @@ impl Catalog {
             table_permissions: rows("TablePermission")?,
             column_permissions: rows("ColumnPermission")?,
             calculation_groups: rows("CalculationGroup")?,
+            has_calculation_item_catalog: existing.contains("CalculationItem"),
             calculation_items: rows("CalculationItem")?,
             calculation_expressions: rows("CalculationExpression")?,
             format_strings: rows("FormatStringDefinition")?,
@@ -272,12 +307,29 @@ impl Catalog {
         files: &[LoggedFile],
         path: &Path,
         skips: &mut Vec<SkipNotice>,
+        lint: bool,
     ) -> TabularDatabase {
         let mut notes = Notes { path, skips };
         let storage: Storage = storage::attribute(self, files);
         let stats = |map: &HashMap<i64, StorageStats>, id: i64| map.get(&id).copied();
+        let bpa_rows = self.bpa_annotations();
+        let bpa_ignores = |kind, id, owner: &str, notes: &mut Notes<'_>| {
+            bpa_rows.get(&(kind, id)).map_or_else(Vec::new, |(_, row)| {
+                crate::ingest::bpa::decode(
+                    &row.text("Value").unwrap_or_default(),
+                    path,
+                    format!("Annotation#{}", row.id()),
+                    owner,
+                    notes.skips,
+                )
+            })
+        };
         let mut result = TabularDatabase {
+            bpa_ignored_rules: self.model_id.map_or_else(Vec::new, |id| {
+                bpa_ignores(OBJECT_TYPE_MODEL, id, "model", &mut notes)
+            }),
             storage_bytes: storage.bytes,
+            compatibility_level: self.compatibility_level,
             ..TabularDatabase::default()
         };
 
@@ -299,6 +351,8 @@ impl Catalog {
                 })
             };
             let table = Table {
+                unknown_visibility: row.unknown_flag("IsHidden"),
+                bpa_ignored_rules: bpa_ignores(OBJECT_TYPE_TABLE, row.id(), &name, &mut notes),
                 is_hidden: row.flag("IsHidden"),
                 is_private: row.flag("IsPrivate"),
                 is_local_date_table: name.starts_with("LocalDateTable_")
@@ -460,7 +514,8 @@ impl Catalog {
                 filtering: {
                     use crate::model::{Cardinality, CrossFilter, RelationshipFiltering};
                     let cardinality = |field, default| match row.int(field) {
-                        None => default,
+                        None if row.value(field).is_none_or(|v| *v == Value::Null) => default,
+                        None => Cardinality::Unknown,
                         Some(1) => Cardinality::One,
                         Some(2) => Cardinality::Many,
                         Some(_) => Cardinality::Unknown,
@@ -469,7 +524,14 @@ impl Catalog {
                         from: cardinality("FromCardinality", Cardinality::Many),
                         to: cardinality("ToCardinality", Cardinality::One),
                         cross_filter: match row.int("CrossFilteringBehavior") {
-                            None | Some(1) => CrossFilter::Single,
+                            None if row
+                                .value("CrossFilteringBehavior")
+                                .is_none_or(|v| *v == Value::Null) =>
+                            {
+                                CrossFilter::Single
+                            }
+                            None => CrossFilter::Unknown,
+                            Some(1) => CrossFilter::Single,
                             Some(2) => CrossFilter::Both,
                             Some(3) => CrossFilter::Automatic,
                             Some(_) => CrossFilter::Unknown,
@@ -556,6 +618,9 @@ impl Catalog {
                     trend_expression: kpi.some_text("TrendExpression"),
                 });
             result.tables[table].measures.push(Measure {
+                incomplete_expression: false,
+                unknown_visibility: row.unknown_flag("IsHidden"),
+                bpa_ignored_rules: bpa_ignores(OBJECT_TYPE_MEASURE, row.id(), &name, &mut notes),
                 name,
                 expression: row.text("Expression").unwrap_or_default(),
                 is_hidden: row.flag("IsHidden"),
@@ -648,6 +713,8 @@ impl Catalog {
                     .and_then(|id| expression_by_id(&self.format_strings, id))
             };
             let mut group = CalculationGroup {
+                incomplete_items: !self.has_calculation_item_catalog
+                    || items.iter().any(|item| item.some_text("Name").is_none()),
                 items: items
                     .into_iter()
                     .map(|item| CalculationItem {
@@ -724,26 +791,35 @@ impl Catalog {
             let Some(&table) = row.int("TableID").and_then(|id| table_index.get(&id)) else {
                 continue;
             };
-            let groups: HashSet<i64> = self
+            let groups: HashMap<_, _> = self
                 .calendar_groups
                 .iter()
                 .filter(|group| group.int("CalendarID") == Some(row.id()))
-                .map(Row::id)
+                .map(|group| (group.id(), group.int("TimeUnit")))
                 .collect();
-            let columns = self
-                .calendar_columns
-                .iter()
-                .filter(|column| {
-                    column
-                        .int("CalendarColumnGroupID")
-                        .is_some_and(|id| groups.contains(&id))
-                })
-                .filter_map(|column| column_name(column.int("ColumnID")))
-                .collect();
-            result.tables[table].calendars.push(Calendar {
+            let mut calendar = Calendar {
                 name: row.some_text("Name").unwrap_or_default(),
-                columns,
-            });
+                ..Default::default()
+            };
+            for column in &self.calendar_columns {
+                let Some(unit) = column
+                    .int("CalendarColumnGroupID")
+                    .and_then(|id| groups.get(&id))
+                else {
+                    continue;
+                };
+                match column.int("IsPrimaryColumn") {
+                    Some(1) => calendar
+                        .primary_time_units
+                        .push(Calendar::time_unit_name(unit.unwrap_or(0)).into()),
+                    Some(0) => {}
+                    _ => calendar.primary_time_units.push("unknown".into()),
+                }
+                if let Some(name) = column_name(column.int("ColumnID")) {
+                    calendar.columns.push(name);
+                }
+            }
+            result.tables[table].calendars.push(calendar);
         }
 
         // Roles.
@@ -834,11 +910,33 @@ impl Catalog {
                 });
             }
         }
+        if lint {
+            catalog_facts::capture(&mut result, self, path, notes.skips);
+        }
         result
     }
 
     /// The reason of the [`KEEP_ANNOTATION`](crate::model::KEEP_ANNOTATION)
     /// on one object, when it carries one (issue #151).
+    fn bpa_annotations(&self) -> HashMap<(i64, i64), (u8, &Row)> {
+        let mut selected = HashMap::new();
+        for row in &self.annotations {
+            let Some(priority) = row
+                .text("Name")
+                .and_then(|name| crate::ingest::bpa::priority(&name))
+            else {
+                continue;
+            };
+            if let (Some(kind), Some(id)) = (row.int("ObjectType"), row.int("ObjectID")) {
+                let entry = selected.entry((kind, id)).or_insert((priority, row));
+                if priority >= entry.0 {
+                    *entry = (priority, row);
+                }
+            }
+        }
+        selected
+    }
+
     fn keep(&self, object_type: i64, id: i64) -> Option<String> {
         self.keeps.get(&(object_type, id)).cloned()
     }

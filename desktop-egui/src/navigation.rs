@@ -1,13 +1,12 @@
+use crate::{App, Tab};
 use eframe::egui::{self, Atom, Button, Color32, RichText, Stroke, vec2};
-use ripbi_app::output::ScanOutput;
-
-use crate::Tab;
 
 impl Tab {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Unused => "Unused objects",
             Self::Broken => "Broken references",
+            Self::Lint => "Lint",
             Self::Dates => "Date tables",
             Self::Inventory => "Inventory",
             Self::Search => "Search expressions",
@@ -19,7 +18,7 @@ impl Tab {
 
     pub(super) fn section(self) -> &'static str {
         match self {
-            Self::Unused | Self::Broken | Self::Dates => "Findings",
+            Self::Unused | Self::Broken | Self::Dates | Self::Lint => "Findings",
             Self::Inventory | Self::Search | Self::Lineage | Self::FilterPaths => "Explore",
             Self::Coverage => "Scan",
         }
@@ -28,7 +27,15 @@ impl Tab {
 
 const ROW_HEIGHT: f32 = 34.0;
 
-pub(super) fn show(ui: &mut egui::Ui, tab: &mut Tab, output: &ScanOutput) {
+pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
+    let previous = app.tab;
+    let has_model =
+        app.model_paths.is_some() || app.path_job.is_some() || app.lint.resolved_model().is_some();
+    let scanned = app.analysis.is_some();
+    let standalone_rdl = app.model.as_deref().is_some_and(ripbi_core::ingest::is_rdl);
+    if !scanned && app.job.is_some() {
+        ui.disable();
+    }
     let muted = if ui.visuals().dark_mode {
         Color32::from_rgb(0xac, 0xb8, 0xaf)
     } else {
@@ -47,7 +54,7 @@ pub(super) fn show(ui: &mut egui::Ui, tab: &mut Tab, output: &ScanOutput) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for destinations in [
-                &[Tab::Unused, Tab::Broken, Tab::Dates][..],
+                &[Tab::Unused, Tab::Broken, Tab::Dates, Tab::Lint][..],
                 &[Tab::Inventory, Tab::Search, Tab::Lineage, Tab::FilterPaths],
             ] {
                 ui.add_space(10.0);
@@ -59,30 +66,81 @@ pub(super) fn show(ui: &mut egui::Ui, tab: &mut Tab, output: &ScanOutput) {
                             .color(muted),
                     );
                 });
+                if destinations[0] == Tab::Unused && !scanned {
+                    let ready = app.scan_readiness(ui.ctx());
+                    let button = Button::new(if standalone_rdl {
+                        "Analyze reports"
+                    } else {
+                        "Analyze model"
+                    })
+                    .min_size(vec2(ui.available_width(), ROW_HEIGHT));
+                    let response = ui.add_enabled(ready.is_ok(), button);
+                    if let Err(reason) = ready {
+                        response.on_disabled_hover_text(reason);
+                    } else if response
+                        .on_hover_text("Analyze the selected inputs")
+                        .clicked()
+                    {
+                        app.start(ui.ctx());
+                    }
+                }
                 for &destination in destinations {
-                    destination_button(ui, tab, destination);
+                    if standalone_rdl
+                        && matches!(destination, Tab::Dates | Tab::FilterPaths | Tab::Search)
+                    {
+                        continue;
+                    }
+                    let enabled = scanned
+                        || destination == Tab::Lint
+                        || (destination == Tab::FilterPaths
+                            && (has_model || app.tab == destination));
+                    destination_button(ui, &mut app.tab, destination, enabled);
                 }
             }
 
             ui.add_space((ui.available_height() - ROW_HEIGHT).max(10.0));
-            let coverage = destination_button(ui, tab, Tab::Coverage);
-            if !output.skips.is_empty() {
+            let coverage = destination_button(ui, &mut app.tab, Tab::Coverage, scanned);
+            if let Some(analysis) = &app.analysis
+                && !analysis.output.skips.is_empty()
+            {
                 let center = coverage.rect.right_center() - vec2(12.0, 0.0);
                 ui.painter()
                     .circle_filled(center, 3.0, crate::hue(ui, crate::Tone::Warn));
-                coverage.on_hover_text(format!("Scan notices ({})", output.skips.len()));
+                coverage.on_hover_text(format!("Scan notices ({})", analysis.output.skips.len()));
             }
         });
+    if app.tab == Tab::FilterPaths && previous != app.tab {
+        app.open_filter_paths(ui.ctx());
+    }
 }
 
-fn destination_button(ui: &mut egui::Ui, tab: &mut Tab, destination: Tab) -> egui::Response {
+fn destination_button(
+    ui: &mut egui::Ui,
+    tab: &mut Tab,
+    destination: Tab,
+    enabled: bool,
+) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| destination_row(ui, *tab, destination))
+        .inner;
+    if response.clicked() {
+        *tab = destination;
+    }
+    response.on_disabled_hover_text(if destination == Tab::FilterPaths {
+        "Open a project with a local semantic model to explore filter paths."
+    } else {
+        "Run an analysis under Findings to open this view."
+    })
+}
+
+fn destination_row(ui: &mut egui::Ui, tab: Tab, destination: Tab) -> egui::Response {
     let icon_id = egui::IdSalt::new("destination-icon");
     let contents = (
         Atom::custom(icon_id, vec2(16.0, 16.0)),
         RichText::new(destination.title()).size(13.0),
         Atom::grow(),
     );
-    let selected = *tab == destination;
+    let selected = tab == destination;
     let button = Button::selectable(selected, contents)
         .min_size(vec2(ui.available_width(), ROW_HEIGHT))
         .corner_radius(7)
@@ -104,9 +162,6 @@ fn destination_button(ui: &mut egui::Ui, tab: &mut Tab, destination: Tab) -> egu
             Stroke::new(1.5, ui.visuals().selection.stroke.color),
             egui::StrokeKind::Inside,
         );
-    }
-    if response.clicked() {
-        *tab = destination;
     }
     button.response
 }
@@ -162,6 +217,10 @@ fn icon(painter: &egui::Painter, rect: egui::Rect, destination: Tab, stroke: Str
             ]);
             line(2.0, 2.0, 4.5, 4.5);
             line(11.5, 11.5, 14.0, 14.0);
+        }
+        Tab::Lint => {
+            outline(2.0, 1.5, 14.0, 14.5, 2);
+            path(&[(4.0, 7.5), (7.0, 10.5), (12.0, 5.0)]);
         }
         Tab::Dates => {
             outline(2.0, 3.5, 14.0, 14.0, 2);

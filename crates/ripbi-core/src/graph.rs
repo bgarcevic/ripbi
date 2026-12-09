@@ -100,6 +100,7 @@
 //! // One visual projecting the Total measure keeps it — and its column — alive.
 //! let report = ReportModel {
 //!     pages: vec![Page {
+//!         metadata: Default::default(),
 //!         name: NameKey::new("P1"),
 //!         display_name: None,
 //!         is_hidden: false,
@@ -109,6 +110,7 @@
 //!             name: NameKey::new("V1"),
 //!             visual_type: "card".to_string(),
 //!             title: None,
+//!             calculations: Default::default(),
 //!             wells: vec![FieldWell {
 //!                 role: "Values".to_string(),
 //!                 projections: vec![Projection {
@@ -208,6 +210,20 @@ pub struct DependencyGraph {
     /// nodes. Not edges: a table on a filter path between two live tables is
     /// live only because *both* ends are, which no single edge can say.
     filter_flows: Vec<FilterFlow>,
+    unknown_row_sources: Vec<UnknownRowSource>,
+}
+
+/// A bare field read from an iterator whose output schema is unavailable.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnknownRowSource {
+    /// Expression owner.
+    pub owner: ObjectId,
+    /// Report index for a report-local expression.
+    pub report_index: Option<usize>,
+    /// Field as authored.
+    pub field: String,
+    /// Model objects that could supply this field.
+    pub candidates: Vec<ObjectId>,
 }
 
 /// One direction a relationship carries filters in: from the `filtering`
@@ -270,13 +286,44 @@ impl DependencyGraph {
             kept,
             queried: Vec::new(),
             filter_flows: Vec::new(),
+            unknown_row_sources: Vec::new(),
         }
+    }
+
+    /// Fields whose row source could not be established during DAX binding.
+    pub fn unknown_row_sources(&self) -> &[UnknownRowSource] {
+        &self.unknown_row_sources
     }
 
     /// Every object in the graph, in build order (model order, then
     /// relationships, roles, shared expressions, functions, report measures).
     pub fn object_ids(&self) -> impl Iterator<Item = &ObjectId> {
         self.graph.node_indices().map(|index| &self.graph[index])
+    }
+
+    pub(crate) fn has_incoming_reference(&self, id: &ObjectId) -> bool {
+        self.nodes.get(id).is_some_and(|&index| {
+            self.graph
+                .neighbors_directed(index, Direction::Incoming)
+                .next()
+                .is_some()
+        })
+    }
+
+    /// Incoming model uses other than declaring a member or loading its own partition.
+    pub(crate) fn has_non_ownership_reference(&self, id: &ObjectId) -> bool {
+        self.nodes.get(id).is_some_and(|&index| {
+            self.graph
+                .edges_directed(index, Direction::Incoming)
+                .any(|edge| {
+                    !matches!(
+                        edge.weight(),
+                        Provenance::Structural {
+                            role: StructuralEdge::TableMember | StructuralEdge::TablePartition
+                        }
+                    )
+                })
+        })
     }
 
     /// The objects that use `id`, with what kind of use each edge records —
@@ -823,12 +870,14 @@ mod tests {
         ReportModel {
             name: Some("Mini".to_string()),
             pages: vec![Page {
+                metadata: Default::default(),
                 name: NameKey::new(page),
                 display_name: None,
                 is_hidden: false,
                 filters: Vec::new(),
                 binding: None,
                 visuals: vec![Visual {
+                    calculations: Default::default(),
                     name: NameKey::new(visual),
                     visual_type: "card".to_string(),
                     title: None,
@@ -2743,6 +2792,7 @@ mod tests {
                     calendars: vec![crate::model::Calendar {
                         name: "Fiscal Calendar".to_string(),
                         columns: vec!["Day".to_string()],
+                        ..Default::default()
                     }],
                     measures: vec![measure("Rows", "COUNTROWS('Date')")],
                     ..Default::default()
@@ -2767,6 +2817,7 @@ mod tests {
                     calendars: vec![crate::model::Calendar {
                         name: "Fiscal Calendar".to_string(),
                         columns: vec!["Day".to_string()],
+                        ..Default::default()
                     }],
                     ..Default::default()
                 }],
@@ -3662,12 +3713,14 @@ mod tests {
             report.pages.insert(
                 0,
                 Page {
+                    metadata: Default::default(),
                     name: NameKey::new("P1"),
                     display_name: None,
                     is_hidden: false,
                     filters: Vec::new(),
                     binding: None,
                     visuals: vec![Visual {
+                        calculations: Default::default(),
                         name: NameKey::new("V1"),
                         visual_type: "card".to_string(),
                         title: None,

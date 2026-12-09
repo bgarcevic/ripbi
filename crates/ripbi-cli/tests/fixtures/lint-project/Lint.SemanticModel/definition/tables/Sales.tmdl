@@ -1,0 +1,17 @@
+table Sales
+	measure Margin = SUM('Sales'[Amount])
+		formatString: #,0.00
+	measure 'Debug Margin' = EVALUATEANDLOG([Margin])
+		formatString: #,0.00
+	measure 'Display Text' = "EVALUATEANDLOG([Margin])"
+		isHidden
+	measure 'Comment Only' = [Margin] /* EVALUATEANDLOG([Margin]) */
+		formatString: #,0.00
+
+	column Amount
+		dataType: double
+		sourceColumn: Amount
+
+	partition Sales = m
+		mode: import
+		source = #table(type table [Amount = number], {{1}})

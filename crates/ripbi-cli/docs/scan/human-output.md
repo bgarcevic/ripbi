@@ -22,6 +22,8 @@ Columns (28)
 
 Start with the model name and report count. If a report you expected is
 missing, rerun with `--verbose` to see the paths and pairing decisions.
+To review measures that share a DAX expression, run `ripbi lint` on the same
+project. [Duplicate measures in lint](../lint.md#review-duplicate-measures)
 
 - **Header and notes** appear on stderr. A `!` marks something that affects
   interpretation, such as a match by dataset name or partial size data. A
@@ -76,28 +78,11 @@ each group is sorted by object name. A type filter narrows the groups.
   (calculated columns, auto date/time machinery) never carry it, because an M step can
   only name a column it produces. `--json` always carries the underlying
   `named_in_power_query` field regardless of the flag.
-- The **Duplicate measures** section lists measures that repeat another
-  measure's DAX: the same expression once whitespace, comments, name casing, and
-  table-name quoting are ignored. Each group shows its first measure, the
-  measures repeating it on `=` lines, and the shared expression on one line.
-  Report-level measures take part and carry their report path. Expressions
-  shorter than four tokens (`[Total]`, `BLANK()`) never group, and nothing is
-  resolved: `[Amount]` and `Sales[Amount]` are different text. The section is
-  advice. It is not counted in the verdict line, never changes the exit code,
-  and is left out under any type selection (`--type`, `--broken`). Under
-  `--compare-root` it lists only groups the other checkout did not have. A
-  measure matching `[scan].ignore` is left out of its group. `--summary` prints
-  the group count.
-
-  ```
-  Duplicate measures (1)
-    'Sales'[Total]
-      = 'KPIs'[Revenue]
-      ← SUM('Sales'[Amount])
-  ```
 - The **Broken artifacts** section follows unused findings (issue #84): one row per
-  DAX owner with unresolved field references, whether or not a visual binds it.
-  Indented lines list the distinct written references. Report-level measures
+  DAX owner with a missing field or an invalid column argument, including owners with no bound visual.
+  For example, `MAX([Total Sales])` reports that argument 1 requires a column when
+  `[Total Sales]` is a measure. The scalar overload `MAX([Total Sales], 0)` is valid.
+  Indented lines identify each missing field or invalid argument. Report-level measures
   include their report path; model objects have no report path. Several broken
   properties of one object still produce one row. M expressions are not checked.
   The section is advisory unless `--broken` is selected.
@@ -115,7 +100,7 @@ each group is sorted by object name. A type filter narrows the groups.
     'Sales'[Color]
       ← field not found in the model — field well 'Values' — card visual 'Colors sold' (id 'V2') on page 'Overview' (id 'P1')
     'Sales'[Broken Total]
-      ← bound artifact 'Sales'[Broken Total] has unresolvable references — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')
+      ← bound artifact 'Sales'[Broken Total] has a DAX error — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')
   ```
 
   The section is a different verdict than reachability's — written references, not

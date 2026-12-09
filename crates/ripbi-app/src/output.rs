@@ -241,10 +241,16 @@ pub struct UsedByOut {
 /// expression no longer resolves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenOut {
+    /// Path of the report or other consumer that contains the broken binding.
+    pub report: String,
+    /// Physical source when source locations were requested.
+    pub source: Option<crate::locate::Site>,
     /// The written field reference, e.g. `'Sales'[Color]`.
     pub target: String,
     /// Why it does not resolve — a snake_case code, the `--plain`/JSON form.
     pub reason: &'static str,
+    /// Detailed DAX diagnostic for a visual calculation or an inline measure.
+    pub detail: Option<String>,
     /// The broken artifact the binding lands on, for the
     /// `bound_artifact_broken` reason; `None` otherwise.
     pub bound_artifact: Option<String>,
@@ -260,9 +266,11 @@ pub struct BrokenOut {
     pub location: String,
 }
 
-/// One DAX-owning artifact with unresolved references.
+/// One DAX owner with missing fields or invalid column arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokenArtifactOut {
+    /// Declaration file and optional line when source locations were requested.
+    pub source: Option<crate::locate::Site>,
     /// Display identifier of the artifact that owns the DAX expression.
     pub id: String,
     /// Object kind used in scan output.
@@ -271,6 +279,10 @@ pub struct BrokenArtifactOut {
     pub report: Option<String>,
     /// Field references in the expression that could not be resolved.
     pub unresolved_references: Vec<String>,
+    /// Authored arguments that violate a built-in column-only signature.
+    pub invalid_arguments: Vec<ripbi_core::dax::InvalidColumnArgument>,
+    /// Visual-only calls in this expression.
+    pub visual_only_functions: Vec<String>,
 }
 
 /// Two or more measures whose DAX is the same once whitespace, comments,
@@ -331,7 +343,7 @@ impl DuplicateOut {
 }
 
 /// One parser skip notice, shaped for output.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SkipNoticeOut {
     /// The file the skip was found in.
     pub path: String,
@@ -462,9 +474,12 @@ pub const KEEP_HINT: &str = "Remove the new unused objects, or if something outs
 /// The human phrase for one broken binding's reason: what the engine would
 /// render as an error state, said statically.
 pub fn reason_phrase(binding: &BrokenOut) -> String {
+    if let Some(detail) = &binding.detail {
+        return detail.clone();
+    }
     match (binding.reason, binding.bound_artifact.as_deref()) {
         ("bound_artifact_broken", Some(artifact)) => {
-            format!("bound artifact {artifact} has unresolvable references")
+            format!("bound artifact {artifact} has a DAX error")
         }
         ("rdl_field_not_found", _) => "field not found in the report dataset".into(),
         ("rdl_parameter_not_found", _) => "parameter not found in the report".into(),

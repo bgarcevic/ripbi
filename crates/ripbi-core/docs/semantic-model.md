@@ -18,6 +18,7 @@ Some metadata supplies evidence for a specific finding:
 | Evidence | How ripbi uses it |
 |---|---|
 | Auto date/time flags (`is_private`, `is_local_date_table`, `is_template_date_table`) and engine annotations | Identify the generated date tables for the auto date/time finding. |
+| `BestPracticeAnalyzer_IgnoreRules` on a model, table or measure | Preserve Tabular Editor exceptions for lint rules on that owner. |
 | `ripbi_keep` annotation | Keep the annotated object for a consumer outside the scan. The optional text explains why. |
 | `StorageStats` on tables, columns, and relationships, and database `storage_bytes` | Show bytes, row counts, or cardinality when supplied. `storage_by_object` keys statistics by graph identity. Storage can come from an embedded PBIX or an ABF catalog, or be attached from a separate source such as a VPAX file. |
 

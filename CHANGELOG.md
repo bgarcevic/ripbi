@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Run `ripbi lint` or choose **Lint project** in the desktop app to check
+  semantic models and reports. Essential enables 22 rules by default. Choose
+  Minimal or Full to narrow or expand the checks. Desktop findings show the affected object and suggested fix, with
+  source locations under Details. Both interfaces support custom YAML or JSON
+  packs, Tabular Editor ignore annotations, and JSON or SARIF exports.
+- Import Tabular Editor `BPARules.json` files through `ripbi lint --bpa-rules`
+  or **Lint → Rules → Add rule pack…**. Both clients report unsupported expressions
+  and honor existing BPA ignore annotations.
+- Full also checks for unused DAX variables and hidden tables, columns and
+  measures with no model-internal consumers. Removal candidates show measured storage when available.
+
+### Changed
+
+- Broken-reference and lint checks now agree on calculation-item DAX. A bare
+  column outside row context is reported as unresolved. A qualified reference
+  keeps its column in use. Iterators also resolve columns through filtered tables
+  and lexical table variables. Ambiguous row sources appear in scan notices and
+  lint coverage, with possible dependencies kept out of cleanup findings.
+
+- Scan and desktop **Broken references** flag measures and expressions supplied to
+  built-in DAX arguments that require a column, including single-argument `MAX`
+  and `MIN`. Coverage spans 101 functions, including relationship endpoints,
+  grouping columns and date inputs. Diagnostics name the function, argument
+  position and supplied expression.
+- Broken references now checks 14 visual-only DAX functions against their
+  evaluation context. Matrix diagnostics identify the visual calculation and its
+  invalid projected column or grouping level. Eight weekly time-intelligence
+  functions and three `WEEK` overloads check that the named calendar identifies
+  a week. Boundary and balance functions also require a day category, and
+  `DATESINPERIOD` with `WEEK` requires the Date category itself.
+- Desktop **Broken references** shows the report and location of each broken
+  binding. Broken DAX definitions show their source file, declaration line when
+  available, and any affected visuals found by the scan.
+- **Duplicate measures** appears alongside the other semantic-model lint rules.
+  Its finding lists model and report measures with their shared DAX. The scan JSON and plain
+  formats retain their duplicate records for existing integrations.
+
 ## [0.15.0] - 2026-12-02
 
 ### Added

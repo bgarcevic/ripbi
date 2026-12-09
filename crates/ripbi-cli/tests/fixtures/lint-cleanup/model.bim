@@ -1,0 +1,37 @@
+{
+  "model": {
+    "tables": [
+      {
+        "name": "Sales",
+        "columns": [
+          {"name": "Amount", "isHidden": true, "dataType": "int64", "sourceColumn": "Amount"},
+          {"name": "Access", "isHidden": true, "dataType": "string", "sourceColumn": "Access"},
+          {"name": "ProductKey", "isHidden": true, "dataType": "int64", "sourceColumn": "ProductKey"},
+          {"name": "FromM", "isHidden": true, "dataType": "string", "sourceColumn": "FromM"},
+          {"name": "Computed", "dataType": "int64", "type": "calculated", "expression": "VAR unusedColumn = 0 RETURN [Base]"}
+        ],
+        "measures": [
+          {"name": "Base", "expression": "1", "formatString": "#,0"},
+          {"name": "Total", "expression": "VAR outerValue = 1 RETURN IF(TRUE(), VAR outerValue = [Base] RETURN outerValue, 0)", "formatString": "#,0"},
+          {"name": "Draft", "isHidden": true, "expression": "VAR ignored = 1 RETURN 2", "formatString": "#,0"}
+        ],
+        "partitions": [{"name": "Query", "source": {"type": "m", "expression": "Table.SelectRows(Source, each [FromM] = \"A\")"}}]
+      },
+      {
+        "name": "Product",
+        "columns": [{"name": "ProductKey", "isHidden": true, "dataType": "int64", "sourceColumn": "ProductKey"}]
+      },
+      {
+        "name": "Series",
+        "isHidden": true,
+        "partitions": [{"name": "Series", "source": {"type": "calculated", "expression": "VAR unusedTable = 1 RETURN { 2 }"}}]
+      },
+      {
+        "name": "Time",
+        "calculationGroup": {"calculationItems": [{"name": "Current", "expression": "VAR unusedItem = 1 RETURN SELECTEDMEASURE()"}]}
+      }
+    ],
+    "relationships": [{"name": "SalesProduct", "fromTable":"Sales", "fromColumn":"ProductKey", "toTable":"Product", "toColumn":"ProductKey"}],
+    "roles": [{"name": "Readers", "tablePermissions": [{"name":"Sales", "filterExpression":"Sales[Access] = USERPRINCIPALNAME()"}]}]
+  }
+}

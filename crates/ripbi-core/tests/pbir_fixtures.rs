@@ -13,7 +13,7 @@ use ripbi_core::ingest::{SkipKind, report};
 use ripbi_core::report::{
     BindingKind, Bookmark, BookmarkSection, BookmarkVisual, DatasetReference,
     DrillthroughParameter, FieldTarget, FieldWell, Filter, Page, PageBinding, PageBindingKind,
-    Projection, ReportMeasure, ReportModel, Visual,
+    PageMetadata, Projection, ReportMeasure, ReportModel, Visual, VisualFacts,
 };
 use ripbi_core::{DaxExpressionKind, DaxExpressionRef, ExpressionOwner, NameKey};
 
@@ -54,10 +54,35 @@ fn filter_on(name: &str, filter_type: &str, target: FieldTarget) -> Filter {
     }
 }
 
+fn canvas(height: u64, visuals: &[(&str, VisualFacts)]) -> PageMetadata {
+    let mut metadata = PageMetadata::default();
+    metadata.height = Some(height);
+    metadata.visual_facts = visuals
+        .iter()
+        .map(|(id, facts)| (NameKey::new(*id), facts.clone()))
+        .collect();
+    metadata
+}
+
+fn visual_properties(projections: u64, alt: bool) -> VisualFacts {
+    VisualFacts {
+        hidden: Some(false),
+        has_alt_text: Some(alt),
+        projection_count: Some(projections),
+        top_n: Some(false),
+        advanced: Some(false),
+        show_all_categories: Some(false),
+        ..Default::default()
+    }
+}
+
 /// The `Mini` golden report, hand-built: what `Mini.Report` must parse into,
 /// field for field.
 fn golden_report() -> ReportModel {
     ReportModel {
+        incomplete_pages: false,
+        public_custom_visuals: Some(Vec::new()),
+        kind: ripbi_core::report::ReportKind::Pbir,
         paginated: None,
         name: Some("Mini".to_string()),
         dataset: DatasetReference::ByPath {
@@ -72,6 +97,25 @@ fn golden_report() -> ReportModel {
         )],
         pages: vec![
             Page {
+                metadata: canvas(
+                    720,
+                    &[
+                        (
+                            "V1",
+                            VisualFacts {
+                                advanced: Some(true),
+                                ..visual_properties(1, true)
+                            },
+                        ),
+                        (
+                            "V2",
+                            VisualFacts {
+                                hex_colour: true,
+                                ..visual_properties(2, true)
+                            },
+                        ),
+                    ],
+                ),
                 name: NameKey::new("P1"),
                 display_name: Some("Overview".to_string()),
                 is_hidden: false,
@@ -85,6 +129,7 @@ fn golden_report() -> ReportModel {
                 binding: None,
                 visuals: vec![
                     Visual {
+                        calculations: Default::default(),
                         name: NameKey::new("V1"),
                         visual_type: "slicer".to_string(),
                         title: None,
@@ -115,6 +160,7 @@ fn golden_report() -> ReportModel {
                         tooltip_page: None,
                     },
                     Visual {
+                        calculations: Default::default(),
                         name: NameKey::new("V2"),
                         visual_type: "card".to_string(),
                         title: None,
@@ -155,6 +201,7 @@ fn golden_report() -> ReportModel {
                 ],
             },
             Page {
+                metadata: canvas(720, &[]),
                 name: NameKey::new("P2"),
                 display_name: Some("Customer Drill".to_string()),
                 is_hidden: false,
@@ -173,12 +220,14 @@ fn golden_report() -> ReportModel {
         // desktop card on P1. Report-level state — anchor, report measures,
         // bookmarks — is desktop-only and absent here.
         mobile_pages: vec![Page {
+            metadata: canvas(1280, &[("VM", visual_properties(1, false))]),
             name: NameKey::new("P1"),
             display_name: Some("Overview".to_string()),
             is_hidden: false,
             filters: Vec::new(),
             binding: None,
             visuals: vec![Visual {
+                calculations: Default::default(),
                 name: NameKey::new("VM"),
                 visual_type: "card".to_string(),
                 title: None,
@@ -249,6 +298,7 @@ fn golden_report() -> ReportModel {
                 }],
             },
         ],
+        measure_positions: [(NameKey::new("Budget %"), (0, 0))].into(),
         measures: vec![ReportMeasure {
             name: NameKey::new("Budget %"),
             expression: "DIVIDE([Sales], [Budget])".to_string(),

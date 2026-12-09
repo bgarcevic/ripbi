@@ -34,12 +34,14 @@ fn report() -> ReportModel {
         name: Some("Probe Report".to_string()),
         dataset: DatasetReference::Unresolved,
         pages: vec![Page {
+            metadata: Default::default(),
             name: NameKey::new("P1"),
             display_name: None,
             is_hidden: false,
             filters: Vec::new(),
             binding: None,
             visuals: vec![Visual {
+                calculations: Default::default(),
                 name: NameKey::new("Slicer"),
                 visual_type: "slicer".to_string(),
                 title: None,

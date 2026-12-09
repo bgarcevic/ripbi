@@ -60,42 +60,8 @@ pub fn human(
     write_broken_artifacts(out, palette, report)?;
     write_broken(out, palette, report)?;
     write_auto_date_time(out, palette, report, show_power_query)?;
-    write_duplicates(out, palette, report)?;
     write_fixed(out, palette, report)?;
     write_verdict(out, palette, report, broken_only)
-}
-
-/// The duplicate-measures section: each group's first measure, the measures
-/// repeating it, and the expression they share. Advice — the verdict below
-/// does not count it.
-fn write_duplicates(
-    out: &mut dyn io::Write,
-    palette: &Palette,
-    report: &ScanOutput,
-) -> io::Result<()> {
-    if report.duplicates.is_empty() {
-        return Ok(());
-    }
-    writeln!(
-        out,
-        "{}",
-        palette.bold(&format!("Duplicate measures ({})", report.duplicates.len()))
-    )?;
-    for group in &report.duplicates {
-        for (position, member) in group.members.iter().enumerate() {
-            let lead = if position == 0 { "  " } else { "    = " };
-            match &member.report {
-                Some(path) => writeln!(out, "{lead}{} — in report {path}", member.id)?,
-                None => writeln!(out, "{lead}{}", member.id)?,
-            }
-        }
-        writeln!(
-            out,
-            "{}",
-            palette.dim(&format!("    ← {}", group.preview(100)))
-        )?;
-    }
-    writeln!(out)
 }
 
 /// The `Fixed since <root>` section: findings of the other checkout that are
@@ -169,7 +135,7 @@ fn headline(report: &ScanOutput, broken_only: bool) -> (String, bool) {
 }
 
 /// `object` or `objects`.
-fn plural(count: usize, noun: &str) -> String {
+pub(crate) fn plural(count: usize, noun: &str) -> String {
     if count == 1 {
         noun.to_string()
     } else {
@@ -197,6 +163,12 @@ fn write_broken_artifacts(
         match &artifact.report {
             Some(path) => writeln!(out, "  {} — in report {path}", artifact.id)?,
             None => writeln!(out, "  {}", artifact.id)?,
+        }
+        for name in &artifact.visual_only_functions {
+            writeln!(out, "    {name} requires a visual calculation.")?;
+        }
+        for error in &artifact.invalid_arguments {
+            writeln!(out, "    {error}")?;
         }
         for reference in &artifact.unresolved_references {
             writeln!(
@@ -378,14 +350,6 @@ pub fn human_summary(
             report.broken_artifacts.len()
         )?;
     }
-    if !report.duplicates.is_empty() {
-        writeln!(
-            out,
-            "{}: {}",
-            palette.bold("Duplicate measures"),
-            report.duplicates.len()
-        )?;
-    }
     if let Some(compare) = report.compare.as_ref().filter(|c| !c.fixed.is_empty()) {
         writeln!(
             out,
@@ -405,7 +369,6 @@ pub fn human_summary(
     let has_counts = !report.findings.is_empty()
         || !report.broken.is_empty()
         || !report.broken_artifacts.is_empty()
-        || !report.duplicates.is_empty()
         || report.compare.as_ref().is_some_and(|c| !c.fixed.is_empty())
         || !report.auto_date_time.is_empty();
     if has_counts {
@@ -1025,6 +988,9 @@ mod tests {
 
     fn broken(target: &str, reason: &'static str, artifact: Option<&str>) -> BrokenOut {
         BrokenOut {
+            detail: None,
+            report: "Mini.Report".to_string(),
+            source: None,
             target: target.to_string(),
             reason,
             bound_artifact: artifact.map(str::to_string),
@@ -1182,7 +1148,7 @@ mod tests {
 
         let text = String::from_utf8(out).unwrap();
         assert!(
-            text.contains("← bound artifact 'Sales'[Broken Total] has unresolvable references"),
+            text.contains("← bound artifact 'Sales'[Broken Total] has a DAX error"),
             "the artifact is named:\n{text}"
         );
     }

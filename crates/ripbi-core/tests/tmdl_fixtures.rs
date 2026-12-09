@@ -33,6 +33,9 @@ fn fixture(groups: &[&str]) -> PathBuf {
 /// into, field for field.
 fn golden_database() -> TabularDatabase {
     TabularDatabase {
+        compatibility_level: None,
+        bpa_objects: Default::default(),
+        bpa_ignored_rules: Vec::new(),
         name: Some("Mini".to_string()),
         storage_bytes: None,
         tables: vec![
@@ -88,6 +91,9 @@ fn golden_database() -> TabularDatabase {
                         ..Default::default()
                     },
                     Measure {
+                        incomplete_expression: false,
+                        unknown_visibility: false,
+                        bpa_ignored_rules: Vec::new(),
                         keep: None,
                         name: "Growth %".to_string(),
                         expression: "VAR prior = CALCULATE([Sales], DATEADD('Date'[Date], -1, YEAR))\nRETURN DIVIDE([Sales] - prior, prior)".to_string(),
@@ -171,6 +177,7 @@ fn golden_database() -> TabularDatabase {
                     ..Default::default()
                 }],
                 calculation_group: Some(CalculationGroup {
+                    incomplete_items: false,
                     items: vec![
                         CalculationItem {
                             keep: None,

@@ -152,6 +152,7 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
     }
     Ok(Ingested {
         value: ReportModel {
+            kind: crate::report::ReportKind::Paginated,
             name: path.file_name().map(|s| s.to_string_lossy().into_owned()),
             paginated: Some(state.data),
             ..Default::default()

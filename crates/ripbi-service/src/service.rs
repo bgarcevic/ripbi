@@ -3,6 +3,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
@@ -141,6 +143,7 @@ pub struct Service {
     tokens: Box<dyn TokenSource>,
     clock: Box<dyn Clock>,
     endpoints: Endpoints,
+    cancelled: Option<Arc<AtomicBool>>,
     cache: RefCell<HashMap<Audience, Secret>>,
 }
 
@@ -153,7 +156,45 @@ impl Service {
             tokens,
             clock: Box::new(SystemClock),
             endpoints: Endpoints::default(),
+            cancelled: None,
             cache: RefCell::default(),
+        }
+    }
+
+    /// Stop issuing requests and polling exports when the caller sets the flag.
+    #[must_use]
+    pub fn with_cancellation(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancelled = Some(flag);
+        self
+    }
+
+    /// # Errors
+    /// Returns [`Error::Cancelled`] when the caller has cancelled the operation.
+    pub fn check_cancelled(&self) -> Result<()> {
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn wait(&self, duration: Duration) -> Result<()> {
+        if self.cancelled.is_none() {
+            self.clock.sleep(duration);
+            return Ok(());
+        }
+        let deadline = self.clock.now() + duration;
+        loop {
+            self.check_cancelled()?;
+            let remaining = deadline.saturating_duration_since(self.clock.now());
+            if remaining.is_zero() {
+                return Ok(());
+            }
+            self.clock.sleep(remaining.min(Duration::from_millis(100)));
         }
     }
 
@@ -183,6 +224,7 @@ impl Service {
     ///
     /// [`Error::Auth`] when the token source fails.
     pub fn token(&self, audience: Audience) -> Result<Secret> {
+        self.check_cancelled()?;
         if self.tokens.manages_token_cache() {
             return self.tokens.token(audience, self.transport.as_ref());
         }
@@ -473,13 +515,16 @@ impl Service {
         let mut next = 0;
         let mut done = 0;
         let max_in_flight = options.max_in_flight.max(1);
-        while done < total {
+        'batch: while done < total {
             // Fire.
             let mut in_flight = slots
                 .iter()
                 .filter(|slot| matches!(slot, Slot::Pending { .. }))
                 .count();
             while in_flight < max_in_flight && next < total {
+                if self.check_cancelled().is_err() {
+                    break 'batch;
+                }
                 let now = self.clock.now();
                 slots[next] = match self.start_definition(&requests[next]) {
                     Ok(Started::Pending {
@@ -516,11 +561,14 @@ impl Service {
                 continue;
             };
             let now = self.clock.now();
-            if earliest > now {
-                self.clock.sleep(earliest - now);
+            if earliest > now && self.wait(earliest - now).is_err() {
+                break;
             }
             // Poll everything due.
             for (index, slot) in slots.iter_mut().enumerate() {
+                if self.check_cancelled().is_err() {
+                    break 'batch;
+                }
                 let Slot::Pending {
                     location,
                     due,
@@ -561,10 +609,8 @@ impl Service {
             .into_iter()
             .map(|slot| match slot {
                 Slot::Done(result) => result,
-                // Unreachable: the loop ends only when every slot is done.
-                Slot::Queued | Slot::Pending { .. } => {
-                    Err(Error::Timeout("an unfinished operation".to_string()))
-                }
+                // Cancellation leaves queued and in-flight exports unfinished.
+                Slot::Queued | Slot::Pending { .. } => Err(Error::Cancelled),
             })
             .collect()
     }
@@ -607,15 +653,17 @@ impl Service {
         };
         let mut attempt = 0;
         loop {
+            self.check_cancelled()?;
             let response = self.transport.send(&request)?;
+            self.check_cancelled()?;
             if matches!(response.status, 429 | 503) && attempt < MAX_RETRIES {
                 attempt += 1;
-                self.clock.sleep(
+                self.wait(
                     response
                         .retry_after()
                         .unwrap_or(DEFAULT_BACKOFF)
                         .min(MAX_BACKOFF),
-                );
+                )?;
                 continue;
             }
             return Ok(response);

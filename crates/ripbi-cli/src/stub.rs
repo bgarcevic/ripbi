@@ -13,6 +13,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use ripbi_app::discover::relative_path;
 use ripbi_core::{ingest, report_stub};
 
 use crate::cli::StubReportArgs;
@@ -463,34 +464,6 @@ fn lexical(path: &Path) -> PathBuf {
         }
     }
     out
-}
-
-/// `to` relative to the folder `from`, with forward slashes — the form PBIR
-/// writes in `byPath`. `None` when no relative path exists (another drive).
-/// Both paths must be absolute and normalized.
-fn relative_path(from: &Path, to: &Path) -> Option<String> {
-    let from: Vec<Component> = from.components().collect();
-    let to: Vec<Component> = to.components().collect();
-    let same = |a: &Component, b: &Component| {
-        if cfg!(windows) {
-            a.as_os_str()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
-        } else {
-            a == b
-        }
-    };
-    if !matches!((from.first(), to.first()), (Some(a), Some(b)) if same(a, b)) {
-        return None;
-    }
-    let common = from.iter().zip(&to).take_while(|(a, b)| same(a, b)).count();
-    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - common];
-    parts.extend(
-        to[common..]
-            .iter()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
-    );
-    Some(parts.join("/"))
 }
 
 #[cfg(test)]

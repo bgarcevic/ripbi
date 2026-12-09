@@ -1,0 +1,8 @@
+[lint]
+profile = "minimal"
+
+[lint.rules.RIPBI_MODEL_INTERNAL_ORPHAN]
+enabled = true
+
+[lint.rules.RIPBI_UNUSED_DAX_VARIABLE]
+ignore = ["'sales'[draft*]"]

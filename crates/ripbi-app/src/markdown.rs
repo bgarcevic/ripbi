@@ -29,34 +29,7 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
     findings(out, report)?;
     fixed(out, report)?;
     worst_tables(out, report)?;
-    duplicates(out, report)?;
     notes(out, report)
-}
-
-/// Measures sharing one expression: advice, apart from the findings.
-fn duplicates(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
-    if report.duplicates.is_empty() {
-        return Ok(());
-    }
-    writeln!(out, "#### Duplicate measures ({})", report.duplicates.len())?;
-    writeln!(out)?;
-    writeln!(out, "| Measures | Expression |")?;
-    writeln!(out, "|---|---|")?;
-    for group in report.duplicates.iter().take(MAX_ROWS) {
-        let members: Vec<String> = group
-            .members
-            .iter()
-            .map(|member| code(&member.id))
-            .collect();
-        writeln!(
-            out,
-            "| {} | {} |",
-            members.join("<br>"),
-            code(&group.preview(80))
-        )?;
-    }
-    more(out, report.duplicates.len())?;
-    writeln!(out)
 }
 
 /// `**2 new findings** · 1 fixed · 56 already in `../base``, or the plain
@@ -172,10 +145,26 @@ fn rows(report: &ScanOutput) -> Vec<(String, String, String)> {
             .iter()
             .map(|reference| code(reference))
             .collect();
+        let mut details = Vec::new();
+        if !references.is_empty() {
+            details.push(format!("unresolved: {}", references.join(", ")));
+        }
+        details.extend(
+            artifact
+                .visual_only_functions
+                .iter()
+                .map(|name| format!("{name} requires a visual calculation.")),
+        );
+        details.extend(
+            artifact
+                .invalid_arguments
+                .iter()
+                .map(|error| cell(&error.to_string())),
+        );
         rows.push((
             format!("broken {}", artifact.kind.replace('_', " ")),
             code(&artifact.id),
-            format!("unresolved: {}", references.join(", ")),
+            details.join(" "),
         ));
     }
     for binding in &report.broken {

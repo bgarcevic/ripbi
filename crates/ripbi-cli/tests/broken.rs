@@ -170,6 +170,101 @@ fn broken_targets(payload: &serde_json::Value) -> Vec<&str> {
         .collect()
 }
 
+#[test]
+fn matching_sites_in_same_named_reports_retain_their_owning_paths() {
+    let temp = TempDir::new("broken-report-locations");
+    temp.copy_tree(&broken_visual_pbip());
+    let model = temp.0.join("Broken.SemanticModel");
+    let reference = by_path("../../Broken.SemanticModel");
+    let reports = ["east/Monthly.Report", "west/Monthly.Report"]
+        .map(|name| report_into(&temp.0, name, Some(&reference)));
+    for path in &reports {
+        let visual = path.join("definition/pages/P1/visuals/V1/visual.json");
+        let contents = std::fs::read_to_string(&visual).unwrap();
+        std::fs::write(visual, contents.replace("Total", "Missing Measure")).unwrap();
+        std::fs::write(
+            path.join("definition/reportExtensions.json"),
+            r#"{"entities":[{"measures":[{"name":"Local","expression":"SUM('Sales'[Gone])"}]}]}"#,
+        )
+        .unwrap();
+    }
+
+    let request = ripbi_app::scan::ScanRequest {
+        cwd: temp.0.clone(),
+        model: Some(model),
+        reports: reports.to_vec(),
+        locate: true,
+        ..Default::default()
+    };
+    let ripbi_app::scan::Scan::Done(scan) = ripbi_app::scan::run(&request, &mut ()).unwrap() else {
+        panic!("expected report scan");
+    };
+    let origins: std::collections::BTreeSet<_> = scan
+        .output
+        .broken
+        .iter()
+        .filter(|binding| binding.target.contains("Missing Measure"))
+        .map(|binding| std::path::Path::new(&binding.report))
+        .collect();
+    assert_eq!(
+        origins,
+        reports.iter().map(|report| report.as_path()).collect()
+    );
+
+    let artifacts: Vec<_> = scan
+        .output
+        .broken_artifacts
+        .iter()
+        .filter(|a| a.kind == "report_measure")
+        .collect();
+    assert_eq!(artifacts.len(), 2);
+    for artifact in artifacts {
+        let report = std::path::Path::new(artifact.report.as_deref().unwrap());
+        assert_eq!(
+            artifact.source.as_ref().unwrap().path,
+            report.join("definition/reportExtensions.json")
+        );
+    }
+
+    let mut buffer = Vec::new();
+    ripbi_app::sarif::write(
+        &mut buffer,
+        &scan.output,
+        &scan.existing,
+        scan.locator.as_ref().unwrap(),
+        &temp.0,
+    )
+    .unwrap();
+    let sarif: serde_json::Value = serde_json::from_slice(&buffer).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    for (rule, name, file) in [
+        ("RIPBI-BROKEN-VISUAL", "Missing Measure", "report.json"),
+        (
+            "RIPBI-BROKEN-ARTIFACT",
+            "report measure 'Local'",
+            "reportExtensions.json",
+        ),
+    ] {
+        let locations: std::collections::BTreeSet<_> = results
+            .iter()
+            .filter(|result| result["ruleId"] == rule)
+            .filter(|result| result["message"]["text"].as_str().unwrap().contains(name))
+            .map(|result| {
+                result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            locations,
+            ["east", "west"]
+                .map(|region| format!("{region}/Monthly.Report/definition/{file}"))
+                .into()
+        );
+    }
+}
+
 /// Exactly the two broken bindings, with their reasons: the dropped column,
 /// and the measure whose expression names a dropped column (the visual
 /// inherits the breakage with the artifact named). The KPI-style `Total
@@ -252,7 +347,7 @@ fn the_human_output_names_field_reason_and_site() {
         "the dropped-column binding names the visual and page as Power BI Desktop shows them:\n{stdout}"
     );
     assert!(
-        stdout.contains("← bound artifact 'Sales'[Broken Total] has unresolvable references — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')"),
+        stdout.contains("← bound artifact 'Sales'[Broken Total] has a DAX error — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')"),
         "the inherited breakage names the artifact:\n{stdout}"
     );
     assert!(
@@ -535,4 +630,250 @@ fn skips_in_the_model_ingest_suppress_breakage() {
     };
     let (strict_code, _, _) = run_scan(&args, &temp.0, "");
     assert_eq!(strict_code, 2);
+}
+
+#[test]
+fn unknown_iterator_source_is_a_strict_coverage_notice_and_keeps_possible_columns() {
+    let temp = TempDir::new("unknown-dax-row-source");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&path).unwrap().replace(
+        "SUM('Sales'[Amount])",
+        r#"MAXX(UNION(ROW("Legacy",41), ROW("Legacy",91)), [Legacy])"#,
+    );
+    std::fs::write(path, source).unwrap();
+    let args = json_args(temp.0.join("Mini.pbip"));
+    let (_, out, _) = run_scan(&args, &temp.0, "");
+    let json = json_payload(&out);
+    let notices = json["skips"]["notices"].as_array().unwrap();
+    let notice = notices
+        .iter()
+        .find(|row| row["kind"] == "unknown_dax_row_source")
+        .unwrap();
+    assert_eq!(notice["location"], "'Sales'[Total]");
+    assert!(notice["detail"].as_str().unwrap().contains("[Legacy]"));
+    assert_eq!(json["summary"]["broken_artifacts"], 0);
+    assert!(
+        !json["unused"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "'Sales'[Legacy]")
+    );
+    let (code, _, _) = run_scan(
+        &ScanArgs {
+            strict: true,
+            ..args
+        },
+        &temp.0,
+        "",
+    );
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn invalid_column_argument_reaches_cli_output_and_the_bound_visual() {
+    let temp = TempDir::new("column-argument");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut args = json_args(temp.0.join("Mini.pbip"));
+    args.broken = true;
+    std::fs::write(
+        &path,
+        source.replace("SUM('Sales'[Amount])", "MAX([Legacy Total])"),
+    )
+    .unwrap();
+    let (code, out, _) = run_scan(&args, &temp.0, "");
+    let json = json_payload(&out);
+    assert_eq!(code, 1);
+    let artifact = &json["broken_artifacts"][0];
+    assert_eq!(artifact["id"], "'Sales'[Total]");
+    assert_eq!(artifact["unresolved_references"], serde_json::json!([]));
+    assert_eq!(
+        artifact["invalid_arguments"],
+        serde_json::json!([{"function":"MAX","position":1,"argument":"[Legacy Total]","actual":"measure"}])
+    );
+    assert_eq!(json["broken"][0]["bound_artifact"], "'Sales'[Total]");
+    args.json = false;
+    let message = "MAX argument 1 requires a column reference. [Legacy Total] is a measure.";
+    let markdown = temp.0.join("scan.md");
+    args.markdown_file = Some(markdown.clone());
+    let (_, out, _) = run_scan(&args, &temp.0, "");
+    assert!(out.contains(message), "{out}");
+    assert!(std::fs::read_to_string(markdown).unwrap().contains(message));
+    args.markdown_file = None;
+    args.sarif = true;
+    let (_, out, _) = run_scan(&args, &temp.0, "");
+    let sarif = json_payload(&out);
+    assert!(
+        sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["message"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(message)))
+    );
+    args.sarif = false;
+    std::fs::write(
+        path,
+        source.replace("SUM('Sales'[Amount])", "MAX([Legacy Total], 0)"),
+    )
+    .unwrap();
+    let (code, _, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn json_distinguishes_a_column_or_table_argument_from_a_scalar_measure() {
+    let temp = TempDir::new("table-argument");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let mut args = json_args(temp.0.join("Mini.pbip"));
+    args.broken = true;
+    for (argument, expected_code) in [("[Legacy Total]", 1), ("'Sales'", 0)] {
+        std::fs::write(
+            &path,
+            source.replace(
+                "SUM('Sales'[Amount])",
+                &format!("COUNTROWS(VALUES({argument}))"),
+            ),
+        )
+        .unwrap();
+        let (code, out, _) = run_scan(&args, &temp.0, "");
+        assert_eq!(code, expected_code, "{out}");
+        if code == 1 {
+            let json = json_payload(&out);
+            let error = &json["broken_artifacts"][0]["invalid_arguments"][0];
+            assert_eq!(error["expected"], "column_or_table");
+            assert_eq!(error["actual"], "measure");
+            assert_eq!(json["broken"][0]["bound_artifact"], "'Sales'[Total]");
+        }
+    }
+}
+
+#[test]
+fn visual_calculation_errors_follow_the_projected_names_and_report_location() {
+    use serde_json::json;
+    let temp = TempDir::new("visual-calculation-bindings");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.Report/definition/pages/P1/visuals/V1/visual.json");
+    let mut visual: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    visual["visual"]["visualType"] = json!("pivotTable");
+    let state = &mut visual["visual"]["query"]["queryState"];
+    state["Rows"] = json!({"projections":[{
+        "field":{"Column":{"Expression":{"SourceRef":{"Entity":"Sales"}},"Property":"Amount"}},
+        "queryRef":"Sales.Amount","nativeQueryRef":"Year"
+    }]});
+    let values = state["Values"]["projections"].as_array_mut().unwrap();
+    values[0]["nativeQueryRef"] = json!("Revenue");
+    for (name, expression) in [
+        ("Lookup revenue", "LOOKUP([Revenue],[Year],2024)"),
+        ("Check level", "ISATLEVEL([Revenue])"),
+        ("Missing coordinate", "LOOKUP([Revenue],[Legacy],0)"),
+    ] {
+        values.push(json!({"field":{"NativeVisualCalculation":{"Name":name,"Language":"dax","Expression":expression}},
+                           "queryRef":name,"nativeQueryRef":name}));
+    }
+    std::fs::write(&path, visual.to_string()).unwrap();
+    let args = ScanArgs {
+        broken: true,
+        ..json_args(temp.0.join("Mini.pbip"))
+    };
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    let payload = json_payload(&stdout);
+    assert_eq!(code, 1);
+    let broken = payload["broken"].as_array().unwrap();
+    assert_eq!(broken.len(), 2, "{stdout}");
+    for row in broken {
+        assert_eq!(row["reason"], "invalid_visual_calculation");
+        let location = row["location"].as_str().unwrap();
+        assert!(
+            location.contains("P1") && location.contains("V1"),
+            "{location}"
+        );
+    }
+    assert!(broken.iter().any(|r| {
+        r["detail"]
+            .as_str()
+            .unwrap()
+            .contains("[Revenue]) is a value")
+    }));
+    assert!(broken.iter().any(|r| {
+        r["detail"]
+            .as_str()
+            .unwrap()
+            .contains("[Legacy]) is absent")
+    }));
+    // When a field parameter supplies the rows, the complete list of names is
+    // determined at runtime. The statically projected value still has a known role.
+    let mut dynamic = visual.clone();
+    dynamic["visual"]["query"]["queryState"]["Rows"]["fieldParameters"] = json!([{
+        "index": 0, "length": 1, "parameterExpr": {
+            "Column": {"Expression": {"SourceRef": {"Entity": "Sales"}}, "Property": "Amount"}
+        }
+    }]);
+    std::fs::write(&path, dynamic.to_string()).unwrap();
+    let (_, stdout, _) = run_scan(&args, &temp.0, "");
+    let payload = json_payload(&stdout);
+    let broken = payload["broken"].as_array().unwrap();
+    assert_eq!(broken.len(), 1, "{stdout}");
+    assert!(broken[0]["detail"].as_str().unwrap().contains("ISATLEVEL"));
+
+    let fixed = visual
+        .to_string()
+        .replace("ISATLEVEL([Revenue])", "ISATLEVEL([Year])")
+        .replace("LOOKUP([Revenue],[Legacy],0)", "LOOKUP([Revenue],[Year],0)");
+    std::fs::write(&path, fixed).unwrap();
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0, "{stdout}");
+}
+
+#[test]
+fn weekly_calendar_category_fix_clears_the_measure_and_its_visual() {
+    let temp = TempDir::new("weekly-calendar-category");
+    temp.copy_tree(&mini_pbip());
+    let file = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&file).unwrap().replace(
+        "SUM('Sales'[Amount])",
+        "COUNTROWS(DATESWTD('Work Calendar'))",
+    );
+    let date_only = format!(
+        "{source}\n\tcalendar 'Work Calendar'\n\t\tcalendarColumnGroup = date\n\t\t\tprimaryColumn: Amount\n"
+    );
+    std::fs::write(&file, &date_only).unwrap();
+    let args = ScanArgs {
+        broken: true,
+        ..json_args(temp.0.join("Mini.pbip"))
+    };
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 1, "{stdout}");
+    let payload = json_payload(&stdout);
+    assert_eq!(payload["summary"]["broken"], 1);
+    let error = &payload["broken_artifacts"][0]["invalid_arguments"][0];
+    assert_eq!(error["function"], "DATESWTD");
+    assert_eq!(error["argument"], "'Work Calendar'");
+    assert_eq!(error["actual"], "calendar");
+    assert_eq!(error["expected"], "calendar_with_week");
+
+    std::fs::write(
+        &file,
+        format!("{date_only}\t\tcalendarColumnGroup = week\n\t\t\tprimaryColumn: Legacy\n"),
+    )
+    .unwrap();
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0, "{stdout}");
 }

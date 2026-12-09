@@ -91,6 +91,10 @@ reports (`.rdl`), scan the report alone to find unused dataset fields and
 broken filters, or pair it with a model to trace DAX and MDX queries.
 [Supported inputs](https://bgarcevic.github.io/ripbi/inputs.html) · [Model and report discovery](https://bgarcevic.github.io/ripbi/scan/overview.html)
 
+## Check model and report best practices
+
+Run `ripbi lint "samples/Revenue Opportunities.pbip"` or choose **Lint project** in the desktop app. **Essential** is the default. Its 22 checks include duplicate measures, mismatched relationship data types and visible drillthrough pages such as **Detail** in this sample. Choose **Minimal** for three checks, or **Full** for the complete Microsoft BPA and Fab Inspector catalogs plus ripbi’s checks for unused DAX variables, model-internal orphans and report page budgets. Add team rules in YAML or JSON, keep project exceptions in `ripbi.toml`, and export findings as JSON or SARIF. [Profiles and rule selection](https://bgarcevic.github.io/ripbi/lint.html)
+
 ## Gate pull requests on new findings
 
 Use `--compare-root` to check what changed since a base commit. This lets a
@@ -187,10 +191,9 @@ ripbi search "'Sales'[Sales Amount]" --model "samples/AdventureWorks Sales.Seman
 ripbi search --regex "Table\.\w+" --model "samples/AdventureWorks Sales.SemanticModel" --m
 ```
 
-To find measures with the same DAX, run `ripbi scan`. Its duplicate-measure
-list ignores differences in spacing, comments, and letter case. Use it to
-review measures you might consolidate. These suggestions do not change the
-scan's exit code. [Expression search and duplicate measures](https://bgarcevic.github.io/ripbi/search.html)
+To find model or report measures that repeat a DAX expression, run `ripbi lint`.
+The **Duplicate measures** finding groups the matching names
+with their shared formula so you can review whether to consolidate them.
 
 ## Desktop app (experimental)
 

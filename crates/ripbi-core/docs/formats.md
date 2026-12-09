@@ -86,11 +86,12 @@ still loads. Unknown enum values, nameless objects, and foreign keys that
 point nowhere become skip notices located as `Table#ID`. A catalog without
 `Model`, `Table`, or `Column` tables, or one SQLite cannot read, fails. In a
 PBIX, empty M expressions are recovered from `DataMashup` exactly as for PBIT.
-The `Annotation` table is read for two things only: the `__PBI_*DateTable`
-markers on tables, and the `ripbi_keep` annotation (issue #151) on tables,
+The `Annotation` table supplies `__PBI_*DateTable` markers on tables and
+the `ripbi_keep` annotation (issue #151) on tables,
 columns, measures, hierarchies, calculation items, relationships, shared
 expressions, and functions — matched by `ObjectType` (3, 4, 8, 9, 47, 7, 41,
 63) and `ObjectID`, its `Value` becoming the object's `keep` reason.
+Model, table and measure owners (types 1, 3 and 8) also retain BPA ignore rule IDs.
 
 The storage tables and the backup log's file sizes become `StorageStats`
 (issue #122) — display-only, never liveness. Each `StorageFile` is
@@ -239,7 +240,7 @@ repeatable between runs.
 | `definition.pbir` | `DatasetReference` | `version` |
 | `reportExtensions.json` | `entities[].measures[]` → report measures (`name`, `expression`, `formatString`) | `dataType`, `hidden`, `dataCategory`, `displayFolder`, `measureTemplate`, `references`, … |
 | `pages/pages.json` | `pageOrder` only — one of the two authorities on which pages exist that a bookmark section must clear (with the `pages/` folders); page order and the active page themselves are display state | `activePageName`, `landingPageName` |
-| `pages/<dir>/page.json` | `name`, `displayName`, `visibility` (`HiddenInViewMode` → `is_hidden`), `filterConfig`, `pageBinding` (`type`, `parameters[].fieldExpr` → drillthrough) | `displayOption`, `height`, `width`, `objects`, `type`, `visualInteractions` |
+| `pages/<dir>/page.json` | `name`, `displayName`, `visibility` (`HiddenInViewMode` → `is_hidden`), `filterConfig`, `pageBinding` (`type`, `parameters[].fieldExpr` → drillthrough), top-level `type` for tooltip or drillthrough pages | `displayOption`, `height`, `width`, `objects`, `visualInteractions` |
 | `pages/<dir>/visuals/<dir>/visual.json` | container `name`, `filterConfig`; `visual.visualType`, `query.queryState` (wells, plus `fieldParameters` as inactive projections), `query.queryFieldParametersByRole` (a role-keyed field-parameter map some exports hang off the query — entries' `expr` joins the role's well as inactive projections), `query.sortDefinition` (sorts), `objects` (see below), `visualContainerObjects` (conditional formatting; `visualTooltip`/`visualHeaderTooltip` `section` → tooltip page) | `position`, `isHidden`, `parentGroupName`, `howCreated`, `visualGroup` (a group container carries no query and is skipped whole), `syncGroup`, `expansionStates`, `drillFilterOtherVisuals` |
 | `pages/<dir>/visuals/<dir>/mobile.json` | *never read* — a visual's phone position and styling (`visualContainerMobileState`); the `objects` selectors it can carry name fields the same visual's `visual.json` already binds, so skipping it never drops a root | — |
 | `definition.mobile/pages/<dir>/page.json` | same policy as the desktop `pages/<dir>/page.json` — the phone layout binds the same model, so its pages land in `ReportModel::mobile_pages` and enumerate as roots (issue #49) | same ignore list as the desktop page row |
@@ -320,8 +321,11 @@ field, or an unknown property produces a notice.
   it produces no binding and no notice; a subquery's own `Select` columns are
   walked with the subquery's aliases, so the model fields behind a
   calculation do bind. A `SelectRef` name (a calculation output referenced
-  elsewhere in the same visual) cannot be resolved here, and a
-  `NativeVisualCalculation` projection in a field well is not yet modeled.
+  elsewhere in the same visual) can still lack an identifiable source. For
+  `NativeVisualCalculation` projections, ripbi reads the authored DAX and
+  resolves visual column arguments against the owning visual's projected names.
+  Static matrices also distinguish group levels from values. See
+  [DAX name resolution](name-resolution.md).
 - **Bookmark-saved display state.** `singleVisual.orderBy` (saved sort),
   saved formatting merges (`singleVisual.objects`, `explorationState.objects`
   — a conditional-formatting rule changed only inside a bookmark would be
@@ -445,13 +449,16 @@ unknown property not on a list, a modeled value that fails to parse
 ### The ignore list
 
 Universal metadata: `lineageTag`, `sourceLineageTag`, `changedProperty`,
-`description`, `annotation`, `extendedProperty`. Two annotation names are the
-exception and are read: the `__PBI_*DateTable` markers on tables (below), and
+`description`, `annotation`, `extendedProperty`. Readers retain the `__PBI_*DateTable` markers on tables (below), and
 `ripbi_keep` (case-insensitive) on a table, column, measure, hierarchy,
 calculation item, relationship, shared expression, or function, whose value —
 empty for a bare `annotation ripbi_keep` — becomes the object's `keep` reason
 (issue #151). TMSL reads the same name from each object's `annotations` array,
-joining an array `value` with newlines. Extended properties carry no
+joining an array `value` with newlines. Model, table and measure readers
+also retain the rule IDs in `BestPracticeAnalyzer_IgnoreRules`. The legacy
+spelling `BestPractizeAnalyzer_IgnoreRules` applies only when the canonical
+annotation is absent. A malformed payload produces a notice on its owner.
+Extended properties carry no
 liveness of their own: the dynamic M parameter binding marker on a column
 (`ParameterMetadata` with `"kind": 1`) is the anonymous half of that binding —
 the authoritative half is the parameter expression's `parameterValuesColumn`
