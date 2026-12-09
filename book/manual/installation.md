@@ -82,11 +82,11 @@ The [scan reference](scan/overview.md) covers every flag and output format.
 To install a specific release, set its tag.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | RIPBI_VERSION=v0.15.0 sh
+curl -fsSL https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.sh | RIPBI_VERSION=v0.16.0 sh
 ```
 
 ```powershell
-$env:RIPBI_VERSION = 'v0.15.0'; irm https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 | iex
+$env:RIPBI_VERSION = 'v0.16.0'; irm https://raw.githubusercontent.com/bgarcevic/ripbi/main/install.ps1 | iex
 ```
 
 To inspect the installer, download it first and run it after review.
