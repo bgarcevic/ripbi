@@ -186,8 +186,10 @@ a bookmark with no sections is page-independent and is not a finding.
 its table alive. A used table keeps its partitions, its relationships, and its
 engine-managed columns alive (calculated-table columns, calculation-group columns, and
 calendar columns are materialized with the table and cannot be dropped independently).
-The flow is one-directional on purpose: a table does not keep its ordinary columns
-alive, because unused columns in used tables are the bread and butter of the findings.
+A table also keeps the columns it designates as its model key (`isKey`) and
+default row label (`isDefaultLabel`). These table-to-column edges carry the
+`model_key` and `default_row_label` reasons. A table unreachable from every
+root stays unused even when it declares both designations.
 
 **Sort-by, group-by, hierarchy levels.** A used column keeps its `sortByColumn` and
 `groupByColumns` alive; a used hierarchy keeps its levels' columns alive. Dead chains

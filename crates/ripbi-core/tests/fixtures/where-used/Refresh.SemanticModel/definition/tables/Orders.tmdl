@@ -1,0 +1,33 @@
+table Orders
+	column Status
+		dataType: string
+		sourceColumn: Status
+
+	column OrderID
+		dataType: int64
+		isKey
+		sourceColumn: OrderID
+
+	column Caption
+		dataType: string
+		isDefaultLabel
+		sourceColumn: Caption
+
+	column Revision
+		dataType: int64
+		sourceColumn: Revision
+
+	column Control
+		dataType: string
+		sourceColumn: Control
+
+	measure Poll = MAX('Orders'[Revision])
+		extendedProperty ChangeDetectionMetadata =
+				{
+				  "version": 0,
+				  "refreshInterval": "PT5S"
+				}
+
+	partition Orders = m
+		mode: directQuery
+		source = Sql.Database("example.invalid", "Example"){[Schema="dbo",Item="Orders"]}[Data]

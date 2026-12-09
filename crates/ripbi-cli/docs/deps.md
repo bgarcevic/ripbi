@@ -339,9 +339,11 @@ trailing newline. Never truncated.
   with `kind: "impact"`.
 - `provenance` is the snake_case machine key of the relationship — the same key
   `--plain` emits (`measure_expression`, `hierarchy_level`, `table_member`,
-  `power_query`, `binding`, …).
+  `model_key`, `default_row_label`, `power_query`, `binding`, …).
 - `bindings` keep the full site identity: report, page, visual, bookmark, the
-  phone-layout marker, the role, and the machine kind. Selector runs — several roots —
+  phone-layout marker, the role, and the machine kind. `page_display_name`
+  gives the tab label when available. `page_refresh_change_detection` identifies
+  the page that polls the model-designated measure. Selector runs — several roots —
   set `root` to `null`.
 - `kept` lists each object on the impact slices a `ripbi_keep` annotation keeps:
   `object`, `annotated` (the object itself, or its kept table), and `reason` (empty

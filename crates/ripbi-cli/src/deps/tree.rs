@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use ripbi_core::{DepSlice, ObjectId, Provenance};
+use ripbi_core::{DepSlice, ObjectId, Provenance, StructuralEdge};
 
 /// The maximum number of child lines one human tree renders. `--plain` and
 /// `--json` never truncate — this budget is the renderer's alone.
@@ -142,7 +142,7 @@ fn expand(
             continue;
         }
         *budget -= 1;
-        let node = if path.contains(neighbor) {
+        let mut node = if path.contains(neighbor) {
             Node {
                 label: label(neighbor),
                 note: Some("↺ cycle"),
@@ -168,6 +168,25 @@ fn expand(
                 suppressed,
             )
         };
+        // A table can designate the same column for more than one purpose.
+        if orientation == Orientation::Impact
+            && matches!(id, ObjectId::Column { .. })
+            && matches!(neighbor, ObjectId::Table { .. })
+        {
+            for edge in &slice.edges {
+                if edge.from == *neighbor
+                    && edge.to == *id
+                    && matches!(
+                        edge.provenance,
+                        Provenance::Structural {
+                            role: StructuralEdge::ModelKey | StructuralEdge::DefaultRowLabel
+                        }
+                    )
+                {
+                    node.label.push_str(&format!(" · {}", edge.provenance));
+                }
+            }
+        }
         children.push(node);
     }
     path.remove(id);

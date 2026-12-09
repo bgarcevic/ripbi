@@ -798,7 +798,7 @@ fn visual_label(binding: &BindingEdge) -> (String, String) {
                 .unwrap_or_else(|| visual.as_str().to_owned()),
             labels.visual_type.clone().unwrap_or_default(),
         ),
-        None if binding.page.is_some() => ("Page filters".to_owned(), String::new()),
+        None if binding.page.is_some() => ("Page settings".to_owned(), String::new()),
         None => ("Report filters".to_owned(), String::new()),
     }
 }
@@ -806,6 +806,9 @@ fn visual_label(binding: &BindingEdge) -> (String, String) {
 /// Where a binding lives, in the words Power BI Desktop shows: the kind of
 /// use, the visual's title or type, its page, and its report.
 pub(crate) fn site_text(binding: &BindingEdge) -> String {
+    if binding.kind == ripbi_core::BindingSite::PageRefreshChangeDetection {
+        return binding.located().to_string();
+    }
     let (title, _) = visual_label(binding);
     let mut text = format!("{} — {title}", binding.kind);
     if binding.visual.is_some() || binding.page.is_some() {

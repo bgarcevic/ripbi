@@ -166,6 +166,7 @@ struct Catalog {
     expressions: Vec<Row>,
     functions: Vec<Row>,
     annotations: Vec<Row>,
+    change_detection_measures: HashSet<i64>,
     /// `ripbi_keep` reasons by `(ObjectType, ObjectID)`, indexed once so a
     /// model with an annotation on every column stays linear.
     keeps: HashMap<(i64, i64), String>,
@@ -274,6 +275,15 @@ impl Catalog {
             refresh_policies: rows("RefreshPolicy")?,
             expressions: rows("Expression")?,
             functions: rows("Function")?,
+            change_detection_measures: rows("ExtendedProperty")?
+                .iter()
+                .filter(|row| {
+                    row.int("ObjectType") == Some(OBJECT_TYPE_MEASURE)
+                        && row.text("Name").as_deref()
+                            == Some(crate::ingest::CHANGE_DETECTION_METADATA)
+                })
+                .filter_map(|row| row.int("ObjectID"))
+                .collect(),
             annotations,
             keeps,
             variations: rows("Variation")?,
@@ -421,6 +431,8 @@ impl Catalog {
                     name,
                     kind,
                     is_hidden: row.flag("IsHidden"),
+                    is_key: row.flag("IsKey"),
+                    is_default_label: row.flag("IsDefaultLabel"),
                     storage: stats(&storage.columns, row.id()),
                     keep: self.keep(OBJECT_TYPE_COLUMN, row.id()),
                     ..Default::default()
@@ -618,6 +630,7 @@ impl Catalog {
                     trend_expression: kpi.some_text("TrendExpression"),
                 });
             result.tables[table].measures.push(Measure {
+                is_change_detection_measure: self.change_detection_measures.contains(&row.id()),
                 incomplete_expression: false,
                 unknown_visibility: row.unknown_flag("IsHidden"),
                 bpa_ignored_rules: bpa_ignores(OBJECT_TYPE_MEASURE, row.id(), &name, &mut notes),

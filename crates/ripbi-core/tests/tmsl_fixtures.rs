@@ -50,3 +50,46 @@ fn calendar_category_comes_from_the_unit_and_its_primary_column() {
     assert_eq!(cal.primary_time_units, ["weekOfYear"]);
     assert_eq!(cal.columns, ["WeekKey", "Label", "YearLabel", "Date"]);
 }
+
+#[test]
+fn tmdl_and_model_bim_read_column_designations_and_the_polling_measure() {
+    let tmdl = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/where-used/Refresh.SemanticModel");
+    let dir = tempfile::tempdir().unwrap();
+    let bim = dir.path().join("model.bim");
+    let source = serde_json::json!({"model":{"tables":[{
+        "name":"Orders",
+        "columns":[{"name":"OrderID","isKey":true},{"name":"Caption","isDefaultLabel":true},
+                   {"name":"Control","isKey":false,"isDefaultLabel":false}],
+        "measures":[{"name":"Poll","expression":"1","extendedProperties":[{
+            "name":"ChangeDetectionMetadata","type":"json","value":{"version":0,"refreshInterval":"PT5S"}
+        }]}]
+    }]}});
+    std::fs::write(&bim, source.to_string()).unwrap();
+    for path in [tmdl, bim] {
+        let parsed = semantic_model(&path).unwrap();
+        assert!(parsed.skips.is_empty(), "{:?}", parsed.skips);
+        let table = parsed
+            .value
+            .tables
+            .iter()
+            .find(|t| t.name == "Orders")
+            .unwrap();
+        for (name, flags) in [
+            ("OrderID", (true, false)),
+            ("Caption", (false, true)),
+            ("Control", (false, false)),
+        ] {
+            let column = table.columns.iter().find(|c| c.name == name).unwrap();
+            assert_eq!((column.is_key, column.is_default_label), flags);
+        }
+        assert!(
+            table
+                .measures
+                .iter()
+                .find(|m| m.name == "Poll")
+                .unwrap()
+                .is_change_detection_measure
+        );
+    }
+}

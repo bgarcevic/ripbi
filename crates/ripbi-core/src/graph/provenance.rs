@@ -272,6 +272,7 @@ impl BindingSite {
             BindingSite::Sort => "sort",
             BindingSite::Drillthrough => "drillthrough",
             BindingSite::ConditionalFormatting => "conditional_formatting",
+            BindingSite::PageRefreshChangeDetection => "page_refresh_change_detection",
             BindingSite::AltText => "alt_text",
             BindingSite::Code { .. } => "app_code",
             BindingSite::Paginated { .. } => "rdl",
@@ -291,6 +292,8 @@ impl StructuralEdge {
             StructuralEdge::InactiveRelationship => "inactive_relationship",
             StructuralEdge::RelationshipEndpoint => "relationship_endpoint",
             StructuralEdge::InactiveRelationshipEndpoint => "inactive_relationship_endpoint",
+            StructuralEdge::ModelKey => "model_key",
+            StructuralEdge::DefaultRowLabel => "default_row_label",
             StructuralEdge::SortByColumn => "sort_by_column",
             StructuralEdge::GroupByColumn => "group_by_column",
             StructuralEdge::HierarchyLevel => "hierarchy_level",
@@ -353,6 +356,8 @@ pub enum BindingSite {
     Filter,
     /// A visual's sort-by field.
     Sort,
+    /// An automatic page refresh driven by the model-designated polling measure.
+    PageRefreshChangeDetection,
     /// A drillthrough parameter's bound field.
     Drillthrough,
     /// A field driving a conditional-formatting rule.
@@ -391,6 +396,7 @@ fn write_site(f: &mut fmt::Formatter<'_>, site: &BindingSite) -> fmt::Result {
         BindingSite::Sort => f.write_str("sort definition"),
         BindingSite::Drillthrough => f.write_str("drillthrough parameter"),
         BindingSite::ConditionalFormatting => f.write_str("conditional formatting"),
+        BindingSite::PageRefreshChangeDetection => f.write_str("page-refresh change detection"),
         BindingSite::AltText => f.write_str("alt text"),
         BindingSite::Code { file, line } => write!(f, "code at {file}:{line}"),
         BindingSite::Paginated { owner, property } => write!(f, "{property} of {owner}"),
@@ -432,6 +438,10 @@ pub enum StructuralEdge {
     /// until a live DAX reference switches the relationship on, the key is
     /// unloadable bloat.
     InactiveRelationshipEndpoint,
+    /// The table designates this column as its model key.
+    ModelKey,
+    /// The table designates this column as its default row label.
+    DefaultRowLabel,
     /// The source column is sorted by the target column.
     SortByColumn,
     /// The source column is grouped by the target column.
@@ -465,6 +475,8 @@ impl fmt::Display for StructuralEdge {
             StructuralEdge::InactiveRelationship => "inactive relationship",
             StructuralEdge::RelationshipEndpoint => "relationship endpoint",
             StructuralEdge::InactiveRelationshipEndpoint => "inactive relationship endpoint",
+            StructuralEdge::ModelKey => "model key (isKey)",
+            StructuralEdge::DefaultRowLabel => "default row label (isDefaultLabel)",
             StructuralEdge::SortByColumn => "sort-by column",
             StructuralEdge::GroupByColumn => "group-by column",
             StructuralEdge::HierarchyLevel => "hierarchy level",
@@ -723,6 +735,8 @@ mod tests {
                 StructuralEdge::InactiveRelationship,
                 StructuralEdge::RelationshipEndpoint,
                 StructuralEdge::InactiveRelationshipEndpoint,
+                StructuralEdge::ModelKey,
+                StructuralEdge::DefaultRowLabel,
                 StructuralEdge::SortByColumn,
                 StructuralEdge::GroupByColumn,
                 StructuralEdge::HierarchyLevel,
@@ -739,6 +753,7 @@ mod tests {
                 BindingSite::Drillthrough,
                 BindingSite::ConditionalFormatting,
                 BindingSite::AltText,
+                BindingSite::PageRefreshChangeDetection,
             ];
 
             for (family, keys) in [

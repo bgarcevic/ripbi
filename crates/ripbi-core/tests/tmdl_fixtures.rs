@@ -91,6 +91,7 @@ fn golden_database() -> TabularDatabase {
                         ..Default::default()
                     },
                     Measure {
+                        is_change_detection_measure: false,
                         incomplete_expression: false,
                         unknown_visibility: false,
                         bpa_ignored_rules: Vec::new(),

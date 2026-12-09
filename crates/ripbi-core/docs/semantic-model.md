@@ -53,6 +53,9 @@ for bidirectional and one-to-one relationships. Inactive relationships join a
 potential path when requested. The scan tracks their liveness through
 `USERELATIONSHIP` references.
 
+**Column designations belong to the owning table.** A live table retains its model key
+(`isKey`) and its default row label (`isDefaultLabel`).
+
 **A column's sort-by column is a liveness edge.** A used column keeps the column it sorts
 by alive, even when nothing else references it.
 

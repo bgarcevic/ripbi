@@ -27,6 +27,8 @@ mod vpax;
 mod xlsx;
 mod xml;
 
+const CHANGE_DETECTION_METADATA: &str = "ChangeDetectionMetadata";
+
 /// Whether a path names a paginated report definition.
 pub fn is_rdl(path: &Path) -> bool {
     path.extension()

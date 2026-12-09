@@ -163,7 +163,7 @@ Object headers, mapped into the AST:
 | Descriptor | Maps to |
 |---|---|
 | `table N` (+ `isHidden`) | `Table` (`defaultDetailRowsDefinition` → detail rows) |
-| `column N` / `column N = dax` | `Column` (data / `ColumnKind::Calculated`; `sortByColumn`, nested `relatedColumnDetails` → group-by columns) |
+| `column N` / `column N = dax` | `Column` (data / `ColumnKind::Calculated`; `isKey`, `isDefaultLabel`, `sortByColumn`, nested `relatedColumnDetails` → group-by columns) |
 | `measure N = dax` | `Measure` (+ `formatStringDefinition`, `detailRowsDefinition`, `kpi`) |
 | `partition N = m\|calculated\|query\|<other>` | `PartitionSource::M`/`Calculated`/`Query`/`Other` |
 | `refreshPolicy` | `Table::refresh_policy` — its `sourceExpression`/`pollingExpression` are kept-alive consumers (see below) |
@@ -240,7 +240,7 @@ repeatable between runs.
 | `definition.pbir` | `DatasetReference` | `version` |
 | `reportExtensions.json` | `entities[].measures[]` → report measures (`name`, `expression`, `formatString`) | `dataType`, `hidden`, `dataCategory`, `displayFolder`, `measureTemplate`, `references`, … |
 | `pages/pages.json` | `pageOrder` only — one of the two authorities on which pages exist that a bookmark section must clear (with the `pages/` folders); page order and the active page themselves are display state | `activePageName`, `landingPageName` |
-| `pages/<dir>/page.json` | `name`, `displayName`, `visibility` (`HiddenInViewMode` → `is_hidden`), `filterConfig`, `pageBinding` (`type`, `parameters[].fieldExpr` → drillthrough), top-level `type` for tooltip or drillthrough pages | `displayOption`, `height`, `width`, `objects`, `visualInteractions` |
+| `pages/<dir>/page.json` | `name`, `displayName`, `visibility` (`HiddenInViewMode` → `is_hidden`), `filterConfig`, `pageBinding` (`type`, `parameters[].fieldExpr` → drillthrough), top-level `type` for tooltip or drillthrough pages, `objects.pageRefresh` for change detection | `displayOption`, `height`, `width`, `visualInteractions` |
 | `pages/<dir>/visuals/<dir>/visual.json` | container `name`, `filterConfig`; `visual.visualType`, `query.queryState` (wells, plus `fieldParameters` as inactive projections), `query.queryFieldParametersByRole` (a role-keyed field-parameter map some exports hang off the query — entries' `expr` joins the role's well as inactive projections), `query.sortDefinition` (sorts), `objects` (see below), `visualContainerObjects` (conditional formatting; `visualTooltip`/`visualHeaderTooltip` `section` → tooltip page) | `position`, `isHidden`, `parentGroupName`, `howCreated`, `visualGroup` (a group container carries no query and is skipped whole), `syncGroup`, `expansionStates`, `drillFilterOtherVisuals` |
 | `pages/<dir>/visuals/<dir>/mobile.json` | *never read* — a visual's phone position and styling (`visualContainerMobileState`); the `objects` selectors it can carry name fields the same visual's `visual.json` already binds, so skipping it never drops a root | — |
 | `definition.mobile/pages/<dir>/page.json` | same policy as the desktop `pages/<dir>/page.json` — the phone layout binds the same model, so its pages land in `ReportModel::mobile_pages` and enumerate as roots (issue #49) | same ignore list as the desktop page row |
@@ -461,8 +461,13 @@ joining an array `value` with newlines. Model, table and measure readers
 also retain the rule IDs in `BestPracticeAnalyzer_IgnoreRules`. The legacy
 spelling `BestPractizeAnalyzer_IgnoreRules` applies only when the canonical
 annotation is absent. A malformed payload produces a notice on its owner.
-Extended properties carry no
-liveness of their own: the dynamic M parameter binding marker on a column
+The measure extended property `ChangeDetectionMetadata` designates the polling
+measure. TMDL, TMSL and ABF read that marker. An enabled PBIR page selects
+it when the same `objects.pageRefresh` entry has literal `show` set to
+`true` and `refreshType` set to `'CDM'`. Legacy Layout stores these properties
+in the section's stringified `config`. See the [fixture and export sources](https://github.com/bgarcevic/ripbi/tree/main/crates/ripbi-core/tests/fixtures/where-used).
+
+The dynamic M parameter binding marker on a column
 (`ParameterMetadata` with `"kind": 1`) is the anonymous half of that binding —
 the authoritative half is the parameter expression's `parameterValuesColumn`
 property, which is modeled (see [graph.md](graph.md), "Dynamic M parameters").
@@ -472,8 +477,8 @@ DAX and report references.
 
 Columns: `dataType`, `formatString` (static), `summarizeBy`, `sourceColumn`,
 `sourceProviderType` (the provider-side type of a DirectQuery column),
-`dataCategory`, `isKey`, `isNameInferred`, `isDataTypeInferred`, `isUnique`,
-`isNullable`, `isDefaultLabel`, `isDefaultImage`, `isAvailableInMdx`,
+`dataCategory`, `isNameInferred`, `isDataTypeInferred`, `isUnique`,
+`isNullable`, `isDefaultImage`, `isAvailableInMdx`,
 `keepUniqueRows`, `relatedColumnDetails`, `tableDetailPosition`.
 
 Measures: `displayFolder`, `excludeFromModelRefresh`. Tables:

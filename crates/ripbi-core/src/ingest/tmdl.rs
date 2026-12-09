@@ -41,7 +41,7 @@ const IGNORED_KEYS: &[&str] = &[
     "changedProperty",
     "description",
     "annotation",
-    // Extended properties carry no liveness of their own. The dynamic M
+    // map_measure reads ChangeDetectionMetadata before this ignore list. The dynamic M
     // parameter binding marker (`ParameterMetadata` with kind 1 on a column)
     // is the anonymous half of that binding — the authoritative half is the
     // parameter expression's `parameterValuesColumn`, modeled in
@@ -57,11 +57,9 @@ const IGNORED_KEYS: &[&str] = &[
     "sourceColumn",
     "sourceProviderType",
     "dataCategory",
-    "isKey",
     "isNameInferred",
     "isDataTypeInferred",
     "isUnique",
-    "isDefaultLabel",
     "isDefaultImage",
     "isAvailableInMdx",
     "keepUniqueRows",
@@ -1476,6 +1474,13 @@ fn map_measure(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Measure
         );
     }
     let mut measure = Measure {
+        is_change_detection_measure: node.children.iter().any(|child| {
+            child.key == "extendedProperty"
+                && child
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| unquote(name) == super::CHANGE_DETECTION_METADATA)
+        }),
         bpa_ignored_rules: bpa_ignores(node.children.iter(), path, &name, skips),
         name,
         expression: node.text().unwrap_or_default().to_string(),
@@ -1569,6 +1574,23 @@ fn map_column(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Column {
         }
         match child.key.as_str() {
             "isHidden" => column.is_hidden = true,
+            "isKey" | "isDefaultLabel" => {
+                let Ok(enabled) = child.text().unwrap_or("true").parse::<bool>() else {
+                    notice(
+                        skips,
+                        path,
+                        Some(child.line),
+                        SkipKind::MalformedValue,
+                        format!("invalid {} on column '{}'", child.key, column.name),
+                    );
+                    continue;
+                };
+                if child.key == "isKey" {
+                    column.is_key = enabled;
+                } else {
+                    column.is_default_label = enabled;
+                }
+            }
             "sortByColumn" => column.sort_by_column = child.text().map(unquote),
             "variation" => column.variations.push(map_variation(child, path, skips)),
             // Group-by columns live inside a nameless relatedColumnDetails
@@ -3699,11 +3721,9 @@ mod tests {
                     "summarizeBy",
                     "sourceColumn",
                     "dataCategory",
-                    "isKey",
                     "isNameInferred",
                     "isDataTypeInferred",
                     "isUnique",
-                    "isDefaultLabel",
                     "isDefaultImage",
                     "isAvailableInMdx",
                     "keepUniqueRows",

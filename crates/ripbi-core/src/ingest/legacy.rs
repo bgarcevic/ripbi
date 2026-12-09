@@ -47,6 +47,14 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
             }
             let mut page = Page {
                 metadata: crate::report::PageMetadata {
+                    change_detection: blob(
+                        section.get("config"),
+                        path,
+                        &format!("/sections/{index}/config"),
+                        skips,
+                    )
+                    .as_ref()
+                    .is_some_and(super::pbir::page_change_detection),
                     height: section.get("height").and_then(Value::as_u64),
                     unknown_name: authored_name.is_none(),
                     unknown_role: true,
