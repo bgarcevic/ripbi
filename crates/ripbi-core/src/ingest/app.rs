@@ -200,6 +200,7 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
         }
     }
     let value = ReportModel {
+        kind: crate::report::ReportKind::FabricApp,
         name: app_name(path),
         code,
         ..Default::default()

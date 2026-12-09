@@ -78,20 +78,31 @@ pub fn references(text: &str) -> Vec<RawRef<'_>> {
 /// Check the punctuation as well as both operands: a reference in the next
 /// function is never evidence that this relationship was selected.
 pub(crate) fn activation_calls(text: &str) -> Vec<RelationshipColumns> {
+    let mut pairs = Vec::new();
+    visit_activation_calls(text, |pair, _| pairs.push(pair));
+    pairs
+}
+
+/// Visits valid calls with their normalized endpoints and the second table as written.
+pub(crate) fn visit_activation_calls(text: &str, mut visit: impl FnMut(RelationshipColumns, &str)) {
     const CALL: &[u8] = b"USERELATIONSHIP";
     if !text
         .as_bytes()
         .windows(CALL.len())
         .any(|name| name.eq_ignore_ascii_case(CALL))
     {
-        return Vec::new();
+        return;
     }
     let mut tokens = tokenize(text);
     tokens.retain(|t| t.kind != TokenKind::Comment);
-    tokens.windows(8).filter_map(activation_pair).collect()
+    for window in tokens.windows(8) {
+        if let Some((pair, target)) = activation_pair(window) {
+            visit(pair, &target);
+        }
+    }
 }
 
-fn activation_pair(tokens: &[Token<'_>]) -> Option<RelationshipColumns> {
+fn activation_pair<'a>(tokens: &[Token<'a>]) -> Option<(RelationshipColumns, Cow<'a, str>)> {
     let [
         name,
         open,
@@ -122,11 +133,15 @@ fn activation_pair(tokens: &[Token<'_>]) -> Option<RelationshipColumns> {
             _ => None,
         }
     }
-    Some(RelationshipColumns::new(
-        &table(first_table)?,
-        quoted_inner(first_column.text),
-        &table(last_table)?,
-        quoted_inner(last_column.text),
+    let target = table(last_table)?;
+    Some((
+        RelationshipColumns::new(
+            &table(first_table)?,
+            quoted_inner(first_column.text),
+            &target,
+            quoted_inner(last_column.text),
+        ),
+        target,
     ))
 }
 
@@ -182,7 +197,7 @@ impl RawRef<'_> {
     }
 }
 
-fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
+pub(super) fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
     let mut out = Vec::new();
     let mut index = 0usize;
 
@@ -278,7 +293,7 @@ fn bracket_at<'a, 'b>(tokens: &'a [Token<'b>], index: usize) -> Option<&'a Token
 
 /// The name inside a quoted-table or bracketed-name token, delimiters stripped.
 /// Unterminated input has no closing delimiter; the opening one is still dropped.
-fn quoted_inner(text: &str) -> &str {
+pub(super) fn quoted_inner(text: &str) -> &str {
     let bytes = text.as_bytes();
     let closed = text.len() >= 2
         && match bytes[0] {
@@ -296,7 +311,7 @@ fn quoted_inner(text: &str) -> &str {
 /// The content of a string-literal token: delimiters stripped and doubled-quote
 /// escapes resolved. Unterminated input has no closing delimiter; the opening
 /// one is still dropped.
-fn string_inner(text: &str) -> Cow<'_, str> {
+pub(super) fn string_inner(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let closed = text.len() >= 2 && bytes[0] == b'"' && bytes[text.len() - 1] == b'"';
     let inner = if closed {

@@ -18,6 +18,8 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
     let text = super::decode_json_text(bytes, "Report/Layout")?;
     let root: Value = serde_json::from_str(&text)?;
     let mut report = ReportModel {
+        kind: crate::report::ReportKind::Legacy,
+        incomplete_pages: !root.get("sections").is_some_and(Value::is_array),
         name: path
             .file_stem()
             .map(|name| name.to_string_lossy().into_owned()),
@@ -27,15 +29,33 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
     };
     if let Some(sections) = root.get("sections").and_then(Value::as_array) {
         for (index, section) in sections.iter().enumerate() {
-            let page_name = section
-                .get("name")
-                .and_then(Value::as_str)
+            let authored_name = section.get("name").and_then(Value::as_str);
+            let page_name = authored_name
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("section_{index}"));
+            report.incomplete_pages |= !section.is_object();
+            let visibility = section.get("visibility").map(Value::as_u64);
+            let unknown_visibility =
+                !section.is_object() || !matches!(visibility, None | Some(Some(0 | 1)));
+            if unknown_visibility {
+                skips.push(SkipNotice {
+                    path: path.to_path_buf(),
+                    location: Some(format!("/sections/{index}/visibility")),
+                    kind: SkipKind::UnavailableProperty,
+                    detail: "unrecognized page visibility".to_string(),
+                });
+            }
             let mut page = Page {
+                metadata: crate::report::PageMetadata {
+                    height: section.get("height").and_then(Value::as_u64),
+                    unknown_name: authored_name.is_none(),
+                    unknown_role: true,
+                    unknown_visibility,
+                    ..Default::default()
+                },
                 name: NameKey::new(&page_name),
                 display_name: string(section, "displayName"),
-                is_hidden: section.get("visibility").and_then(Value::as_u64) == Some(1),
+                is_hidden: visibility == Some(Some(1)),
                 filters: filters(
                     section.get("filters"),
                     path,
@@ -167,9 +187,11 @@ fn visual(
     collect_targets(&config, &source_aliases, &mut targets);
     collect_targets(&query, &source_aliases, &mut targets);
     collect_targets(&transforms, &source_aliases, &mut targets);
-    collect_visual_calculations(container, &mut targets);
-    collect_visual_calculations(&config, &mut targets);
-    collect_visual_calculations(&query, &mut targets);
+    let mut calculations = crate::report::VisualCalculations::default();
+    collect_visual_calculations(container, &mut targets, &mut calculations);
+    collect_visual_calculations(&config, &mut targets, &mut calculations);
+    collect_visual_calculations(&query, &mut targets, &mut calculations);
+    collect_visual_calculations(&transforms, &mut targets, &mut calculations);
     let mut unique = HashSet::new();
     targets.retain(|target| unique.insert(target.clone()));
     let wells = vec![FieldWell {
@@ -214,6 +236,7 @@ fn visual(
     Visual {
         name: NameKey::new(&name),
         visual_type: visual_type.to_string(),
+        calculations,
         title: super::pbir::visual_title(inner.get("vcObjects")),
         wells,
         filters,
@@ -473,14 +496,39 @@ fn source_ref_table<'a>(
     })
 }
 
-fn collect_visual_calculations(value: &Value, targets: &mut Vec<FieldTarget>) {
+fn collect_visual_calculations(
+    value: &Value,
+    targets: &mut Vec<FieldTarget>,
+    calculations: &mut crate::report::VisualCalculations,
+) {
     match value {
         Value::Array(items) => {
             for item in items {
-                collect_visual_calculations(item, targets);
+                collect_visual_calculations(item, targets, calculations);
             }
         }
         Value::Object(object) => {
+            for calc in object
+                .get("visualCalculations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .chain(object.get("NativeVisualCalculation"))
+            {
+                if let (Some(name), Some(expr)) = (
+                    calc.get("Name").and_then(Value::as_str),
+                    calc.get("Expression").and_then(Value::as_str),
+                ) && calc
+                    .get("Language")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.eq_ignore_ascii_case("dax"))
+                {
+                    let pair = (name.to_owned(), expr.to_owned());
+                    if !calculations.expressions.contains(&pair) {
+                        calculations.expressions.push(pair);
+                    }
+                }
+            }
             if object.get("Name").and_then(Value::as_str).is_some()
                 && let Some(expression) = object.get("Expression").and_then(Value::as_str)
             {
@@ -491,7 +539,7 @@ fn collect_visual_calculations(value: &Value, targets: &mut Vec<FieldTarget>) {
                 }
             }
             for child in object.values() {
-                collect_visual_calculations(child, targets);
+                collect_visual_calculations(child, targets, calculations);
             }
         }
         _ => {}

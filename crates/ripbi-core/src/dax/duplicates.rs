@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use super::lexer::{TokenKind, tokenize};
 use crate::identity::{ObjectId, fold_name};
-use crate::model::{DaxExpressionKind, TabularDatabase};
+use crate::model::TabularDatabase;
 use crate::report::ReportModel;
 
 /// Expressions with fewer significant tokens are never duplicates: `[Total]`,
@@ -100,6 +100,13 @@ pub fn fingerprint(expression: &str) -> (String, usize) {
 /// expressions shorter than four tokens never group.
 #[must_use]
 pub fn duplicate_measures(db: &TabularDatabase, reports: &[&ReportModel]) -> Vec<DuplicateGroup> {
+    duplicate_groups(Some(db), reports)
+}
+
+pub(crate) fn duplicate_groups(
+    model: Option<&TabularDatabase>,
+    reports: &[&ReportModel],
+) -> Vec<DuplicateGroup> {
     let mut groups: Vec<DuplicateGroup> = Vec::new();
     let mut by_fingerprint: HashMap<String, usize> = HashMap::new();
     let mut add = |text: &str, id: ObjectId, report_index: Option<usize>| {
@@ -119,20 +126,31 @@ pub fn duplicate_measures(db: &TabularDatabase, reports: &[&ReportModel]) -> Vec
             }
         }
     };
-    for expression in db.dax_expressions() {
-        if expression.kind == DaxExpressionKind::Measure {
-            add(expression.text, expression.owner.to_object_id(), None);
+    if let Some(model) = model {
+        for table in &model.tables {
+            for measure in &table.measures {
+                if !measure.incomplete_expression {
+                    add(
+                        &measure.expression,
+                        ObjectId::Measure {
+                            table: table.name.as_str().into(),
+                            measure: measure.name.as_str().into(),
+                        },
+                        None,
+                    );
+                }
+            }
         }
     }
     for (index, report) in reports.iter().enumerate() {
-        for expression in report.dax_expressions() {
-            if expression.kind == DaxExpressionKind::ReportMeasure {
-                add(
-                    expression.text,
-                    expression.owner.to_object_id(),
-                    Some(index),
-                );
-            }
+        for measure in &report.measures {
+            add(
+                &measure.expression,
+                ObjectId::ReportMeasure {
+                    measure: measure.name.clone(),
+                },
+                Some(index),
+            );
         }
     }
     groups.retain(|group| group.members.len() > 1);

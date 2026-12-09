@@ -255,6 +255,7 @@ pub fn run(
     let downloads = download(service, &found, observer)?;
     observer.writing();
     let manifest = layout::manifest(&found, tenant, &downloads, verification.as_ref());
+    service.check_cancelled().map_err(service_error)?;
     let written = layout::write(&plan, &found, &downloads, manifest)?;
 
     let refused = written.manifest.unreadable_count() > unreadable && !accepted_incomplete;
@@ -316,6 +317,7 @@ fn download(
             observer.exporting(done, total);
         })
         .into_iter();
+    service.check_cancelled().map_err(service_error)?;
     let model = results
         .next()
         .unwrap_or_else(|| Err(ServiceError::Timeout("the model".to_string())))

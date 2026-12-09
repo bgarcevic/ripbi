@@ -17,6 +17,9 @@ serde_json.workspace = true
 regex.workspace = true
 sha2.workspace = true
 toml.workspace = true
+toml_edit = "0.25"
+tempfile.workspace = true
+serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
 
 [dev-dependencies]
 rstest.workspace = true

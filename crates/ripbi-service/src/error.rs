@@ -4,6 +4,10 @@
 /// Everything that can go wrong talking to the tenant.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The caller stopped the operation.
+    #[error("Tenant operation cancelled.")]
+    Cancelled,
+
     /// No token could be acquired: the Azure CLI is missing or signed out, an
     /// environment variable is unset, or Entra refused the credentials.
     #[error("{0}")]

@@ -153,7 +153,10 @@ and later releases can add fields.
 - `broken` (issue #60) carries one row per reported broken visual binding:
   `target` is the written field reference; `reason` is one of `table_not_found`,
   `field_not_found`, `measure_not_found`, `hierarchy_not_found`, `level_not_found`,
-  `rdl_field_not_found`, `rdl_parameter_not_found`, or `bound_artifact_broken`; `bound_artifact` names the broken artifact the binding
+  `rdl_field_not_found`, `rdl_parameter_not_found`, `invalid_visual_calculation`,
+  `invalid_native_measure`, or `bound_artifact_broken`. A visual calculation or
+  inline measure with invalid DAX includes the diagnostic in `detail`.
+  The field `bound_artifact` names the broken artifact the binding
   lands on (present exactly when the reason is `bound_artifact_broken`);
   `bound_artifact_report` is the report path for a report-level measure and null
   for model artifacts or other reasons; `provenance`
@@ -171,7 +174,17 @@ and later releases can add fields.
   the arithmetic.
 - `broken_artifacts` carries one row per DAX owner: `id`, object `type`, nullable
   report path, and sorted `unresolved_references`. Report paths distinguish
-  equally named report measures in different reports.
+  equally named report measures in different reports. When a built-in function
+  receives an invalid column argument, the row also includes `invalid_arguments`.
+  Each entry gives the `function`, one-based `position`, original `argument` text and
+  `actual` kind (`measure`, `expression`, or `calendar`). An optional `expected` value of
+  `column_or_table` identifies an overload that accepts either, and `calendar`
+  identifies an argument requiring a named calendar. For a known calendar with
+  insufficient primary assignments, `expected` is `calendar_with_week`,
+  `calendar_with_day`, or `calendar_with_date` for the first missing
+  requirement. When omitted, the argument
+  requires a column reference. `visual_only_functions`, when present, lists the
+  functions the owner calls that require a visual calculation.
 - `duplicates` carries one row per group of measures whose DAX is the same once
   whitespace, comments, name casing, and table-name quoting are ignored.
   `members` lists the measures, model measures first: `id`, `type` (`measure` or
@@ -237,6 +250,7 @@ and later releases can add fields.
   `Odbc.Query`; SQL text is not analyzed), `not_analyzed` (an Excel workbook input
   ripbi cannot read statically: a CUBE formula argument computed at run time, a
   connection that does not query an OLAP model, or the workbook's own Data Model),
+  `unknown_dax_row_source` (a DAX iterator reads a field whose row source could not be established),
   `incomplete_report_set` (the model was
   fetched by `ripbi fetch` and its `.ripbi/source.json` lists downstream reports that
   could not be downloaded; see [fetch](../fetch.md)), and — when reports are discovered by walking search folders —

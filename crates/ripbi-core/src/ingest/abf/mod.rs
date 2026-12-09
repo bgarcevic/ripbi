@@ -33,8 +33,9 @@ pub(super) fn load(
     reader: impl Read,
     path: &Path,
     skips: &mut Vec<SkipNotice>,
+    lint: bool,
 ) -> Result<TabularDatabase> {
-    load_with_temp(reader, path, skips, tempfile::tempfile)
+    load_with_temp(reader, path, skips, lint, tempfile::tempfile)
 }
 
 /// [`load`] with the scratch file supplied by the caller, so tests can
@@ -43,6 +44,7 @@ pub(super) fn load_with_temp(
     reader: impl Read,
     path: &Path,
     skips: &mut Vec<SkipNotice>,
+    lint: bool,
     temp: impl FnOnce() -> std::io::Result<File>,
 ) -> Result<TabularDatabase> {
     let mut scratch = BufWriter::new(temp()?);
@@ -52,7 +54,7 @@ pub(super) fn load_with_temp(
     scratch.seek(SeekFrom::Start(0))?;
     let contents = backup::read(&mut scratch, len)?;
     drop(scratch);
-    metadata::load(&contents.metadata, &contents.files, path, skips)
+    metadata::load(&contents.metadata, &contents.files, path, skips, lint)
 }
 
 #[cfg(test)]
@@ -64,7 +66,7 @@ mod tests {
     fn assert_released(input: Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();
         let mut skips = Vec::new();
-        let result = load_with_temp(&input[..], Path::new("t.abf"), &mut skips, || {
+        let result = load_with_temp(&input[..], Path::new("t.abf"), &mut skips, false, || {
             tempfile::tempfile_in(dir.path())
         });
         assert!(result.is_err());

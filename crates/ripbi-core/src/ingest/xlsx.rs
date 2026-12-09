@@ -102,6 +102,7 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
     let mut skips = Vec::new();
     let workbook = Workbook::read(&mut package, &mut skips)?;
     let mut report = ReportModel {
+        kind: crate::report::ReportKind::Workbook,
         name: path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned()),
@@ -175,6 +176,7 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
         }
         if !visuals.is_empty() {
             report.pages.push(Page {
+                metadata: Default::default(),
                 name: NameKey::new(&sheet.name),
                 display_name: Some(sheet.name.clone()),
                 is_hidden: sheet.hidden,
@@ -211,6 +213,7 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
 
 fn empty_visual() -> Visual {
     Visual {
+        calculations: Default::default(),
         name: NameKey::new(""),
         visual_type: String::new(),
         title: None,

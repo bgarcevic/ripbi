@@ -55,6 +55,7 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
             })
             .collect(),
         filter_flows: Vec::new(),
+        unknown_rows: Vec::new(),
     };
 
     builder.add_model_objects(db, reports);
@@ -64,7 +65,7 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
     for (report_index, report) in reports.iter().enumerate() {
         builder.add_paginated_objects(report);
         builder.add_roots(db, &index, report, report_index);
-        builder.add_code_roots(db, &index, report);
+        builder.add_code_roots(db, &index, report, report_index);
         builder.add_query_roots(db, &index, report);
         builder.add_stale_bookmark_edges(db, &index, report, report_index);
     }
@@ -88,15 +89,15 @@ struct Builder {
     /// Report bindings whose written reference resolves to nothing, or lands
     /// on a broken artifact — the `broken_visual` findings (issue #60).
     broken: Vec<BrokenBinding>,
-    /// The artifacts whose own DAX binds a field reference to nothing. Key:
-    /// the artifact. Value: its unresolved references, as written.
-    broken_artifacts: HashMap<broken::ArtifactKey, Vec<String>>,
+    /// Model and report artifacts with missing fields or invalid function arguments.
+    broken_artifacts: HashMap<broken::ArtifactKey, broken::ArtifactErrors>,
     /// The objects a `ripbi_keep` annotation keeps: roots beside the report
     /// bindings (issue #151).
     kept: Vec<KeptObject>,
     /// The direction filters travel along each relationship, between table
     /// nodes — what bridge-table detection walks.
     filter_flows: Vec<FilterFlow>,
+    unknown_rows: Vec<super::UnknownRowSource>,
 }
 
 impl Builder {
@@ -143,10 +144,12 @@ impl Builder {
         let mut artifacts: Vec<broken::BrokenArtifact> = self
             .broken_artifacts
             .into_iter()
-            .map(|(key, unresolved_references)| broken::BrokenArtifact {
+            .map(|(key, errors)| broken::BrokenArtifact {
                 id: key.id,
                 report_index: key.report_index,
-                unresolved_references,
+                unresolved_references: errors.missing,
+                invalid_arguments: errors.arguments,
+                visual_only_functions: errors.visual_only_functions,
             })
             .collect();
         artifacts.sort_by(|a, b| {
@@ -163,6 +166,9 @@ impl Builder {
             artifacts,
             self.kept,
         );
+        graph.unknown_row_sources = self.unknown_rows;
+        graph.unknown_row_sources.sort();
+        graph.unknown_row_sources.dedup();
         graph.filter_flows = self.filter_flows;
         graph
     }
@@ -458,9 +464,9 @@ impl Builder {
         for expression in db.dax_expressions() {
             self.add_expression_edges(db, index, &expression, None);
         }
-        for report in reports {
+        for (position, report) in reports.iter().enumerate() {
             for expression in report.dax_expressions() {
-                self.add_expression_edges(db, index, &expression, Some(report));
+                self.add_expression_edges(db, index, &expression, Some((position, report)));
             }
         }
     }
@@ -473,7 +479,7 @@ impl Builder {
         db: &'a TabularDatabase,
         index: &ModelIndex,
         expression: &DaxExpressionRef<'a>,
-        report: Option<&ReportModel>,
+        report: Option<(usize, &ReportModel)>,
     ) {
         let owner = expression.owner.to_object_id();
         let site = DaxSite {
@@ -483,29 +489,44 @@ impl Builder {
             },
         };
 
-        let refs = dax::references(expression.text);
-        for (position, raw) in refs.iter().enumerate() {
+        let bindings = dax::bind_expression(db, index, expression);
+        for (position, binding) in bindings.iter().enumerate() {
+            let raw = binding.raw();
+            if let dax::Binding::UnknownRow {
+                raw: RawRef::Field { name, .. },
+                candidates,
+            } = binding
+            {
+                self.unknown_rows.push(super::UnknownRowSource {
+                    owner: owner.clone(),
+                    report_index: report.map(|(i, _)| i),
+                    field: format!("[{name}]"),
+                    candidates: candidates.clone(),
+                });
+            }
             // `USERELATIONSHIP('A'[X], 'B'[Y])` is the only DAX that can
             // switch an inactive relationship on at query time — the
             // activation edge is what keeps the relationship alive. The two
             // arguments bind to their columns through the ordinary walk
             // below; the extraction emits the call and its qualified field
             // arguments adjacently.
-            if let (Some((a, b)), RawRef::Function { name, .. }) =
-                (refs.get(position + 1).zip(refs.get(position + 2)), &raw)
-                && fold_name(name) == "userelationship"
+            if let (Some((a, b)), RawRef::Function { name, .. }) = (
+                bindings.get(position + 1).zip(bindings.get(position + 2)),
+                raw,
+            ) && fold_name(name) == "userelationship"
             {
-                for target in userelationship_targets(db, a, b) {
+                for target in userelationship_targets(db, a.raw(), b.raw()) {
                     self.edge(site.owner, &target, site.provenance.clone());
                 }
             }
 
             if let (
-                Some(report),
+                Some((_, report)),
                 RawRef::Field {
                     table: None, name, ..
                 },
-            ) = (report, &raw)
+            ) = (report, raw)
+                && !matches!(binding, dax::Binding::Local { .. })
             {
                 let folded = fold_name(unescape_name(name).as_ref());
                 for measure in report
@@ -523,26 +544,23 @@ impl Builder {
                 }
             }
 
+            let provenance = if matches!(binding, dax::Binding::UnknownRow { .. }) {
+                &Provenance::PossibleRowColumn
+            } else {
+                &site.provenance
+            };
+            for target in binding.targets() {
+                self.edge(site.owner, target, provenance.clone());
+            }
             if let RawRef::Field {
                 table: Some(table),
                 name,
                 ..
-            } = &raw
+            } = raw
             {
-                // The binder's answer: the table's column, falling back to the
-                // model-global measure for a stale or wrong qualifier.
-                let binding = dax::bind(db, index, expression.home_table, raw.clone());
-                for target in binding.targets() {
-                    self.edge(site.owner, target, site.provenance.clone());
-                }
                 // Extended candidates the binder does not know, and the table
                 // fallback for a reference that matched nothing at all.
                 self.extend_qualified(db, index, &site, table, name, !binding.is_unresolved());
-            } else {
-                let binding = dax::bind(db, index, expression.home_table, raw.clone());
-                for target in binding.targets() {
-                    self.edge(site.owner, target, site.provenance.clone());
-                }
             }
         }
     }
@@ -693,6 +711,39 @@ impl Builder {
         report_index: usize,
     ) {
         let report_name = report.name.as_ref().map(NameKey::new);
+        for (pages, mobile) in [(&report.pages, false), (&report.mobile_pages, true)] {
+            for page in pages {
+                for visual in &page.visuals {
+                    for (name, expr) in &visual.calculations.expressions {
+                        let errors = dax::visual_errors(expr, &visual.calculations);
+                        if !errors.is_empty() {
+                            self.broken.push(BrokenBinding {
+                                report_index,
+                                edge: BindingEdge {
+                                    kind: BindingSite::VisualCalculation,
+                                    report: report_name.clone(),
+                                    page: Some(page.name.clone()),
+                                    visual: Some(visual.name.clone()),
+                                    bookmark: None,
+                                    mobile,
+                                    labels: site_labels(
+                                        report,
+                                        Some(&page.name),
+                                        Some(&visual.name),
+                                        mobile,
+                                    ),
+                                },
+                                target: FieldTarget::Written(crate::FieldRef {
+                                    table: None,
+                                    name: NameKey::new(name),
+                                }),
+                                reason: BrokenReason::InvalidVisualCalculation(errors.join(" ")),
+                            });
+                        }
+                    }
+                }
+            }
+        }
         for binding in report.bindings() {
             let edge = BindingEdge {
                 kind: binding_site(binding.kind),
@@ -717,10 +768,11 @@ impl Builder {
                     index,
                     report,
                     report_index,
-                    &native.expression,
+                    native,
                     &self.broken_artifacts,
                 ) {
                     self.broken.push(BrokenBinding {
+                        report_index,
                         edge: edge.clone(),
                         target,
                         reason,
@@ -730,12 +782,13 @@ impl Builder {
             }
             match &outcome.broken {
                 Some(reason) => self.broken.push(BrokenBinding {
+                    report_index,
                     edge,
                     target: binding.target.clone(),
                     reason: reason.clone(),
                 }),
                 // Direction 2: the binding resolves, but an artifact it lands
-                // on has unresolvable references of its own — the visual
+                // on has a DAX error of its own — the visual
                 // inherits the artifact's error state. The binding stays a
                 // root: resolving is what it does; *resolving to something
                 // broken* is what it says.
@@ -748,6 +801,7 @@ impl Builder {
                             report_index: artifact_report,
                         }) {
                             self.broken.push(BrokenBinding {
+                                report_index,
                                 edge: edge.clone(),
                                 target: binding.target.clone(),
                                 reason: BrokenReason::BoundArtifactBroken {
@@ -777,7 +831,13 @@ impl Builder {
     /// resolves to nothing is a UI label, never a broken binding. Breakage is
     /// claimed only inside a DAX literal anchored to the model by a reference
     /// that does resolve ([`broken::code_breakage`]).
-    fn add_code_roots(&mut self, db: &TabularDatabase, index: &ModelIndex, report: &ReportModel) {
+    fn add_code_roots(
+        &mut self,
+        db: &TabularDatabase,
+        index: &ModelIndex,
+        report: &ReportModel,
+        report_index: usize,
+    ) {
         if report.code.is_empty() {
             return;
         }
@@ -799,6 +859,7 @@ impl Builder {
         };
         for breakage in broken::code_breakage(db, index, report, &self.broken_artifacts) {
             self.broken.push(BrokenBinding {
+                report_index,
                 edge: code_edge(breakage.position),
                 target: breakage.target,
                 reason: breakage.reason,

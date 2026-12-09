@@ -1,0 +1,128 @@
+[
+  {
+    "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
+    "severity": "info",
+    "artifact": "model.bim",
+    "owner": "'Sales'[Amount]",
+    "label": "'Sales'[Amount]",
+    "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/0/columns/0",
+      "member": null
+    },
+    "suppressions": [],
+    "reclaimable": {
+      "bytes": 1350,
+      "basis": "engine"
+    }
+  },
+  {
+    "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
+    "severity": "info",
+    "artifact": "model.bim",
+    "owner": "'Sales'[Draft]",
+    "label": "'Sales'[Draft]",
+    "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/0/measures/2",
+      "member": null
+    },
+    "suppressions": []
+  },
+  {
+    "rule_id": "RIPBI_MODEL_INTERNAL_ORPHAN",
+    "severity": "info",
+    "artifact": "model.bim",
+    "owner": "table 'Series'",
+    "label": "table 'Series'",
+    "message": "External reports, Excel or XMLA clients may still use this object. Run ripbi scan with --report <path> before considering removal.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/2",
+      "member": null
+    },
+    "suppressions": []
+  },
+  {
+    "rule_id": "RIPBI_UNUSED_DAX_VARIABLE",
+    "severity": "warning",
+    "artifact": "model.bim",
+    "owner": "'Sales'[Computed]",
+    "label": "'Sales'[Computed] · VAR unusedColumn",
+    "message": "Remove the unused VAR declaration or reference it in the expression.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/0/columns/4",
+      "member": null
+    },
+    "suppressions": []
+  },
+  {
+    "rule_id": "RIPBI_UNUSED_DAX_VARIABLE",
+    "severity": "warning",
+    "artifact": "model.bim",
+    "owner": "'Sales'[Draft]",
+    "label": "'Sales'[Draft] · VAR ignored",
+    "message": "Remove the unused VAR declaration or reference it in the expression.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/0/measures/2",
+      "member": null
+    },
+    "suppressions": [
+      "object pattern 'sales'[draft*]"
+    ]
+  },
+  {
+    "rule_id": "RIPBI_UNUSED_DAX_VARIABLE",
+    "severity": "warning",
+    "artifact": "model.bim",
+    "owner": "'Sales'[Total]",
+    "label": "'Sales'[Total] · VAR outerValue",
+    "message": "Remove the unused VAR declaration or reference it in the expression.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/0/measures/1",
+      "member": null
+    },
+    "suppressions": []
+  },
+  {
+    "rule_id": "RIPBI_UNUSED_DAX_VARIABLE",
+    "severity": "warning",
+    "artifact": "model.bim",
+    "owner": "calculation item 'Time'[Current]",
+    "label": "calculation item 'Time'[Current] · VAR unusedItem",
+    "message": "Remove the unused VAR declaration or reference it in the expression.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/3/calculationGroup/calculationItems/0",
+      "member": null
+    },
+    "suppressions": []
+  },
+  {
+    "rule_id": "RIPBI_UNUSED_DAX_VARIABLE",
+    "severity": "warning",
+    "artifact": "model.bim",
+    "owner": "table 'Series'",
+    "label": "table 'Series' · VAR unusedTable",
+    "message": "Remove the unused VAR declaration or reference it in the expression.",
+    "location": {
+      "path": "model.bim",
+      "line": null,
+      "pointer": "/model/tables/2",
+      "member": null
+    },
+    "suppressions": []
+  }
+]

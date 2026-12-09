@@ -548,3 +548,21 @@ fn filter_paths_read_abf_cardinality_and_direction_codes() {
         "'Sales'[ProductKey] (*) → 'Product'[Key] (*) · both · active"
     );
 }
+
+#[test]
+fn calendar_groups_distinguish_primary_associated_and_time_related_columns() {
+    let sqlite = metadata_db(
+        r#"
+        CREATE TABLE Calendar (ID INTEGER, TableID INTEGER, Name TEXT);
+        CREATE TABLE CalendarColumnGroup (ID INTEGER, CalendarID INTEGER, TimeUnit INTEGER);
+        CREATE TABLE CalendarColumnReference (ID INTEGER, CalendarColumnGroupID INTEGER, ColumnID INTEGER, IsPrimaryColumn INTEGER);
+        INSERT INTO Calendar VALUES (800,10,'Work Calendar');
+        INSERT INTO CalendarColumnGroup VALUES (801,800,12),(802,800,1),(803,800,0);
+        INSERT INTO CalendarColumnReference VALUES (901,801,11,1),(902,802,12,0),(903,803,13,0);
+    "#,
+    );
+    let parsed = ingest("fixture.abf", &decoded_backup(&sqlite, &Backup::default())).unwrap();
+    let calendar = &parsed.value.tables[0].calendars[0];
+    assert_eq!(calendar.primary_time_units, ["weekOfYear"]);
+    assert_eq!(calendar.columns, ["Amount", "ProductKey", "Double"]);
+}

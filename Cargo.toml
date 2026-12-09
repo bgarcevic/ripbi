@@ -33,7 +33,7 @@ sha2 = "0.11"
 semver = "1"
 tar = "0.4"
 flate2 = "1"
-jsonschema = { version = "0.63", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
 base64 = "0.23"
 # `fetch` pickers: type to filter, arrows to move. No editor/password prompts.
 dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select"] }

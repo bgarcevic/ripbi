@@ -235,10 +235,9 @@ filters` header, a report without a phone layout prints no `Mobile pages`.
 
 ## What "unresolved" means (and does not)
 
-An unresolved binding is strictly a *written reference that names nothing in the model*
-— the same verdict, vocabulary, and under-claim rules as `scan`'s broken visual
-bindings (issue #60): `table_not_found`, `field_not_found`, `measure_not_found`,
-`hierarchy_not_found`, `level_not_found`, or `bound_artifact_broken` (the binding
+The report uses the same broken binding reasons as `scan` (issue #60), including `table_not_found`, `field_not_found`, `measure_not_found`,
+`hierarchy_not_found`, `level_not_found`, `invalid_visual_calculation`,
+`invalid_native_measure`, and `bound_artifact_broken` (the binding
 resolves, but to an artifact whose own expressions no longer resolve). The `--broken`
 flag is scan's selector for exactly this set. It is not a runtime refresh failure;
 Power BI's own "broken visual" count can differ. When the model ingest recorded

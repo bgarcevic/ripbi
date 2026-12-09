@@ -102,6 +102,8 @@ impl Source<'_> {
     }
 }
 
+mod lint_facts;
+
 /// Aggregation function names by PBIR `Function` code
 /// (`semanticQuery` `QueryAggregateFunction`). An unknown code keeps the inner
 /// reference with `function: None` — the code is diagnostics only.
@@ -160,6 +162,8 @@ pub(super) fn load_report_from_source(
     let report = read_json(&report_path, source)?;
 
     let mut model = ReportModel {
+        kind: crate::report::ReportKind::Pbir,
+        public_custom_visuals: lint_facts::custom_visuals(&report),
         name,
         dataset: dataset_reference_from_source(
             definition.parent().unwrap_or(definition),
@@ -178,9 +182,10 @@ pub(super) fn load_report_from_source(
         model.filters = filter_config(report.get("filterConfig"), &mut ctx, "/filterConfig");
     }
     model.stub = is_stub(&report);
-    model.measures = report_extensions(definition, skips, source);
-    model.pages = pages(definition, skips, source)?;
-    let live = live_sections(definition, &model.pages, skips, source);
+    report_extensions(definition, skips, source, &mut model);
+    (model.pages, model.incomplete_pages) = pages(definition, skips, source)?;
+    let (live, missing_pages) = live_sections(definition, &model.pages, skips, source);
+    model.incomplete_pages |= missing_pages;
     model.bookmarks = bookmarks(definition, &live, skips, source)?;
     Ok(model)
 }
@@ -214,7 +219,7 @@ pub(super) fn load_mobile_pages(
     definition: &Path,
     skips: &mut Vec<SkipNotice>,
 ) -> Result<Vec<Page>> {
-    pages(definition, skips, &Source::Filesystem)
+    pages(definition, skips, &Source::Filesystem).map(|(pages, _)| pages)
 }
 
 pub(super) fn load_mobile_pages_from_source(
@@ -222,7 +227,7 @@ pub(super) fn load_mobile_pages_from_source(
     skips: &mut Vec<SkipNotice>,
     source: &Source<'_>,
 ) -> Result<Vec<Page>> {
-    pages(definition, skips, source)
+    pages(definition, skips, source).map(|(pages, _)| pages)
 }
 
 /// Parses `reportExtensions.json`: report-level measures, grouped by extension
@@ -231,18 +236,32 @@ fn report_extensions(
     definition: &Path,
     skips: &mut Vec<SkipNotice>,
     source: &Source<'_>,
-) -> Vec<ReportMeasure> {
+    model: &mut ReportModel,
+) {
     let path = definition.join("reportExtensions.json");
     let Some(value) = read_optional(&path, skips, source) else {
-        return Vec::new();
+        return;
     };
     let mut ctx = Ctx { path: &path, skips };
-    let mut measures = Vec::new();
     let Some(entities) = value.get("entities").and_then(Value::as_array) else {
-        return measures;
+        if !value.is_object() || value.get("entities").is_some() {
+            ctx.notice(
+                "/entities",
+                SkipKind::MalformedValue,
+                "expected an array of report extension entities",
+            );
+        }
+        return;
     };
     for (entity_index, entity) in entities.iter().enumerate() {
         let Some(list) = entity.get("measures").and_then(Value::as_array) else {
+            if !entity.is_object() || entity.get("measures").is_some() {
+                ctx.notice(
+                    format!("/entities/{entity_index}/measures"),
+                    SkipKind::MalformedValue,
+                    "expected an array of report measures",
+                );
+            }
             continue;
         };
         for (measure_index, measure) in list.iter().enumerate() {
@@ -259,8 +278,12 @@ fn report_extensions(
                 );
                 continue;
             };
-            measures.push(ReportMeasure {
-                name: NameKey::new(measure_name),
+            let name = NameKey::new(measure_name);
+            model
+                .measure_positions
+                .insert(name.clone(), (entity_index, measure_index));
+            model.measures.push(ReportMeasure {
+                name,
                 expression: expression.to_string(),
                 format_string: measure
                     .get("formatString")
@@ -269,7 +292,6 @@ fn report_extensions(
             });
         }
     }
-    measures
 }
 
 /// Parses `definition.pbir` (beside `definition/`): which semantic model the
@@ -336,20 +358,23 @@ fn dataset_reference_from_source(
     }
 }
 
-/// Parses every page folder under `pages/`, in folder-name order.
-fn pages(definition: &Path, skips: &mut Vec<SkipNotice>, source: &Source<'_>) -> Result<Vec<Page>> {
-    let mut folders = child_folders(&definition.join("pages"), source)?
-        .into_iter()
-        .filter(|folder| source.is_file(&folder.join("page.json")))
-        .collect::<Vec<_>>();
+/// Parses page folders in name order and records whether any failed to load.
+fn pages(
+    definition: &Path,
+    skips: &mut Vec<SkipNotice>,
+    source: &Source<'_>,
+) -> Result<(Vec<Page>, bool)> {
+    let mut folders = child_folders(&definition.join("pages"), source)?;
     folders.sort_by_key(|folder| folder.file_name().unwrap_or_default().to_os_string());
 
     let mut out = Vec::new();
+    let mut incomplete = false;
     for folder in folders {
         let page_path = folder.join("page.json");
         let value = match read_json(&page_path, source) {
             Ok(value) => value,
             Err(error) => {
+                incomplete = true;
                 skips.push(SkipNotice {
                     path: page_path.clone(),
                     location: None,
@@ -364,10 +389,10 @@ fn pages(definition: &Path, skips: &mut Vec<SkipNotice>, source: &Source<'_>) ->
             skips,
         };
         let mut page = page(&value, folder_name(&folder), &mut ctx);
-        page.visuals = visuals(&folder, ctx.skips, source)?;
+        page.visuals = visuals(&folder, &mut page.metadata, ctx.skips, source)?;
         out.push(page);
     }
-    Ok(out)
+    Ok((out, incomplete))
 }
 
 /// The folded object names of every page the report defines — the authority a
@@ -387,7 +412,7 @@ fn live_sections(
     pages: &[Page],
     skips: &mut Vec<SkipNotice>,
     source: &Source<'_>,
-) -> HashSet<String> {
+) -> (HashSet<String>, bool) {
     let pages_path = definition.join("pages").join("pages.json");
     let mut page_order = Vec::new();
     // Disagreement is only reportable against a `pageOrder` that was actually
@@ -437,7 +462,7 @@ fn reconcile_pages(
     folder_pages: &[String],
     order_known: bool,
     ctx: &mut Ctx,
-) -> HashSet<String> {
+) -> (HashSet<String>, bool) {
     let order_set: HashSet<String> = page_order.iter().map(|name| fold_name(name)).collect();
     let folder_set: HashSet<String> = folder_pages.iter().map(|name| fold_name(name)).collect();
 
@@ -464,10 +489,10 @@ fn reconcile_pages(
         }
     }
 
-    order_set
-        .union(&folder_set)
-        .cloned()
-        .collect::<HashSet<String>>()
+    // A folder absent from the ordering still supplies a readable page. An
+    // ordered page with no folder, or duplicate page IDs, leaves gaps.
+    let incomplete = !order_set.is_subset(&folder_set) || folder_set.len() != folder_pages.len();
+    (order_set.union(&folder_set).cloned().collect(), incomplete)
 }
 
 /// Parses one `page.json`.
@@ -476,10 +501,16 @@ fn page(value: &Value, folder: &str, ctx: &mut Ctx) -> Page {
     let Some(name) = value.get("name").and_then(Value::as_str) else {
         ctx.notice(
             "/name",
-            SkipKind::MalformedValue,
+            SkipKind::UnavailableProperty,
             "page.json carries no page name; using the folder name",
         );
         return Page {
+            metadata: crate::report::PageMetadata {
+                unknown_name: true,
+                unknown_role: true,
+                unknown_visibility: true,
+                ..Default::default()
+            },
             name: NameKey::new(folder),
             display_name: None,
             is_hidden: false,
@@ -488,18 +519,73 @@ fn page(value: &Value, folder: &str, ctx: &mut Ctx) -> Page {
             visuals: Vec::new(),
         };
     };
+    let mut metadata = crate::report::PageMetadata {
+        height: value.get("height").and_then(Value::as_u64),
+        alternate_folder: (folder != name).then(|| folder.to_owned()),
+        ..Default::default()
+    };
+    let is_hidden = match value.get("visibility").map(Value::as_str) {
+        None | Some(Some("AlwaysVisible")) => false,
+        Some(Some("HiddenInViewMode")) => true,
+        Some(_) => {
+            ctx.notice(
+                "/visibility",
+                SkipKind::UnavailableProperty,
+                "unrecognized page visibility",
+            );
+            metadata.unknown_visibility = true;
+            false
+        }
+    };
+    let binding = value
+        .get("pageBinding")
+        .map(|binding| page_binding(binding, ctx, "/pageBinding"));
+    let written_role = value.pointer("/pageBinding/type");
+    let binding_role_valid = value.get("pageBinding").is_none_or(Value::is_object)
+        && written_role
+            .is_none_or(|v| matches!(v.as_str(), Some("Default" | "Drillthrough" | "Tooltip")));
+    let top_level = match value.get("type").map(Value::as_str) {
+        None => Some(PageBindingKind::Default),
+        Some(Some("Drillthrough")) => Some(PageBindingKind::Drillthrough),
+        Some(Some("Tooltip")) => Some(PageBindingKind::Tooltip),
+        _ => None,
+    };
+    if !binding_role_valid {
+        ctx.notice(
+            "/pageBinding",
+            SkipKind::UnavailableProperty,
+            "unrecognized page binding role",
+        );
+    }
+    if top_level.is_none() {
+        ctx.notice(
+            "/type",
+            SkipKind::UnavailableProperty,
+            "unrecognized page type",
+        );
+    }
+    if binding
+        .as_ref()
+        .is_none_or(|b| b.kind == PageBindingKind::Default)
+    {
+        match top_level {
+            Some(kind @ (PageBindingKind::Drillthrough | PageBindingKind::Tooltip)) => {
+                metadata.top_level_role = Some(kind);
+            }
+            _ => metadata.unknown_role = !binding_role_valid || top_level.is_none(),
+        }
+    }
     Page {
+        metadata,
         name: NameKey::new(name),
         display_name: value
             .get("displayName")
             .and_then(Value::as_str)
             .map(str::to_string),
         // Hidden pages still bind — the flag is display-only, never liveness.
-        is_hidden: value.get("visibility").and_then(Value::as_str) == Some("HiddenInViewMode"),
+        is_hidden,
         filters: filter_config(value.get("filterConfig"), ctx, "/filterConfig"),
-        binding: value
-            .get("pageBinding")
-            .map(|binding| page_binding(binding, ctx, "/pageBinding")),
+        binding,
         visuals: Vec::new(),
     }
 }
@@ -541,11 +627,13 @@ fn page_binding(value: &Value, ctx: &mut Ctx, location: &str) -> PageBinding {
 
 /// Parses every visual folder of a page, in folder-name order. Group
 /// containers (`visualGroup`, which carry no query) are skipped.
-fn visuals(folder: &Path, skips: &mut Vec<SkipNotice>, source: &Source<'_>) -> Result<Vec<Visual>> {
-    let mut folders = child_folders(&folder.join("visuals"), source)?
-        .into_iter()
-        .filter(|folder| source.is_file(&folder.join("visual.json")))
-        .collect::<Vec<_>>();
+fn visuals(
+    folder: &Path,
+    metadata: &mut crate::report::PageMetadata,
+    skips: &mut Vec<SkipNotice>,
+    source: &Source<'_>,
+) -> Result<Vec<Visual>> {
+    let mut folders = child_folders(&folder.join("visuals"), source)?;
     folders.sort_by_key(|folder| folder.file_name().unwrap_or_default().to_os_string());
 
     let mut out = Vec::new();
@@ -554,6 +642,7 @@ fn visuals(folder: &Path, skips: &mut Vec<SkipNotice>, source: &Source<'_>) -> R
         let value = match read_json(&visual_path, source) {
             Ok(value) => value,
             Err(error) => {
+                metadata.incomplete_visuals = true;
                 skips.push(SkipNotice {
                     path: visual_path.clone(),
                     location: None,
@@ -567,8 +656,19 @@ fn visuals(folder: &Path, skips: &mut Vec<SkipNotice>, source: &Source<'_>) -> R
             path: &visual_path,
             skips,
         };
-        if let Some(visual) = visual(&value, folder_name(&visual_folder), &mut ctx) {
+        let folder_name = folder_name(&visual_folder);
+        if let Some(visual) = visual(&value, folder_name, &mut ctx) {
+            let facts = lint_facts::visual_facts(&value, &visual, folder_name);
+            if metadata
+                .visual_facts
+                .insert(visual.name.clone(), facts)
+                .is_some()
+            {
+                metadata.incomplete_visuals = true;
+            }
             out.push(visual);
+        } else if value.get("visualGroup").is_none() {
+            metadata.incomplete_visuals = true;
         }
     }
     Ok(out)
@@ -611,8 +711,10 @@ fn visual(value: &Value, folder: &str, ctx: &mut Ctx) -> Option<Visual> {
         ctx,
         "/visual/visualContainerObjects",
     );
+    let calculations = visual_calculations(query, visual_type);
     let mut wells = wells(
         query.and_then(|query| query.get("queryState")),
+        &calculations,
         ctx,
         "/visual/query/queryState",
     );
@@ -628,6 +730,7 @@ fn visual(value: &Value, folder: &str, ctx: &mut Ctx) -> Option<Visual> {
         name: NameKey::new(value.get("name").and_then(Value::as_str).unwrap_or(folder)),
         visual_type: visual_type.to_string(),
         title: visual_title(inner.get("visualContainerObjects")),
+        calculations,
         wells,
         filters,
         sorts: query
@@ -1506,11 +1609,96 @@ fn collect_fields(
 
 // --- Visual binding sites ----------------------------------------------------
 
+/// Read local names from projections, before computed fields are flattened
+/// into model dependency edges. A renamed or hidden projection still exists.
+fn visual_calculations(
+    query: Option<&Value>,
+    visual_type: &str,
+) -> crate::report::VisualCalculations {
+    use crate::report::{VisualCalculations, VisualFieldRole};
+    let mut shape = VisualCalculations::default();
+    let Some(query) = query else { return shape };
+    let Some(state) = query.get("queryState").and_then(Value::as_object) else {
+        return shape;
+    };
+    for role in state.values() {
+        for p in role
+            .get("projections")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(calc) = p.pointer("/field/NativeVisualCalculation")
+                && calc
+                    .get("Language")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.eq_ignore_ascii_case("dax"))
+                && let Some(expr) = calc.get("Expression").and_then(Value::as_str)
+            {
+                let name = calc
+                    .get("Name")
+                    .and_then(Value::as_str)
+                    .or_else(|| p.get("nativeQueryRef").and_then(Value::as_str))
+                    .unwrap_or("Visual calculation");
+                shape.expressions.push((name.to_owned(), expr.to_owned()));
+            }
+        }
+    }
+    if shape.expressions.is_empty() {
+        return shape;
+    }
+    // A matrix's Rows and Columns are dimensions. Other visual types and
+    // field parameters may supply extra levels or names at runtime.
+    let matrix = visual_type.eq_ignore_ascii_case("pivotTable");
+    shape.complete = matrix && query.get("queryFieldParametersByRole").is_none();
+    for (role, data) in state {
+        if data.get("fieldParameters").is_some() {
+            shape.complete = false;
+        }
+        let Some(projections) = data.get("projections").and_then(Value::as_array) else {
+            shape.complete = false;
+            continue;
+        };
+        for p in projections {
+            let field_role = match (matrix, role.as_str()) {
+                (true, "Rows" | "Columns") => VisualFieldRole::Grouping,
+                (true, "Values") => VisualFieldRole::Value,
+                _ => VisualFieldRole::Unknown,
+            };
+            let names = [
+                p.get("displayName"),
+                p.get("nativeQueryRef"),
+                p.pointer("/field/NativeVisualCalculation/Name"),
+            ];
+            if names.iter().all(|n| n.and_then(Value::as_str).is_none()) {
+                shape.complete = false;
+            }
+            for name in names.into_iter().flatten().filter_map(Value::as_str) {
+                shape
+                    .fields
+                    .entry(NameKey::new(name))
+                    .and_modify(|current| {
+                        if *current != field_role {
+                            *current = VisualFieldRole::Unknown;
+                        }
+                    })
+                    .or_insert(field_role);
+            }
+        }
+    }
+    shape
+}
+
 /// Parses a visual query's `queryState`: role name → projections, plus the
 /// report-local field parameters behind which the role's fields can swap.
 /// Roles follow the JSON library's map order (alphabetical); projections keep
 /// their file order.
-fn wells(query_state: Option<&Value>, ctx: &mut Ctx, location: &str) -> Vec<FieldWell> {
+fn wells(
+    query_state: Option<&Value>,
+    calculations: &crate::report::VisualCalculations,
+    ctx: &mut Ctx,
+    location: &str,
+) -> Vec<FieldWell> {
     let Some(state) = query_state.and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -1546,6 +1734,18 @@ fn wells(query_state: Option<&Value>, ctx: &mut Ctx, location: &str) -> Vec<Fiel
                                 {
                                     for raw in dax::references(expression) {
                                         if let dax::RawRef::Field { table, name, .. } = raw {
+                                            // A projected alias belongs to the visual. Its own
+                                            // field well supplies the model dependency.
+                                            if table.is_none()
+                                                && (calculations.complete
+                                                    || calculations.fields.contains_key(
+                                                        &NameKey::new(
+                                                            dax::unescape_name(name).as_ref(),
+                                                        ),
+                                                    ))
+                                            {
+                                                continue;
+                                            }
                                             found.push(FieldTarget::Written(FieldRef {
                                                 table: table.map(NameKey::new),
                                                 name: NameKey::new(name),
@@ -1582,7 +1782,12 @@ fn wells(query_state: Option<&Value>, ctx: &mut Ctx, location: &str) -> Vec<Fiel
                                         unique.push(target);
                                     }
                                 }
-                                if unique.is_empty() {
+                                if unique.is_empty()
+                                    && field
+                                        .pointer("/NativeVisualCalculation/Expression")
+                                        .and_then(Value::as_str)
+                                        .is_none()
+                                {
                                     ctx.notice(
                                         field_location.clone(),
                                         SkipKind::MalformedValue,
@@ -1969,13 +2174,13 @@ const PAGE_KEYS: Keys = Keys {
         "displayName",
         "filterConfig",
         "pageBinding",
+        "type",
         "visibility",
     ],
     ignored: &[
         "displayOption",
         "height",
         "objects",
-        "type",
         "visualInteractions",
         "width",
     ],
@@ -2794,7 +2999,12 @@ mod tests {
                 path: Path::new("test/visual.json"),
                 skips: &mut skips,
             };
-            let out = wells(Some(&value), &mut ctx, "/visual/query/queryState");
+            let out = wells(
+                Some(&value),
+                &Default::default(),
+                &mut ctx,
+                "/visual/query/queryState",
+            );
             (out, skips)
         }
 
@@ -3245,7 +3455,7 @@ mod tests {
                     path: Path::new("test/pages.json"),
                     skips: &mut skips,
                 };
-                reconcile_pages(&order, &folders, order_known, &mut ctx)
+                reconcile_pages(&order, &folders, order_known, &mut ctx).0
             };
             (set, skips)
         }

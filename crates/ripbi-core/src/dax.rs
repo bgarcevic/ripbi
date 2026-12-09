@@ -37,6 +37,10 @@
 pub mod duplicates;
 pub mod lexer;
 pub mod refs;
+mod scope;
+pub use scope::{ArgumentKind, ExpectedArgument, InvalidColumnArgument, bind_expression};
+pub(crate) use scope::{analyze, visual_errors, visual_only};
+pub(crate) mod variables;
 
 pub use duplicates::{DuplicateGroup, DuplicateMember, duplicate_measures, fingerprint};
 pub use lexer::{Token, TokenKind, tokenize};
@@ -60,6 +64,18 @@ pub enum Binding<'a> {
         /// The objects the reference keeps alive.
         targets: Vec<ObjectId>,
     },
+    /// A computed row field whose declaration already records its inputs.
+    Local {
+        /// The reference as authored.
+        raw: RawRef<'a>,
+    },
+    /// The source of an iterator row could not be determined statically.
+    UnknownRow {
+        /// The unqualified reference in the iterator.
+        raw: RawRef<'a>,
+        /// Possible targets, retained conservatively for reachability.
+        candidates: Vec<ObjectId>,
+    },
     /// The reference matched nothing — a stale expression, a typo, a renamed
     /// object, or a built-in function. Never an error: the graph layer decides
     /// what an unresolvable reference means (typically: ignore).
@@ -69,13 +85,25 @@ pub enum Binding<'a> {
     },
 }
 
-impl Binding<'_> {
+impl<'a> Binding<'a> {
+    /// The reference as written, including its source span.
+    #[must_use]
+    pub fn raw(&self) -> &RawRef<'a> {
+        match self {
+            Self::Bound { raw, .. }
+            | Self::Unresolved { raw }
+            | Self::Local { raw }
+            | Self::UnknownRow { raw, .. } => raw,
+        }
+    }
+
     /// The bound objects, empty for an unresolved reference.
     #[must_use]
     pub fn targets(&self) -> &[ObjectId] {
         match self {
             Binding::Bound { targets, .. } => targets,
-            Binding::Unresolved { .. } => &[],
+            Binding::Local { .. } | Binding::Unresolved { .. } => &[],
+            Binding::UnknownRow { candidates, .. } => candidates,
         }
     }
 
@@ -89,8 +117,8 @@ impl Binding<'_> {
 /// Resolves one extracted reference against the model.
 ///
 /// `home_table` is the row-context table of the expression the reference was
-/// found in — [`DaxExpressionRef::home_table`](crate::DaxExpressionRef) carries
-/// it. Resolution rules live in [`ModelIndex`]; this wrapper only turns its
+/// found in. For an authored expression, use [`bind_expression`] to derive it.
+/// Resolution rules live in [`ModelIndex`]; this wrapper only turns its
 /// answers into graph-ready data:
 ///
 /// - qualified `'Table'[Name]` → the table's column, falling back to the
@@ -178,7 +206,11 @@ pub fn bind<'a>(
         }
         RawRef::Table { name, .. } => {
             let name = unescape_name(name);
-            if let Some(table) = index.resolve_table(&name).and_then(|h| db.table(h)) {
+            if let Some(table) = index
+                .resolve_table(&name)
+                .or_else(|| index.calendar_table(&name))
+                .and_then(|h| db.table(h))
+            {
                 targets.push(ObjectId::Table {
                     table: NameKey::new(table.name.as_str()),
                 });
@@ -217,9 +249,13 @@ pub fn bind<'a>(
 /// ```
 #[must_use]
 pub fn structural_error(source: &str) -> Option<&'static str> {
+    tokens_structural_error(&tokenize(source))
+}
+
+fn tokens_structural_error(tokens: &[Token<'_>]) -> Option<&'static str> {
     let mut open: Vec<TokenKind> = Vec::new();
     let mut empty = true;
-    for token in tokenize(source) {
+    for token in tokens {
         let text = token.text;
         match token.kind {
             TokenKind::Eof => break,

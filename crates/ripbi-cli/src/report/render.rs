@@ -359,7 +359,10 @@ fn human_site(site: &str) -> String {
 
 /// The unresolved reason as a person reads it.
 fn reason_phrase(unresolved: &UnresolvedNode) -> String {
-    unresolved.reason.replace('_', " ")
+    unresolved
+        .detail
+        .clone()
+        .unwrap_or_else(|| unresolved.reason.replace('_', " "))
 }
 
 /// `n` followed by the singular or plural noun.
@@ -736,6 +739,7 @@ mod tests {
                             target: "'Sales'[Gone]".to_string(),
                             reason: "field_not_found",
                             artifact: None,
+                            detail: None,
                             binding_site: "field_well:Values".to_string(),
                         }],
                     }],
@@ -791,12 +795,14 @@ mod tests {
             target: "'Product'[Category]".to_string(),
             reason: "table_not_found",
             artifact: None,
+            detail: None,
             binding_site: "filter".to_string(),
         });
         report.pages[0].unresolved.push(UnresolvedNode {
             target: "'Date'[Calendar Year]".to_string(),
             reason: "table_not_found",
             artifact: None,
+            detail: None,
             binding_site: "filter".to_string(),
         });
 

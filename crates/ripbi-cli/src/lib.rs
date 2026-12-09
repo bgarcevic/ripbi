@@ -11,6 +11,7 @@ pub mod deps;
 pub mod entry;
 pub mod fetch;
 pub mod filter_paths;
+pub mod lint;
 pub mod notify;
 pub mod picker;
 pub mod progress;
