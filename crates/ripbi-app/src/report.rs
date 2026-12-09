@@ -132,13 +132,11 @@ pub fn run(
                 .as_deref()
                 .or_else(|| config.as_ref().and_then(|config| config.target.as_deref()));
             let mut items = Vec::new();
-            match explicit {
-                Some(path) => items.extend(discover::report_items_without_model(path)?),
-                None => {
-                    for extra in &extras {
-                        items.extend(discover::report_items_without_model(extra)?);
-                    }
-                }
+            for path in explicit
+                .into_iter()
+                .chain(extras.iter().map(PathBuf::as_path))
+            {
+                items.extend(discover::report_items_without_model(path)?);
             }
             let report_paths = dedupe(items);
             if report_paths.is_empty() {
