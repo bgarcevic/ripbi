@@ -157,7 +157,7 @@ pub struct ModelIndex {
     /// Folded table name → that table's names.
     tables: HashMap<String, TableEntry>,
     /// Model calendar name to its owning table.
-    calendars: HashMap<String, TableHandle>,
+    calendars: HashMap<String, (TableHandle, super::WeeklyGrain)>,
     /// Folded measure name → measure handle. Global: measure names are unique
     /// across the whole model, not just within their home table.
     measures: HashMap<String, MeasureHandle>,
@@ -185,7 +185,7 @@ impl ModelIndex {
             for calendar in &table.calendars {
                 calendars
                     .entry(fold_name(&calendar.name))
-                    .or_insert(TableHandle(table_idx));
+                    .or_insert_with(|| (TableHandle(table_idx), calendar.weekly_grain()));
             }
             // `or_insert_with` — not `insert` — is what makes the first occurrence win.
             let entry = tables
@@ -256,7 +256,15 @@ impl ModelIndex {
 
     /// The table owning a named calendar, independently of table names.
     pub fn calendar_table(&self, name: &str) -> Option<TableHandle> {
-        self.calendars.get(&fold_name(name)).copied()
+        self.calendars
+            .get(&fold_name(name))
+            .map(|(table, _)| *table)
+    }
+
+    pub(crate) fn weekly_grain(&self, name: &str) -> Option<super::WeeklyGrain> {
+        self.calendars
+            .get(&fold_name(name))
+            .map(|(_, grain)| *grain)
     }
 
     /// Resolves a qualified reference, `Table[Name]`.

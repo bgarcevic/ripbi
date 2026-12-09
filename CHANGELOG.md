@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Broken references now checks 14 visual-only DAX functions against their
   evaluation context. Matrix diagnostics identify the visual calculation and its
   invalid projected column or grouping level. Eight weekly time-intelligence
-  functions and three `WEEK` overloads check for a declared model calendar.
+  functions and three `WEEK` overloads check that the named calendar identifies
+  a week. Boundary and balance functions also require a day category, and
+  `DATESINPERIOD` with `WEEK` requires the Date category itself.
 - Desktop **Broken references** shows the report and location of each broken
   binding. Broken DAX definitions show their source file, declaration line when
   available, and any affected visuals found by the scan.

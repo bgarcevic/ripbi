@@ -1,7 +1,7 @@
 //! Argument positions in built-in DAX overloads that require a column.
 //! Some similar-looking functions (including MAXA and MEDIAN) accept a measure.
 use super::{Binding, Call, K, ModelIndex, Range, RawRef, RowContexts, Token};
-use crate::{ObjectId, identity::fold_name};
+use crate::{ObjectId, identity::fold_name, model::WeeklyGrain};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -11,6 +11,8 @@ use std::fmt;
 pub enum ArgumentKind {
     /// A named model or report measure.
     Measure,
+    /// A named calendar whose primary category assignments are insufficient.
+    Calendar,
     /// Another expression, such as a literal, VAR, or scalar calculation.
     Expression,
 }
@@ -25,6 +27,12 @@ pub enum ExpectedArgument {
     ColumnOrTable,
     /// A named TOM calendar.
     Calendar,
+    /// A calendar with primary categories that uniquely identify a week.
+    CalendarWithWeek,
+    /// A week calendar with a day-level category.
+    CalendarWithDay,
+    /// A week calendar with the Date category itself assigned.
+    CalendarWithDate,
 }
 
 impl ExpectedArgument {
@@ -60,6 +68,12 @@ impl fmt::Display for InvalidColumnArgument {
                 ExpectedArgument::Column => "a column reference",
                 ExpectedArgument::ColumnOrTable => "a column or table",
                 ExpectedArgument::Calendar => "a named calendar",
+                ExpectedArgument::CalendarWithWeek =>
+                    "a calendar that identifies a unique week (for example, Week or Year plus Week of Year)",
+                ExpectedArgument::CalendarWithDay =>
+                    "a week calendar with a primary day category (for example, Date or Day of Week)",
+                ExpectedArgument::CalendarWithDate =>
+                    "a week calendar with a primary column assigned to Date",
             }
         )?;
         if self.actual == ArgumentKind::Measure {
@@ -251,27 +265,14 @@ impl RowContexts<'_, '_> {
                     continue;
                 };
                 let actual = self.non_column(direct.clone(), index, &fields, report_measures);
-                let actual = if expected == ExpectedArgument::Calendar {
-                    if let [t] = &self.tokens[direct.clone()]
-                        && matches!(t.kind, K::QuotedTable | K::Identifier)
-                    {
-                        let name = super::unescape_name(if t.kind == K::QuotedTable {
-                            super::refs::quoted_inner(t.text)
-                        } else {
-                            t.text
-                        });
-                        if !self.vars.contains_key(&direct.start)
-                            && (index.calendar_table(&name).is_some()
-                                || (udf
-                                    && t.kind == K::Identifier
-                                    && index.resolve_table(&name).is_none()))
-                        {
-                            continue;
-                        }
-                    }
-                    actual.unwrap_or(ArgumentKind::Expression)
+                let (expected, actual) = if expected == ExpectedArgument::Calendar {
+                    let Some(mismatch) = self.calendar_mismatch(call, direct, index, udf, actual)
+                    else {
+                        continue;
+                    };
+                    mismatch
                 } else if let Some(actual) = actual {
-                    actual
+                    (expected, actual)
                 } else {
                     continue;
                 };
@@ -293,6 +294,47 @@ impl RowContexts<'_, '_> {
             }
         }
         errors
+    }
+
+    fn calendar_mismatch(
+        &self,
+        call: &Call,
+        direct: Range<usize>,
+        index: &ModelIndex,
+        udf: bool,
+        actual: Option<ArgumentKind>,
+    ) -> Option<(ExpectedArgument, ArgumentKind)> {
+        if let [t] = &self.tokens[direct.clone()]
+            && matches!(t.kind, K::QuotedTable | K::Identifier)
+            && !self.vars.contains_key(&direct.start)
+        {
+            let name = super::unescape_name(if t.kind == K::QuotedTable {
+                super::refs::quoted_inner(t.text)
+            } else {
+                t.text
+            });
+            if let Some(grain) = index.weekly_grain(&name) {
+                let missing = match (grain, call.name.as_str()) {
+                    (WeeklyGrain::NoWeek, _) => ExpectedArgument::CalendarWithWeek,
+                    (WeeklyGrain::Week | WeeklyGrain::UniqueDay, "DATESINPERIOD") => {
+                        ExpectedArgument::CalendarWithDate
+                    }
+                    (
+                        WeeklyGrain::Week,
+                        "STARTOFWEEK" | "ENDOFWEEK" | "OPENINGBALANCEWEEK" | "CLOSINGBALANCEWEEK",
+                    ) => ExpectedArgument::CalendarWithDay,
+                    _ => return None,
+                };
+                return Some((missing, ArgumentKind::Calendar));
+            }
+            if udf && t.kind == K::Identifier && index.resolve_table(&name).is_none() {
+                return None;
+            }
+        }
+        Some((
+            ExpectedArgument::Calendar,
+            actual.unwrap_or(ArgumentKind::Expression),
+        ))
     }
 
     /// None means a column is possible or the reference already has a missing-field

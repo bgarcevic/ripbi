@@ -570,35 +570,37 @@ fn time_intelligence_validates_only_the_date_input() {
     assert_clean("FIRSTNONBLANKVALUE(VALUES('Probe'[Value]),[Probe value])");
 }
 
+const WEEKLY_SIGNATURES: [(&str, usize, &str); 11] = [
+    ("DATESWTD", 1, "COUNTROWS(DATESWTD(@))"),
+    ("STARTOFWEEK", 1, "COUNTROWS(STARTOFWEEK(@))"),
+    ("ENDOFWEEK", 1, "COUNTROWS(ENDOFWEEK(@))"),
+    ("PREVIOUSWEEK", 1, "COUNTROWS(PREVIOUSWEEK(@))"),
+    ("NEXTWEEK", 1, "COUNTROWS(NEXTWEEK(@))"),
+    ("TOTALWTD", 2, "TOTALWTD([Probe value],@)"),
+    (
+        "OPENINGBALANCEWEEK",
+        2,
+        "OPENINGBALANCEWEEK([Probe value],@)",
+    ),
+    (
+        "CLOSINGBALANCEWEEK",
+        2,
+        "CLOSINGBALANCEWEEK([Probe value],@)",
+    ),
+    ("DATEADD", 1, "COUNTROWS(DATEADD(@,1,WEEK))"),
+    (
+        "DATESINPERIOD",
+        1,
+        "COUNTROWS(DATESINPERIOD(@,DATE(2024,1,1),1,WEEK))",
+    ),
+    ("PARALLELPERIOD", 1, "COUNTROWS(PARALLELPERIOD(@,1,WEEK))"),
+];
+
 #[test]
 fn weekly_dates_bind_named_calendars_and_enforce_week_overloads() {
     use ripbi_core::{Calendar, dax::ExpectedArgument};
 
-    for (name, position, template) in [
-        ("DATESWTD", 1, "COUNTROWS(DATESWTD(@))"),
-        ("STARTOFWEEK", 1, "COUNTROWS(STARTOFWEEK(@))"),
-        ("ENDOFWEEK", 1, "COUNTROWS(ENDOFWEEK(@))"),
-        ("PREVIOUSWEEK", 1, "COUNTROWS(PREVIOUSWEEK(@))"),
-        ("NEXTWEEK", 1, "COUNTROWS(NEXTWEEK(@))"),
-        ("TOTALWTD", 2, "TOTALWTD([Probe value],@)"),
-        (
-            "OPENINGBALANCEWEEK",
-            2,
-            "OPENINGBALANCEWEEK([Probe value],@)",
-        ),
-        (
-            "CLOSINGBALANCEWEEK",
-            2,
-            "CLOSINGBALANCEWEEK([Probe value],@)",
-        ),
-        ("DATEADD", 1, "COUNTROWS(DATEADD(@,1,WEEK))"),
-        (
-            "DATESINPERIOD",
-            1,
-            "COUNTROWS(DATESINPERIOD(@,DATE(2024,1,1),1,WEEK))",
-        ),
-        ("PARALLELPERIOD", 1, "COUNTROWS(PARALLELPERIOD(@,1,WEEK))"),
-    ] {
+    for (name, position, template) in WEEKLY_SIGNATURES {
         for (input, valid) in [
             ("'Audit Weeks'", true),
             ("+(('audit weeks'))", true),
@@ -618,6 +620,7 @@ fn weekly_dates_bind_named_calendars_and_enforce_week_overloads() {
             let mut db = model(&expression);
             db.tables[0].calendars.push(Calendar {
                 name: "Audit Weeks".into(),
+                primary_time_units: vec!["week".into(), "date".into()],
                 columns: vec!["Date".into()],
             });
             let graph = DependencyGraph::build(&db, &[]);
@@ -686,6 +689,7 @@ fn a_calendar_reference_binds_its_owning_table() {
         let mut db = model(expression);
         db.tables[1].calendars.push(Calendar {
             name: "AuditWeeks".into(),
+            primary_time_units: vec!["week".into()],
             columns: vec!["Key".into()],
         });
         let owner = db
@@ -701,5 +705,104 @@ fn a_calendar_reference_binds_its_owning_table() {
             bindings.iter().any(|b| b.targets().contains(&table)),
             "{expression}: {bindings:?}"
         );
+    }
+}
+
+#[test]
+fn weekly_calendar_category_verdicts_match_the_engine() {
+    use ripbi_core::{Calendar, dax::ExpectedArgument::*};
+    // Expected outcomes for the three function families, captured in sandbox bkg.
+    let no_week = (
+        Some(CalendarWithWeek),
+        Some(CalendarWithWeek),
+        Some(CalendarWithWeek),
+    );
+    let week_only = (None, Some(CalendarWithDay), Some(CalendarWithDate));
+    let day_within_week = (None, None, Some(CalendarWithDate));
+    let all_pass = (None, None, None);
+    for (units, (week_error, boundary_error, period_error)) in [
+        ("week date", all_pass),
+        ("year weekOfYear date", all_pass),
+        ("quarter weekOfQuarter date", all_pass),
+        ("year quarterOfYear weekOfQuarter date", all_pass),
+        ("month weekOfMonth date", all_pass),
+        ("year monthOfYear weekOfMonth date", all_pass),
+        ("quarter monthOfQuarter weekOfMonth date", all_pass),
+        (
+            "year quarterOfYear monthOfQuarter weekOfMonth date",
+            all_pass,
+        ),
+        ("semester weekOfSemester date", all_pass),
+        ("year semesterOfYear weekOfSemester date", all_pass),
+        ("semester quarterOfSemester weekOfQuarter date", all_pass),
+        ("semester monthOfSemester weekOfMonth date", all_pass),
+        ("month weekOfYear date", all_pass),
+        ("quarter weekOfYear date", all_pass),
+        ("month weekOfQuarter date", all_pass),
+        ("futureTimeUnit date", all_pass),
+        ("week dayOfWeek", day_within_week),
+        ("year dayOfYear weekOfYear", day_within_week),
+        ("month dayOfMonth weekOfMonth", day_within_week),
+        ("semester dayOfSemester weekOfSemester", day_within_week),
+        ("week dayOfYear", day_within_week),
+        ("quarter dayOfQuarter weekOfQuarter", day_within_week),
+        ("week dayOfMonth", day_within_week),
+        ("week dayOfSemester", day_within_week),
+        ("week dayOfQuarter", day_within_week),
+        ("date", no_week),
+        ("year monthOfYear date", no_week),
+        ("year", no_week),
+        ("weekOfYear", no_week),
+        ("dayOfWeek", no_week),
+        ("weekOfYear date", no_week),
+        ("weekOfMonth monthOfYear date", no_week),
+        ("year weekOfMonth date", no_week),
+        ("date weekOfMonth", no_week),
+        ("year dayOfYear", no_week),
+        ("dayOfMonth", no_week),
+        ("dayOfWeek date", no_week),
+        ("week", week_only),
+        ("year weekOfYear", week_only),
+    ] {
+        for (function, position, template) in WEEKLY_SIGNATURES {
+            let expression = template.replace('@', "'Check Calendar'");
+            let mut db = model(&expression);
+            db.tables[1].calendars.push(Calendar {
+                name: "Check Calendar".into(),
+                primary_time_units: units.split_whitespace().map(str::to_owned).collect(),
+                ..Default::default()
+            });
+            let expected = match function {
+                "STARTOFWEEK" | "ENDOFWEEK" | "OPENINGBALANCEWEEK" | "CLOSINGBALANCEWEEK" => {
+                    boundary_error
+                }
+                "DATESINPERIOD" => period_error,
+                _ => week_error,
+            };
+            let graph = DependencyGraph::build(&db, &[]);
+            if let Some(expected) = expected {
+                let [broken] = graph.broken_artifacts() else {
+                    panic!("{function} with {units}")
+                };
+                let [error] = broken.invalid_arguments.as_slice() else {
+                    panic!("{broken:?}")
+                };
+                assert_eq!(
+                    (
+                        error.function.as_str(),
+                        error.position,
+                        error.actual,
+                        error.expected
+                    ),
+                    (function, position, ArgumentKind::Calendar, expected),
+                    "{units}"
+                );
+            } else {
+                assert!(
+                    graph.broken_artifacts().is_empty(),
+                    "{function} with {units}"
+                );
+            }
+        }
     }
 }

@@ -338,27 +338,59 @@ fn table(
             change_detection: expression(policy, "pollingExpression"),
         });
     }
-    for calendar in array(item, "calendars") {
-        if let Some(name) = string(calendar, "name") {
-            let mut columns = Vec::new();
-            for group in array(calendar, "calendarColumnGroups") {
-                for key in ["columns", "primaryColumn", "associatedColumn"] {
-                    if let Some(value) = group.get(key) {
-                        if let Some(name) = value.as_str() {
-                            columns.push(name.to_string());
-                        }
-                        if let Some(values) = value.as_array() {
-                            columns.extend(
-                                values.iter().filter_map(Value::as_str).map(str::to_string),
-                            );
-                        }
-                    }
+    table.calendars = array(item, "calendars")
+        .iter()
+        .filter_map(parse_calendar)
+        .collect();
+    Some(table)
+}
+
+fn parse_calendar(calendar: &Value) -> Option<Calendar> {
+    let mut parsed = Calendar {
+        name: string(calendar, "name")?,
+        ..Default::default()
+    };
+    if calendar
+        .get("calendarColumnGroups")
+        .is_some_and(|g| !g.is_array())
+    {
+        parsed.primary_time_units.push("unknown".into());
+    }
+    for group in array(calendar, "calendarColumnGroups") {
+        if group
+            .get("primaryColumn")
+            .and_then(Value::as_str)
+            .is_some_and(|c| !c.trim().is_empty())
+        {
+            parsed
+                .primary_time_units
+                .push(string(group, "timeUnit").unwrap_or_else(|| "unknown".into()));
+        } else if !group.is_object()
+            || group
+                .get("primaryColumn")
+                .is_some_and(|v| !v.is_string() && !v.is_null())
+        {
+            parsed.primary_time_units.push("unknown".into());
+        }
+        for key in [
+            "columns",
+            "primaryColumn",
+            "associatedColumn",
+            "associatedColumns",
+        ] {
+            if let Some(value) = group.get(key) {
+                if let Some(name) = value.as_str() {
+                    parsed.columns.push(name.to_string());
+                }
+                if let Some(values) = value.as_array() {
+                    parsed
+                        .columns
+                        .extend(values.iter().filter_map(Value::as_str).map(str::to_string));
                 }
             }
-            table.calendars.push(Calendar { name, columns });
         }
     }
-    Some(table)
+    Some(parsed)
 }
 
 fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {

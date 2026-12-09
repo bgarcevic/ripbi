@@ -1736,6 +1736,11 @@ fn map_calendar(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Calend
                     match property.key.as_str() {
                         "column" | "primaryColumn" | "associatedColumn" => {
                             if let Some(text) = property.text() {
+                                if property.key == "primaryColumn" && !text.trim().is_empty() {
+                                    calendar
+                                        .primary_time_units
+                                        .push(child.text().unwrap_or("unknown").trim().to_owned());
+                                }
                                 calendar.columns.push(unquote(text));
                             }
                         }
@@ -3256,6 +3261,7 @@ mod tests {
 
             assert!(skips.is_empty(), "{skips:#?}");
             assert_eq!(calendar.name, "Fiscal Calendar");
+            assert!(calendar.primary_time_units.is_empty());
             assert_eq!(calendar.columns, ["Year", "Month Name"]);
         }
 
@@ -3269,6 +3275,7 @@ mod tests {
             let calendar = map_calendar(&node, Path::new("t"), &mut skips);
 
             assert!(skips.is_empty(), "{skips:#?}");
+            assert_eq!(calendar.primary_time_units, ["month"]);
             assert_eq!(calendar.columns, ["Month Num", "Month Name"]);
         }
 

@@ -791,26 +791,35 @@ impl Catalog {
             let Some(&table) = row.int("TableID").and_then(|id| table_index.get(&id)) else {
                 continue;
             };
-            let groups: HashSet<i64> = self
+            let groups: HashMap<_, _> = self
                 .calendar_groups
                 .iter()
                 .filter(|group| group.int("CalendarID") == Some(row.id()))
-                .map(Row::id)
+                .map(|group| (group.id(), group.int("TimeUnit")))
                 .collect();
-            let columns = self
-                .calendar_columns
-                .iter()
-                .filter(|column| {
-                    column
-                        .int("CalendarColumnGroupID")
-                        .is_some_and(|id| groups.contains(&id))
-                })
-                .filter_map(|column| column_name(column.int("ColumnID")))
-                .collect();
-            result.tables[table].calendars.push(Calendar {
+            let mut calendar = Calendar {
                 name: row.some_text("Name").unwrap_or_default(),
-                columns,
-            });
+                ..Default::default()
+            };
+            for column in &self.calendar_columns {
+                let Some(unit) = column
+                    .int("CalendarColumnGroupID")
+                    .and_then(|id| groups.get(&id))
+                else {
+                    continue;
+                };
+                match column.int("IsPrimaryColumn") {
+                    Some(1) => calendar
+                        .primary_time_units
+                        .push(Calendar::time_unit_name(unit.unwrap_or(0)).into()),
+                    Some(0) => {}
+                    _ => calendar.primary_time_units.push("unknown".into()),
+                }
+                if let Some(name) = column_name(column.int("ColumnID")) {
+                    calendar.columns.push(name);
+                }
+            }
+            result.tables[table].calendars.push(calendar);
         }
 
         // Roles.

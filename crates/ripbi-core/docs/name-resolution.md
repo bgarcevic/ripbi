@@ -77,11 +77,22 @@ same distinctions through the dependency graph.
 | Sampling and query helpers | `SAMPLEAXISWITHLOCALMINMAX` requires columns for its axis and first sampled series. `DEPENDON` and `ALLSELECTEDREMOVE` require columns after their table input. |
 
 The full per-position checks live in [arguments.rs](../src/dax/scope/arguments.rs).
-Weekly time intelligence requires the **name of a calendar** declared on a model table.
-This applies to `DATESWTD`, `STARTOFWEEK`, `ENDOFWEEK`, `NEXTWEEK`, `PREVIOUSWEEK`,
-`TOTALWTD`, both weekly balance functions, and the `WEEK` overloads of
-`DATEADD`, `DATESINPERIOD` and `PARALLELPERIOD`. The reference keeps its owning
-table reachable. The engine evaluates the calendar's category assignments and date values.
+Weekly time intelligence resolves a named calendar and keeps its owning table
+reachable. The required primary category assignments depend on the function.
+
+| Weekly functions | Minimum assignments |
+| --- | --- |
+| `DATESWTD`, `TOTALWTD`, `NEXTWEEK`, `PREVIOUSWEEK`, `DATEADD` and `PARALLELPERIOD` with `WEEK` | A unique week. |
+| `STARTOFWEEK`, `ENDOFWEEK`, `OPENINGBALANCEWEEK`, `CLOSINGBALANCEWEEK` | A unique week plus a day category, such as Date or Day of Week. |
+| `DATESINPERIOD` with `WEEK` | A unique week plus a primary column assigned to Date. |
+
+A primary Week column identifies a week directly. A partial category such as
+Week of Year needs a parent that identifies the period. Year plus Week of Year
+works, as does a complete Month plus Week of Year. Year plus Week of Month
+leaves the month ambiguous. The scan follows assignments on the referenced
+calendar and defers unfamiliar category metadata to the engine. Column values,
+sort order, and the result under a particular filter context are runtime concerns.
+See [Microsoft’s calendar category guide](https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-time-intelligence#period-uniqueness).
 
 Visual calculations use the projected fields of their own visual. For example,
 `LOOKUP([Revenue], [Year], 2024)` accepts a projected coordinate, while

@@ -19,6 +19,9 @@
 
 mod bpa;
 pub use bpa::BpaObject;
+mod calendar;
+pub use calendar::Calendar;
+pub(crate) use calendar::WeeklyGrain;
 pub mod index;
 mod relationship;
 pub(crate) use relationship::RelationshipColumns;
@@ -617,19 +620,6 @@ pub struct Function {
     /// object and everything it references stay live (issue #151). `Some`
     /// with an empty string when the annotation gives no reason.
     pub keep: Option<String>,
-}
-
-/// A calendar (TOM calendar) defined on a table, binding groups of its columns.
-///
-/// Modeled minimally — the name and the bound column names — which is all a static
-/// source file can contribute to liveness: a referenced calendar keeps its bound
-/// columns alive.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Calendar {
-    /// Calendar name.
-    pub name: String,
-    /// Names of the columns (in the owning table) the calendar binds.
-    pub columns: Vec<String>,
 }
 
 /// Kept-object lookup by graph identity.

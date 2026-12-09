@@ -839,3 +839,41 @@ fn visual_calculation_errors_follow_the_projected_names_and_report_location() {
     let (code, stdout, _) = run_scan(&args, &temp.0, "");
     assert_eq!(code, 0, "{stdout}");
 }
+
+#[test]
+fn weekly_calendar_category_fix_clears_the_measure_and_its_visual() {
+    let temp = TempDir::new("weekly-calendar-category");
+    temp.copy_tree(&mini_pbip());
+    let file = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let source = std::fs::read_to_string(&file).unwrap().replace(
+        "SUM('Sales'[Amount])",
+        "COUNTROWS(DATESWTD('Work Calendar'))",
+    );
+    let date_only = format!(
+        "{source}\n\tcalendar 'Work Calendar'\n\t\tcalendarColumnGroup = date\n\t\t\tprimaryColumn: Amount\n"
+    );
+    std::fs::write(&file, &date_only).unwrap();
+    let args = ScanArgs {
+        broken: true,
+        ..json_args(temp.0.join("Mini.pbip"))
+    };
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 1, "{stdout}");
+    let payload = json_payload(&stdout);
+    assert_eq!(payload["summary"]["broken"], 1);
+    let error = &payload["broken_artifacts"][0]["invalid_arguments"][0];
+    assert_eq!(error["function"], "DATESWTD");
+    assert_eq!(error["argument"], "'Work Calendar'");
+    assert_eq!(error["actual"], "calendar");
+    assert_eq!(error["expected"], "calendar_with_week");
+
+    std::fs::write(
+        &file,
+        format!("{date_only}\t\tcalendarColumnGroup = week\n\t\t\tprimaryColumn: Legacy\n"),
+    )
+    .unwrap();
+    let (code, stdout, _) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0, "{stdout}");
+}

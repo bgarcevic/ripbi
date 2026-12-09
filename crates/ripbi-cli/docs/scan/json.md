@@ -177,9 +177,12 @@ and later releases can add fields.
   equally named report measures in different reports. When a built-in function
   receives an invalid column argument, the row also includes `invalid_arguments`.
   Each entry gives the `function`, one-based `position`, original `argument` text and
-  `actual` kind (`measure` or `expression`). An optional `expected` value of
+  `actual` kind (`measure`, `expression`, or `calendar`). An optional `expected` value of
   `column_or_table` identifies an overload that accepts either, and `calendar`
-  identifies an argument requiring a named calendar. When omitted, the argument
+  identifies an argument requiring a named calendar. For a known calendar with
+  insufficient primary assignments, `expected` is `calendar_with_week`,
+  `calendar_with_day`, or `calendar_with_date` for the first missing
+  requirement. When omitted, the argument
   requires a column reference. `visual_only_functions`, when present, lists the
   functions the owner calls that require a visual calculation.
 - `duplicates` carries one row per group of measures whose DAX is the same once

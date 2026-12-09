@@ -2792,6 +2792,7 @@ mod tests {
                     calendars: vec![crate::model::Calendar {
                         name: "Fiscal Calendar".to_string(),
                         columns: vec!["Day".to_string()],
+                        ..Default::default()
                     }],
                     measures: vec![measure("Rows", "COUNTROWS('Date')")],
                     ..Default::default()
@@ -2816,6 +2817,7 @@ mod tests {
                     calendars: vec![crate::model::Calendar {
                         name: "Fiscal Calendar".to_string(),
                         columns: vec!["Day".to_string()],
+                        ..Default::default()
                     }],
                     ..Default::default()
                 }],
