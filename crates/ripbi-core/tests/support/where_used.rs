@@ -19,12 +19,21 @@ impl Check {
         match self {
             Self::ModelKey | Self::DefaultLabel => {
                 let flag = match self {
-                    Self::ModelKey => "\t\tisKey\n",
-                    _ => "\t\tisDefaultLabel\n",
+                    Self::ModelKey => "\t\tisKey",
+                    _ => "\t\tisDefaultLabel",
                 };
                 let source = fs::read_to_string(&table).unwrap();
-                assert_eq!(source.matches(flag).count(), 1);
-                fs::write(table, source.replace(flag, "")).unwrap();
+                let mut remaining = String::new();
+                let mut removed = 0;
+                for line in source.split_inclusive('\n') {
+                    if line.trim_end_matches(['\r', '\n']) == flag {
+                        removed += 1;
+                    } else {
+                        remaining.push_str(line);
+                    }
+                }
+                assert_eq!(removed, 1, "expected one designation");
+                fs::write(table, remaining).unwrap();
             }
             Self::PageRefresh => {
                 let path = root.join(REPORT).join("definition/pages/P1/page.json");
