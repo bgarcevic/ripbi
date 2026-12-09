@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use ripbi_cli::cli::ScanArgs;
 
 use common::{
-    TempDir, auto_datetime_pbip, broken_visual_pbip, by_path, field_parameters_pbip, json_payload,
-    mini_pbip, report_into, run_scan, scan_path,
+    TempDir, auto_datetime_pbip, broken_visual_pbip, by_path, field_parameters_pbip, isolated_cwd,
+    json_payload, mini_pbip, report_into, run_scan, scan_path,
 };
 
 fn fixture_args(path: impl Into<PathBuf>) -> ScanArgs {
@@ -272,7 +272,7 @@ fn matching_sites_in_same_named_reports_retain_their_owning_paths() {
 #[test]
 fn the_fixture_flags_exactly_the_two_broken_bindings() {
     let args = json_args(broken_visual_pbip());
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "breakage is advisory by default (issue #60)");
     let payload = json_payload(&stdout);
@@ -334,7 +334,7 @@ fn the_fixture_flags_exactly_the_two_broken_bindings() {
 /// site — the provenance the issue promises: page, visual, field, reason.
 #[test]
 fn the_human_output_names_field_reason_and_site() {
-    let (_, stdout, _) = scan_path(&broken_visual_pbip(), &std::env::temp_dir());
+    let (_, stdout, _) = scan_path(&broken_visual_pbip(), &isolated_cwd());
 
     assert!(
         stdout.contains("Broken visual bindings (2)"),
@@ -367,7 +367,7 @@ fn broken_scopes_the_run_and_gates_the_exit_code() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 1, "two broken bindings gate the run");
     let payload = json_payload(&stdout);
@@ -380,7 +380,7 @@ fn broken_scopes_the_run_and_gates_the_exit_code() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (_, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (_, stdout, _) = run_scan(&args, &isolated_cwd(), "");
     assert!(
         stdout.contains("broken_visual:field_not_found\t'Sales'[Color]\n"),
         "plain carries the broken records:\n{stdout}"
@@ -411,7 +411,7 @@ fn the_broken_only_human_output_speaks_for_its_scope() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 1, "the two broken bindings gate the run");
     assert!(
@@ -428,7 +428,7 @@ fn the_broken_only_human_output_speaks_for_its_scope() {
         path: Some(field_parameters_pbip()),
         ..ScanArgs::default()
     };
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "nothing broken in the machinery fixture");
     assert!(
@@ -447,7 +447,7 @@ fn breakage_alone_does_not_fail_the_default_exit_code() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0);
     assert!(
@@ -467,7 +467,7 @@ fn a_type_flag_hides_breakage_into_its_own_count() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0);
     let payload = json_payload(&stdout);
@@ -487,7 +487,7 @@ fn a_type_flag_hides_breakage_into_its_own_count() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (_, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (_, stdout, _) = run_scan(&args, &isolated_cwd(), "");
     assert!(
         stdout.contains("(2 broken-visual bindings hidden by type filters)"),
         "the hidden breakage is accounted for:\n{stdout}"
@@ -506,7 +506,7 @@ fn broken_and_a_type_flag_gate_on_their_union() {
         path: Some(broken_visual_pbip()),
         ..ScanArgs::default()
     };
-    let (code, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+    let (code, stdout, _) = run_scan(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 1);
     let payload = json_payload(&stdout);
@@ -529,7 +529,7 @@ fn the_field_parameter_and_auto_datetime_fixtures_flag_nothing_broken() {
         ("auto date/time", auto_datetime_pbip()),
     ] {
         let args = json_args(path);
-        let (_, stdout, _) = run_scan(&args, &std::env::temp_dir(), "");
+        let (_, stdout, _) = run_scan(&args, &isolated_cwd(), "");
         let payload = json_payload(&stdout);
         assert_eq!(
             payload["summary"]["broken_total"], 0,

@@ -860,22 +860,14 @@ mod tests {
         Version::parse(text).expect("test version")
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("ripbi-update-unit-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create scratch dir");
-        path
-    }
-
     #[test]
     fn update_lock_prevents_a_second_installer() {
-        let dir = scratch("install-lock");
-        let lock = InstallLock::acquire(&dir).expect("first update owns lock");
-        assert!(InstallLock::acquire(&dir).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let lock = InstallLock::acquire(dir).expect("first update owns lock");
+        assert!(InstallLock::acquire(dir).is_err());
         drop(lock);
-        assert!(InstallLock::acquire(&dir).is_ok());
-        let _ = fs::remove_dir_all(dir);
+        assert!(InstallLock::acquire(dir).is_ok());
     }
 
     fn archive_files() -> Vec<(String, Vec<u8>)> {
@@ -951,34 +943,34 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn replacement_orders_the_running_binary_name_last() {
-        let dir = scratch("running-last");
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         fs::write(dir.join("ripbi.exe"), b"old").expect("seed ripbi");
         fs::write(dir.join("rib.exe"), b"old").expect("seed rib");
-        let ordered = running_last(binary_names(), &dir, &canonical(&dir.join("rib.exe")));
+        let ordered = running_last(binary_names(), dir, &canonical(&dir.join("rib.exe")));
         assert_eq!(ordered.last().map(String::as_str), Some("rib.exe"));
-        let ordered = running_last(binary_names(), &dir, &canonical(&dir.join("ripbi.exe")));
+        let ordered = running_last(binary_names(), dir, &canonical(&dir.join("ripbi.exe")));
         assert_eq!(ordered.first().map(String::as_str), Some("rib.exe"));
         assert_eq!(ordered.last().map(String::as_str), Some("ripbi.exe"));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     #[cfg(windows)]
     fn replacement_handles_a_hard_linked_alias() {
-        let dir = scratch("hardlink-alias");
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         fs::write(dir.join("ripbi.exe"), b"old").expect("seed ripbi");
         // Mirror install.ps1: the alias is another link to the same image.
         fs::hard_link(dir.join("ripbi.exe"), dir.join("rib.exe")).expect("hard link");
-        let staging = scratch("hardlink-alias-staging");
+        let staging = tempfile::tempdir().unwrap();
+        let staging = staging.path();
         fs::write(staging.join("ripbi.exe"), b"new").expect("stage ripbi");
         fs::write(staging.join("rib.exe"), b"new").expect("stage rib");
 
-        replace_binaries(&staging, &dir, &dir.join("ripbi.exe")).expect("replace");
+        replace_binaries(staging, dir, &dir.join("ripbi.exe")).expect("replace");
 
         assert_eq!(fs::read(dir.join("ripbi.exe")).expect("new ripbi"), b"new");
         assert_eq!(fs::read(dir.join("rib.exe")).expect("new rib"), b"new");
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::remove_dir_all(&staging);
     }
 
     #[test]
@@ -1037,42 +1029,42 @@ mod tests {
 
     #[test]
     fn tar_gz_extraction_round_trips() {
-        let dir = scratch("tar-round-trip");
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let version = version("9.9.9");
         let files = archive_files();
         let data = tar_gz(&files, &version);
-        extract_tar_gz(&data, &version, &dir).expect("extract");
+        extract_tar_gz(&data, &version, dir).expect("extract");
         for (name, expected) in &files {
             assert_eq!(&fs::read(dir.join(name)).expect("extracted file"), expected);
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn zip_extraction_round_trips() {
-        let dir = scratch("zip-round-trip");
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let version = version("9.9.9");
         let files = archive_files();
         let data = zip_bytes(&files, &version);
-        extract_zip(&data, &version, &dir).expect("extract");
+        extract_zip(&data, &version, dir).expect("extract");
         for (name, expected) in &files {
             assert_eq!(&fs::read(dir.join(name)).expect("extracted file"), expected);
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn extraction_rejects_an_archive_missing_a_binary() {
-        let dir = scratch("tar-missing");
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let version = version("9.9.9");
         let only_ripbi = vec![(
             format!("ripbi{}", std::env::consts::EXE_SUFFIX),
             b"one".to_vec(),
         )];
         let data = tar_gz(&only_ripbi, &version);
-        let error = extract_tar_gz(&data, &version, &dir).expect_err("must reject");
+        let error = extract_tar_gz(&data, &version, dir).expect_err("must reject");
         assert!(error.message.contains("missing"), "got: {}", error.message);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

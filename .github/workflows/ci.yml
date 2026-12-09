@@ -43,6 +43,18 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo lint-production
 
+  semgrep:
+    name: Semgrep (Rust)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: >-
+          pipx run --spec semgrep==1.188.0 semgrep scan
+          --config p/rust --include '*.rs' --severity WARNING --severity ERROR
+          --error --metrics=off .
+
   docs:
     name: Docs
     runs-on: ubuntu-latest

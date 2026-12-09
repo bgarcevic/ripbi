@@ -7,12 +7,13 @@ use std::path::PathBuf;
 pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    /// Creates `<tmp>/ripbi-cli-<pid>-<name>`.
+    /// Creates a fresh directory with a recognizable test prefix.
     pub(crate) fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("ripbi-app-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self(path)
+        let dir = tempfile::Builder::new()
+            .prefix(name)
+            .tempdir()
+            .expect("create temp dir");
+        Self(dir.keep())
     }
 
     /// Writes a file under the directory, creating parents.

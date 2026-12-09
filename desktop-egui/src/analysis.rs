@@ -779,8 +779,9 @@ mod tests {
             .join("../samples")
             .canonicalize()
             .unwrap();
-        let root = std::env::temp_dir().join(format!("ripbi-egui-project-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+
         let quote = |path: &Path| serde_json::to_string(&path.to_string_lossy()).unwrap();
         std::fs::write(
             root.join("ripbi.toml"),
@@ -791,8 +792,8 @@ mod tests {
             ),
         )
         .unwrap();
-        let analysis = run_project(&root, &AtomicBool::new(false));
-        std::fs::remove_dir_all(&root).unwrap();
+        let analysis = run_project(root, &AtomicBool::new(false));
+
         assert!(!analysis.unwrap().output.reports.is_empty());
     }
 }

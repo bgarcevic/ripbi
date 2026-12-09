@@ -2472,7 +2472,8 @@ mod tests {
     /// `--report` expands to its report, not a "no semantic model" error.
     #[test]
     fn a_thin_pbip_report_expands_without_a_model() {
-        let root = std::env::temp_dir().join(format!("ripbi-thin-pbip-{}", std::process::id()));
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
         let report = root.join("Thin.Report");
         std::fs::create_dir_all(report.join("definition")).unwrap();
         std::fs::write(report.join("definition").join("report.json"), "{}").unwrap();
@@ -2481,7 +2482,7 @@ mod tests {
         let (mut direct, mut search_roots) = (Vec::new(), Vec::new());
         let result =
             partition_report_value(&root.join("Thin.pbip"), &mut direct, &mut search_roots);
-        std::fs::remove_dir_all(&root).unwrap();
+
         result.expect("a thin .pbip is a report anchor");
         assert_eq!(direct, vec![report]);
         assert!(search_roots.is_empty());
