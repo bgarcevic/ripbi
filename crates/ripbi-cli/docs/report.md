@@ -42,6 +42,11 @@ written. Matching references and calculating usage both require the model, so
 `--broken` and `--used` are unavailable in this mode. JSON shows
 `(no semantic model)` as the target. An incorrect input path still exits `2`.
 
+To see which fields an Excel workbook reads, run
+`ripbi report book.xlsx --allow-no-model --fields`. Add another workbook with
+`--report other.xlsx`. To check usage against a local model, pass the workbook
+as `--report book.xlsx` alongside `--model`.
+
 ## Streams
 
 | Content | Stream | Notes |

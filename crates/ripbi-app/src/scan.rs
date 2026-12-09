@@ -1202,15 +1202,6 @@ fn derive_model_from_reports(extras: &[PathBuf]) -> Result<discover::Paired, Sca
         if is_binary_workbook(extra) {
             return Err(binary_workbook_error(extra));
         }
-        if extra.is_file() && ingest::is_workbook(extra) {
-            return Err(ScanError::new(format!(
-                "--report {} is a workbook, which cannot name its model",
-                extra.display()
-            ))
-            .with_hint(
-                "its connections name a dataset in the service, not a local model; pass --model",
-            ));
-        }
         let paired = match discover::resolve_path(extra)? {
             Resolution::Paired(paired) => paired,
             Resolution::Ambiguous { dir, candidates } => {

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Excel scans track the base fields used by PivotTable calculations and recover
+  field bindings through the workbook's cache ID when a direct cache link is
+  missing. Use `ripbi report book.xlsx --allow-no-model --fields` to inspect
+  workbook bindings without a local semantic model.
+
 ## [0.15.0] - 2026-12-02
 
 ### Added

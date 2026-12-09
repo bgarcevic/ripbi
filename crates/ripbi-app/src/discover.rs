@@ -96,6 +96,13 @@ pub fn resolve_path(path: &Path) -> Result<Resolution, ScanError> {
 }
 
 fn resolve_file(path: &Path) -> Result<Resolution, ScanError> {
+    if ingest::is_workbook(path) {
+        return Err(ScanError::no_model(format!(
+            "{} is a workbook, which cannot name its model",
+            path.display()
+        ))
+        .with_hint("pass --model to scan usage, or use report --allow-no-model to list fields"));
+    }
     let name = file_name(path);
     let lower = name.to_lowercase();
     if lower.ends_with(".pbit") {
@@ -304,7 +311,7 @@ pub fn pair_report(report_dir: &Path) -> Result<Paired, ScanError> {
 /// missing paths are usage errors even under `--allow-no-model`:
 /// the flag rescues a missing model, never a mistyped path.
 pub fn report_items_without_model(path: &Path) -> Result<Vec<PathBuf>, ScanError> {
-    if path.is_file() && ingest::archive_has_report(path) {
+    if path.is_file() && (ingest::is_workbook(path) || ingest::archive_has_report(path)) {
         return Ok(vec![path.to_path_buf()]);
     }
     if path.is_dir() {

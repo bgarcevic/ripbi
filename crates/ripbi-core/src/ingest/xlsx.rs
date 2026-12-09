@@ -9,8 +9,9 @@
 //!   cache's `cacheHierarchies` list every hierarchy of the model and are
 //!   deliberately never read as roots. An implicit measure ("Sum of Amount")
 //!   is an [`Aggregation`](FieldTarget::Aggregation) over the column its
-//!   `xxpim:dataFieldFutureData@sourceField` names. A value filter (Top 10
-//!   by a measure) binds its measure.
+//!   data field extension names. A Show Values As calculation binds its
+//!   base field when it uses one. A value filter (Top 10 by a measure) binds
+//!   its measure.
 //! - **Calculated members and sets** of a pivot's cache: the names their MDX
 //!   formulas scan to. The calculated names themselves are workbook-local and
 //!   never bind.
@@ -274,11 +275,34 @@ struct Cache {
     calculated: Vec<String>,
 }
 
+impl Cache {
+    fn field_name(&self, index: Option<&str>) -> Option<&str> {
+        self.fields
+            .get(index?.parse::<usize>().ok()?)
+            .map(String::as_str)
+    }
+}
+
+/// Excel can write a default baseField even when the calculation ignores it.
+fn uses_base_field(data: &Element, extensions: &[&Element]) -> bool {
+    matches!(
+        data.attr("showDataAs"),
+        Some("difference" | "percent" | "percentDiff" | "runTotal")
+    ) || extensions.iter().any(|e| {
+        matches!(
+            e.attr("pivotShowAs"),
+            Some("percentOfParent" | "percentOfRunningTotal" | "rankAscending" | "rankDescending")
+        )
+    })
+}
+
 struct Workbook {
     sheets: Vec<Sheet>,
     connections: HashMap<String, Connection>,
     /// Pivot caches by part name; `None` for a cache that is not OLAP.
     caches: HashMap<String, Option<Cache>>,
+    /// Workbook cache IDs also link a PivotTable to its cache definition.
+    cache_parts: HashMap<u32, String>,
     /// Calculated member and set names, as normalized unique names. They are
     /// local to the workbook and never bind.
     calculated: HashSet<String>,
@@ -337,10 +361,20 @@ impl Workbook {
             })
             .unwrap_or_default();
 
+        let mut cache_entries = Vec::new();
+        root.descendants("pivotCache", &mut cache_entries);
+        let cache_parts = cache_entries
+            .into_iter()
+            .filter_map(|entry| {
+                let id = entry.attr("cacheId")?.parse().ok()?;
+                Some((id, target_of(entry.attr("id")?)?))
+            })
+            .collect();
         let mut workbook = Workbook {
             sheets,
             connections: HashMap::new(),
             caches: HashMap::new(),
+            cache_parts,
             calculated: HashSet::new(),
             slicers: HashMap::new(),
             defined_names,
@@ -513,17 +547,32 @@ impl Workbook {
         part: &str,
         skips: &mut Vec<SkipNotice>,
     ) -> Option<Visual> {
-        let cache_part = package
+        let root = package.read(part, skips)?;
+        let direct = package
             .rels(part, skips)
             .into_iter()
-            .find(|rel| rel.kind == "pivotCacheDefinition")?
-            .target;
-        let cache = self.caches.get(&cache_part)?.as_ref()?;
-        let root = package.read(part, skips)?;
+            .find(|rel| rel.kind == "pivotCacheDefinition");
+        let cache = direct
+            .as_ref()
+            .and_then(|rel| self.caches.get(&rel.target))
+            .or_else(|| {
+                let id = root.attr("cacheId")?.parse::<u32>().ok()?;
+                self.caches.get(self.cache_parts.get(&id)?)
+            });
+        let Some(cache) = cache else {
+            skips.push(SkipNotice {
+                path: package.path.clone(),
+                location: Some(part.to_string()),
+                kind: SkipKind::NotAnalyzed,
+                detail: "the PivotTable's cache definition could not be located; its fields were skipped"
+                    .to_string(),
+            });
+            return None;
+        };
+        let cache = cache.as_ref()?;
         let name = root.attr("name").unwrap_or("PivotTable").to_string();
         let field = |index: Option<&str>| -> Option<FieldTarget> {
-            let index: usize = index?.parse().ok()?;
-            exact_target(cache.fields.get(index)?, &self.calculated)
+            exact_target(cache.field_name(index)?, &self.calculated)
         };
         let list = |list: &str, item: &str, attribute: &str| -> Vec<FieldTarget> {
             root.child(list)
@@ -544,13 +593,28 @@ impl Workbook {
         ];
 
         let mut values = Vec::new();
+        let mut base_fields = Vec::new();
         for data in root
             .child("dataFields")
             .map(|d| d.children.as_slice())
             .unwrap_or_default()
         {
-            let index = data.attr("fld").and_then(|i| i.parse::<usize>().ok());
-            let Some(cache_name) = index.and_then(|i| cache.fields.get(i)) else {
+            let mut extensions = Vec::new();
+            data.descendants("dataField", &mut extensions);
+            if uses_base_field(data, &extensions) {
+                let base_name = cache.field_name(data.attr("baseField"));
+                if let Some(target) = base_name.and_then(|n| exact_target(n, &self.calculated)) {
+                    base_fields.push(target);
+                } else if !base_name.is_some_and(|n| self.is_calculated(n)) {
+                    skips.push(SkipNotice {
+                        path: package.path.clone(),
+                        location: Some(part.to_string()),
+                        kind: SkipKind::NotAnalyzed,
+                        detail: format!("pivot '{name}' has a Show Values As calculation with no readable base field"),
+                    });
+                }
+            }
+            let Some(cache_name) = cache.field_name(data.attr("fld")) else {
                 continue;
             };
             if let Some(target) = exact_target(cache_name, &self.calculated) {
@@ -565,9 +629,10 @@ impl Workbook {
             let mut future = Vec::new();
             data.descendants("dataFieldFutureData", &mut future);
             let inner = future
-                .first()
-                .and_then(|f| f.attr("sourceField"))
-                .and_then(|source| field(Some(source)));
+                .iter()
+                .chain(&extensions)
+                .filter_map(|f| f.attr("sourceField"))
+                .find_map(|source| field(Some(source)));
             match inner {
                 Some(inner) => values.push(FieldTarget::Aggregation {
                     function: Some(data.attr("subtotal").unwrap_or("sum").to_string()),
@@ -586,6 +651,7 @@ impl Workbook {
             }
         }
         wells.push(well("Values", values));
+        wells.push(well("Show Values As", base_fields));
 
         let calculated: Vec<FieldTarget> = cache
             .calculated
@@ -1140,10 +1206,17 @@ impl Package {
         })
     }
 
-    /// The parsed part, or `None` when it is absent. A part that cannot be
-    /// read or parsed is a notice.
+    /// Reads a referenced part. A missing or unreadable part leaves a notice.
     fn read(&mut self, part: &str, skips: &mut Vec<SkipNotice>) -> Option<Element> {
-        let name = self.names.get(&part.to_lowercase())?.clone();
+        let Some(name) = self.names.get(&part.to_lowercase()).cloned() else {
+            skips.push(SkipNotice {
+                path: self.path.clone(),
+                location: Some(part.to_string()),
+                kind: SkipKind::NotAnalyzed,
+                detail: "a referenced workbook part is missing; it was skipped".to_string(),
+            });
+            return None;
+        };
         let mut bytes = Vec::new();
         let read = self
             .zip
@@ -1177,6 +1250,10 @@ impl Package {
         } else {
             format!("{dir}/_rels/{file}.rels")
         };
+        // A part with no outgoing relationships has no .rels file.
+        if !self.names.contains_key(&rels_part.to_lowercase()) {
+            return Vec::new();
+        }
         let Some(root) = self.read(&rels_part, skips) else {
             return Vec::new();
         };

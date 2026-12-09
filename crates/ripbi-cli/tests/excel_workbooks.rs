@@ -8,9 +8,9 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ripbi_cli::cli::ScanArgs;
+use ripbi_cli::cli::{ReportArgs, ScanArgs};
 
-use common::{TempDir, json_payload, run_scan};
+use common::{TempDir, json_payload, run_report, run_scan};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../ripbi-core/tests/fixtures/xlsx")
@@ -122,6 +122,34 @@ fn a_binary_workbook_is_refused() {
         assert_eq!(code, 2, "{name}: {stderr}");
         assert!(stderr.contains("is a binary workbook"), "{stderr}");
         assert!(stderr.contains("save it as .xlsx"), "{stderr}");
+    }
+}
+
+#[test]
+fn workbooks_list_their_written_fields_without_a_model() {
+    let temp = TempDir::new("excel-inventory");
+    let book = fixtures().join("olap-pivot-pbiazure-fields.xlsx");
+    let extra = fixtures().join("olap-pivot-pbiazure-empty.xlsx");
+    for path in [None, Some(book.clone())] {
+        let reports = if path.is_some() {
+            vec![extra.clone()]
+        } else {
+            vec![book.clone(), extra.clone()]
+        };
+        let args = ReportArgs {
+            path,
+            reports,
+            allow_no_model: true,
+            json: true,
+            ..ReportArgs::default()
+        };
+        let (code, stdout, stderr) = run_report(&args, &temp.0, "");
+        assert_eq!(code, 0, "{stderr}");
+        let inventory = json_payload(&stdout);
+        assert_eq!(inventory["target"], "(no semantic model)");
+        assert_eq!(inventory["reports"].as_array().unwrap().len(), 2);
+        assert!(stdout.contains("[Measures].[Average Price]"));
+        assert!(!stdout.contains("[Product].[Size]"));
     }
 }
 

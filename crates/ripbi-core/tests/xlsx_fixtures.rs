@@ -2,7 +2,9 @@
 //! slicers, timelines, CUBE formula literals, and calculated members bind the
 //! model they name; the cache's full hierarchy list never does.
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use ripbi_core::graph::DependencyGraph;
 use ripbi_core::ingest::{is_workbook, report, semantic_model};
@@ -25,6 +27,27 @@ fn model() -> TabularDatabase {
 
 fn workbook(name: &str) -> ReportModel {
     report(&fixture(name)).expect("reads the workbook").value
+}
+
+/// Replaces selected Open XML parts in a synthetic fixture, omitting `None` entries.
+fn change_parts(source: &Path, destination: &Path, changes: &[(&str, Option<&str>)]) {
+    let mut input = zip::ZipArchive::new(File::open(source).unwrap()).unwrap();
+    let mut output = zip::ZipWriter::new(File::create(destination).unwrap());
+    for i in 0..input.len() {
+        let part = input.by_index(i).unwrap();
+        let name = part.name().unwrap();
+        match changes.iter().find(|(path, _)| *path == name) {
+            Some((_, Some(xml))) => {
+                output
+                    .start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                output.write_all(xml.as_bytes()).unwrap();
+            }
+            Some((_, None)) => {}
+            None => output.raw_copy_file(part).unwrap(),
+        }
+    }
+    output.finish().unwrap();
 }
 
 fn column(table: &str, column: &str) -> ObjectId {
@@ -86,6 +109,81 @@ fn a_binary_workbook_is_refused() {
         matches!(&error, Error::UnsupportedFormat(detail) if detail.contains("binary workbook")),
         "{error}"
     );
+}
+
+#[test]
+fn pivot_cache_ids_recover_the_same_bindings_across_shared_and_separate_caches() {
+    let source = fixture("olap-pivots-spec-slicers-xmla.xlsx");
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(source.file_name().unwrap());
+    change_parts(
+        &source,
+        &path,
+        &[
+            ("xl/pivotTables/_rels/pivotTable1.xml.rels", None),
+            ("xl/pivotTables/_rels/pivotTable2.xml.rels", None),
+            ("xl/pivotTables/_rels/pivotTable3.xml.rels", None),
+        ],
+    );
+
+    let expected = report(&source).unwrap();
+    let recovered = report(&path).unwrap();
+    assert_eq!(recovered.value, expected.value);
+    assert_eq!(recovered.skips, expected.skips);
+}
+
+#[test]
+fn a_missing_cache_definition_reports_incomplete_coverage() {
+    let source = fixture("olap-pivot-pbiazure-fields.xlsx");
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("partial.xlsx");
+    let missing = "xl/pivotCache/pivotCacheDefinition1.xml";
+    change_parts(&source, &path, &[(missing, None)]);
+
+    let ingested = report(&path).unwrap();
+    assert!(ingested.skips.iter().any(
+        |skip| skip.kind == SkipKind::NotAnalyzed && skip.location.as_deref() == Some(missing)
+    ));
+    assert!(
+        !ingested.value.bindings().is_empty(),
+        "other consumers still bind"
+    );
+}
+
+#[test]
+fn value_calculations_bind_only_the_base_fields_they_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("calculations.xlsx");
+    let pivot = r#"<pivotTableDefinition name="Calculations" cacheId="1"
+            xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+        <dataFields>
+            <dataField fld="0" baseField="4"/>
+            <dataField fld="0" showDataAs="runTotal" baseField="2"/>
+            <dataField fld="5" baseField="3"><extLst><ext>
+                <x14:dataField sourceField="1" pivotShowAs="rankAscending"/>
+            </ext></extLst></dataField>
+        </dataFields>
+    </pivotTableDefinition>"#;
+    change_parts(
+        &fixture("olap-pivot-pbiazure-fields.xlsx"),
+        &path,
+        &[("xl/pivotTables/pivotTable1.xml", Some(pivot))],
+    );
+    let book = report(&path).unwrap().value;
+    assert_eq!(
+        bindings(&book, "Sheet2", "Calculations"),
+        [
+            "Values: [Measures].[Average Price]",
+            "Values: [Measures].[Average Price]",
+            "Values: sum([Sales].[Amount].[Amount])",
+            "Show Values As: [Product].[Product Key].[Product Key]",
+            "Show Values As: [Customer].[Country].[Country]",
+        ]
+    );
+    let dead = unused(&model(), &[&book]);
+    assert!(!dead.contains(&column("Product", "Product Key")));
+    assert!(!dead.contains(&column("Customer", "Country")));
+    assert!(dead.contains(&column("Product", "Category")));
 }
 
 #[test]

@@ -381,13 +381,16 @@ and the pivot, slicer, or cell.
 
 Parts are found through relationships (`_rels/*.rels`), never by path, and
 elements and attributes are matched by local name, so ISO/IEC 29500 Strict
-workbooks read like transitional ones.
+workbooks read like transitional ones. If a PivotTable has no usable direct
+link to its cache, its `cacheId` selects the definition registered by the
+workbook. A missing definition produces a skip notice for incomplete coverage.
 
 | Part | What binds | Visual |
 |---|---|---|
 | `xl/connections.xml` | Nothing directly. Only OLAP connections (`olapPr`, or an MSOLAP provider) count; the rest are `not_analyzed` notices. | — |
 | `xl/pivotTables/pivotTable*.xml` + its cache | `rowFields`/`colFields` (`x`, `-2` = Values skipped), `pageFields` (`fld`), `dataFields` (`fld`), all indexes into the cache's `cacheFields`. A value filter's `iMeasureHier`/`iMeasureFld` binds its measure. | `pivotTable`, wells `Rows`, `Columns`, `Filters`, `Values` |
-| Implicit measures | A data field whose cache field is not a unique name (`Unsupported0`) binds `Aggregation(<subtotal or sum>, <column>)` over the cache field its `xxpim:dataFieldFutureData@sourceField` names. | in `Values` |
+| Implicit measures | A data field whose cache field is not a unique name (`Unsupported0`) binds `Aggregation(<subtotal or sum>, <column>)` over the cache field named by `sourceField` on `x14:dataField` or `xxpim:dataFieldFutureData`. | in `Values` |
+| Show Values As | The comparison, running total, parent total, and ranking modes that use a base field bind its `baseField` index. Ordinary values can also store this index and leave it unused. | well `Show Values As` |
 | `calculatedMembers` of a pivot's cache | The names each `mdx` formula scans to (a quoted set formula is unquoted first). The calculated member's or set's own name is workbook-local and binds nothing anywhere. | well `Calculated members` |
 | `xl/slicerCaches/`, `xl/timelineCaches/` | Each OLAP cache's `level` unique names (`(All)` excepted), else its `sourceName`. A cache over a range pivot (a plain `sourceName`) is skipped. | `slicer`/`timeline` on the sheet that draws it (`xl/slicers/`, `xl/timelines/`); a cache no sheet draws becomes a report filter |
 | `<f>` cells | String-literal member and set arguments of `CUBEVALUE` (args 2+), `CUBEMEMBER`, `CUBESET` (set and sort-by), `CUBERANKEDMEMBER`, `CUBEMEMBERPROPERTY`, and `CUBEKPIMEMBER` (a KPI name is `[Measures].[name]`), nested calls included. | `cubeFormula` named after the cell, one well per function |
