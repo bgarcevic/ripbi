@@ -22,6 +22,7 @@ SITE='https://bgarcevic\.github\.io/ripbi/'
 for f in \
   "$MANUAL/SUMMARY.md" \
   "$MANUAL/introduction.md" \
+  "$MANUAL/python-api.md" \
   "$MANUAL/installation.md" \
   "$MANUAL/ci.md" \
   "$MANUAL/cleanup.md" \

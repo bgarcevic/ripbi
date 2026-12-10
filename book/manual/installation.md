@@ -149,13 +149,5 @@ For scheduled Fabric jobs that install the wheel in a cell, enable the boolean
 `_inlineInstallationEnabled` job parameter. Interactive notebook sessions can
 run the install cell directly.
 
-PBIX files include their report, and PBIP projects identify it. To select reports
-explicitly, use `ripbi.scan(model_path, reports=[report_a, report_b])`.
-Each helper exposes the versioned JSON as `.data`. Use `deps(object_name,
-model=model_path).frame("edges")`, `report(path).frame("reports")`, or
-`lint(path).frame("findings")` for pandas views.
-
-In Fabric, `ripbi.scan_fabric(model_or_report_link)` uses the notebook identity
-to download the model and its consumer reports into temporary storage. The
-usual fetch permissions apply. Pass `allow_incomplete=True` to opt into a scan
-with missing reports.
+See the [Python API reference](python-api.md) for model and report paths,
+function signatures, pandas views, CLI coverage, and error handling.

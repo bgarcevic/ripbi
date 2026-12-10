@@ -24,6 +24,7 @@
 
 # Reference
 
+- [Python API](python-api.md)
 - [ripbi scan](scan/overview.md)
   - [Flags](scan/flags.md)
   - [Read a scan result](scan/human-output.md)
