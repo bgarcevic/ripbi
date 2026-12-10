@@ -435,39 +435,74 @@ fn calculation_item_binding_agrees_across_breakage_dax_edges_and_cleanup(
     }
 }
 
-#[test]
-fn datesinperiod_iterator_sees_only_its_date_column() {
-    use ripbi_core::{DependencyGraph, ObjectId, Provenance};
+#[rstest::rstest]
+#[case::firstdate("FIRSTDATE('Dates'[Day])")]
+#[case::lastdate("LASTDATE('Dates'[Day])")]
+#[case::datesmtd("DATESMTD('Dates'[Day])")]
+#[case::datesqtd("DATESQTD('Dates'[Day])")]
+#[case::datesytd("DATESYTD('Dates'[Day])")]
+#[case::startofmonth("STARTOFMONTH('Dates'[Day])")]
+#[case::startofquarter("STARTOFQUARTER('Dates'[Day])")]
+#[case::startofyear("STARTOFYEAR('Dates'[Day])")]
+#[case::endofmonth("ENDOFMONTH('Dates'[Day])")]
+#[case::endofquarter("ENDOFQUARTER('Dates'[Day])")]
+#[case::endofyear("ENDOFYEAR('Dates'[Day])")]
+#[case::nextday("NEXTDAY('Dates'[Day])")]
+#[case::nextmonth("NEXTMONTH('Dates'[Day])")]
+#[case::nextquarter("NEXTQUARTER('Dates'[Day])")]
+#[case::nextyear("NEXTYEAR('Dates'[Day])")]
+#[case::previousday("PREVIOUSDAY('Dates'[Day])")]
+#[case::previousmonth("PREVIOUSMONTH('Dates'[Day])")]
+#[case::previousquarter("PREVIOUSQUARTER('Dates'[Day])")]
+#[case::previousyear("PREVIOUSYEAR('Dates'[Day])")]
+#[case::sameperiodlastyear("SAMEPERIODLASTYEAR('Dates'[Day])")]
+#[case::filters("FILTERS('Dates'[Day])")]
+#[case::dateadd("DATEADD('Dates'[Day], -1, MONTH)")]
+#[case::datesinperiod("DATESINPERIOD('Dates'[Day], MAX('Dates'[Day]), -14, DAY)")]
+#[case::parallelperiod("PARALLELPERIOD('Dates'[Day], -1, MONTH)")]
+#[case::datesbetween("DATESBETWEEN('Dates'[Day], TODAY()-30, TODAY())")]
+#[case::firstnonblank("FIRSTNONBLANK('Dates'[Day], 1)")]
+#[case::lastnonblank("LASTNONBLANK('Dates'[Day], 1)")]
+fn iterators_bind_only_the_column_returned_by_the_function(#[case] source: &str) {
+    use ripbi_core::{DependencyGraph, ModelIndex, ObjectId, dax::bind_expression};
 
+    let expression =
+        format!("VAR Period = {source} RETURN AVERAGEX(Period, [Day] + [Daily count])");
     let model = read(
         json!([
             {"name":"Dates","columns":[{"name":"Day","dataType":"dateTime"},{"name":"Daily count"}]},
-            {"name":"Metrics","measures":[
-                measure("Daily count", "1"),
-                measure("Rolling", "AVERAGEX(DATESINPERIOD('Dates'[Day], MAX('Dates'[Day]), -14, DAY), [Daily count])"),
-                measure("Last day", "VAR Period = DATESINPERIOD('Dates'[Day], TODAY(), -1, MONTH) RETURN MAXX(Period, [Day])")
-            ]}
+            {"name":"Metrics","measures":[measure("Daily count", "1"), measure("Rolling", &expression)]}
         ]),
         json!([]),
     );
     let graph = DependencyGraph::build(&model, &[]);
     assert!(graph.unknown_row_sources().is_empty());
     assert!(graph.broken_artifacts().is_empty());
-    let rolling = ObjectId::Measure {
-        table: "Metrics".into(),
-        measure: "Rolling".into(),
+
+    // Check the iterator reads themselves. The qualified input already adds a
+    // dependency on Day, so inspecting the aggregate graph edges would mask a miss.
+    let owner = model
+        .dax_expressions()
+        .into_iter()
+        .find(|e| e.text == expression)
+        .unwrap();
+    let bindings = bind_expression(&model, &ModelIndex::build(&model), &owner);
+    let [.., day, count] = bindings.as_slice() else {
+        panic!("{bindings:?}")
     };
-    let dependencies = graph.producers_of(&rolling);
-    assert!(
-        dependencies
-            .iter()
-            .any(|(id, edge)| id.to_string() == "'Metrics'[Daily count]"
-                && matches!(edge, Provenance::Dax { .. }))
+    assert_eq!(
+        day.targets(),
+        &[ObjectId::Column {
+            table: "Dates".into(),
+            column: "Day".into()
+        }]
     );
-    assert!(
-        !dependencies
-            .iter()
-            .any(|(id, _)| id.to_string() == "'Dates'[Daily count]")
+    assert_eq!(
+        count.targets(),
+        &[ObjectId::Measure {
+            table: "Metrics".into(),
+            measure: "Daily count".into()
+        }]
     );
 }
 

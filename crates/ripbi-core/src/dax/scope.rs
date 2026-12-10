@@ -540,6 +540,18 @@ impl<'t, 's> RowContexts<'t, 's> {
         if let Some(input) = call.preserved_input() {
             return from(input);
         }
+        if call.projected_column_input().is_some() {
+            let input = direct_argument(self.tokens, &self.calls, first.clone());
+            return match &self.tokens[input.clone()] {
+                [table, column]
+                    if matches!(table.kind, K::Identifier | K::QuotedTable)
+                        && column.kind == K::BracketName =>
+                {
+                    from(&input)
+                }
+                _ => Column::Unknown,
+            };
+        }
         let named = |arg: &Range<usize>| {
             let [token] = &self.tokens[arg.clone()] else {
                 return false;
@@ -557,19 +569,6 @@ impl<'t, 's> RowContexts<'t, 's> {
                     .all(|arg| self.whole_table(arg.clone(), index) == Some(base))
                 {
                     from(first)
-                } else {
-                    Column::Unknown
-                }
-            }
-            "DATESINPERIOD" => {
-                // A date-column input produces that single column. Calendar inputs
-                // have a different schema and must retain their coverage notice.
-                let input = direct_argument(self.tokens, &self.calls, first.clone());
-                if let [table, column] = &self.tokens[input.clone()]
-                    && matches!(table.kind, K::Identifier | K::QuotedTable)
-                    && column.kind == K::BracketName
-                {
-                    from(&input)
                 } else {
                     Column::Unknown
                 }
