@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-10
+
 ### Added
 
 - Python wheels bundle the CLI for Linux x86-64, Windows x86-64 and Apple Silicon.
@@ -1183,7 +1185,8 @@ that exposes it.
 - **README** — install instructions, a 30-second quickstart with real
   AdventureWorks output, the exit-code table, and CI/release/crates.io badges.
 
-[Unreleased]: https://github.com/bgarcevic/ripbi/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/bgarcevic/ripbi/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/bgarcevic/ripbi/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/bgarcevic/ripbi/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/bgarcevic/ripbi/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/bgarcevic/ripbi/compare/v0.14.1...v0.15.0
