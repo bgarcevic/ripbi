@@ -43,6 +43,11 @@ calculation item and recorded a column dependency for `MAX('Time Intelligence'[O
 A bare measure can still resolve model-wide. Inside a supported iterator over a
 named table, a bare column can resolve against that table. The binder follows lexical `VAR` bindings, grouped expressions, and the input
 of row-preserving operations such as `FILTER`, `CALCULATETABLE`, and `TOPN`.
+An iterator over a date-table function such as `DATESBETWEEN('Dates'[Day], …)`
+inherits the single date column. The same projection applies to `FILTERS`,
+`FIRSTNONBLANK`, and `LASTNONBLANK` over a qualified column.
+Other bare fields resolve as measures. Named calendars can return multiple
+tagged columns, so their output keeps uncertain row lineage.
 A projected alias reads its inputs at its declaration. When the source remains
 ambiguous, scan records `unknown_dax_row_source` with the field and owner. Possible
 dependencies participate in reachability and carry separate provenance. Hidden-object

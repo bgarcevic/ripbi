@@ -106,7 +106,6 @@ fn requires_column(name: &str, arity: usize, i: usize) -> bool {
         | "HASONEVALUE"
         | "HASONEFILTER"
         | "ISINSCOPE"
-        | "FILTERS"
         | "APPROXIMATEDISTINCTCOUNT"
         | "EARLIEST"
         | "RELATED"
@@ -126,6 +125,21 @@ fn requires_column(name: &str, arity: usize, i: usize) -> bool {
 }
 
 impl Call {
+    /// These functions return their first argument's column when given a direct
+    /// column reference. Other overloads can return several calendar columns.
+    pub(super) fn projected_column_input(&self) -> Option<ExpectedArgument> {
+        match self.name.as_str() {
+            "FILTERS" if self.args.len() == 1 => Some(ExpectedArgument::Column),
+            "FIRSTNONBLANK" | "LASTNONBLANK" | "FIRSTDATE" | "LASTDATE" | "DATESMTD"
+            | "DATESQTD" | "DATESYTD" | "STARTOFMONTH" | "STARTOFQUARTER" | "STARTOFYEAR"
+            | "ENDOFMONTH" | "ENDOFQUARTER" | "ENDOFYEAR" | "NEXTDAY" | "NEXTMONTH"
+            | "NEXTQUARTER" | "NEXTYEAR" | "PREVIOUSDAY" | "PREVIOUSMONTH" | "PREVIOUSQUARTER"
+            | "PREVIOUSYEAR" | "SAMEPERIODLASTYEAR" | "DATEADD" | "DATESINPERIOD"
+            | "DATESBETWEEN" | "PARALLELPERIOD" => Some(ExpectedArgument::ColumnOrTable),
+            _ => None,
+        }
+    }
+
     // The series list follows MinResolution. In the six-argument form a
     // literal resolution makes the sixth argument unambiguously a series.
     pub(super) fn sampling_column(&self, i: usize, tokens: &[Token<'_>]) -> bool {
@@ -157,6 +171,11 @@ impl Call {
         };
         if calendar {
             return Some(ExpectedArgument::Calendar);
+        }
+        if i == 0
+            && let Some(input) = self.projected_column_input()
+        {
+            return Some(input);
         }
         if requires_column(&self.name, arity, i) {
             return Some(Column);
@@ -200,16 +219,7 @@ impl Call {
             {
                 Some(ColumnOrTable)
             }
-            "FIRSTNONBLANK" | "LASTNONBLANK" | "FIRSTNONBLANKVALUE" | "LASTNONBLANKVALUE"
-            | "FIRSTDATE" | "LASTDATE" | "DATESMTD" | "DATESQTD" | "DATESYTD" | "STARTOFMONTH"
-            | "STARTOFQUARTER" | "STARTOFYEAR" | "ENDOFMONTH" | "ENDOFQUARTER" | "ENDOFYEAR"
-            | "NEXTDAY" | "NEXTMONTH" | "NEXTQUARTER" | "NEXTYEAR" | "PREVIOUSDAY"
-            | "PREVIOUSMONTH" | "PREVIOUSQUARTER" | "PREVIOUSYEAR" | "SAMEPERIODLASTYEAR"
-            | "DATEADD" | "DATESINPERIOD" | "DATESBETWEEN" | "PARALLELPERIOD"
-                if i == 0 =>
-            {
-                Some(ColumnOrTable)
-            }
+            "FIRSTNONBLANKVALUE" | "LASTNONBLANKVALUE" if i == 0 => Some(ColumnOrTable),
             "OPENINGBALANCEMONTH"
             | "OPENINGBALANCEQUARTER"
             | "OPENINGBALANCEYEAR"
