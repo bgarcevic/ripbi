@@ -209,7 +209,7 @@ Maturin reads the version from the CLI crate's workspace metadata.
 
 To check the wheel locally, run `maturin build --release --out dist`, install
 the resulting wheel in a fresh Python 3.11+ environment, then run
-`python scripts/test_wheel.py` from the checkout.
+`python scripts/check_installed_wheel.py` from the checkout.
 
 ### Versioning
 
