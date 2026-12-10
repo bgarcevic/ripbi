@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Strict scans resolve bare measures inside iterators over `DATESINPERIOD` when
+  its first argument is a date column.
+
 - Concurrent lint settings edits now share a lock beside the settings file,
   even when the editors use different temporary directories.
 - Opening a second desktop instance preserves an update waiting for restart.

@@ -561,6 +561,19 @@ impl<'t, 's> RowContexts<'t, 's> {
                     Column::Unknown
                 }
             }
+            "DATESINPERIOD" => {
+                // A date-column input produces that single column. Calendar inputs
+                // have a different schema and must retain their coverage notice.
+                let input = direct_argument(self.tokens, &self.calls, first.clone());
+                if let [table, column] = &self.tokens[input.clone()]
+                    && matches!(table.kind, K::Identifier | K::QuotedTable)
+                    && column.kind == K::BracketName
+                {
+                    from(&input)
+                } else {
+                    Column::Unknown
+                }
+            }
             "ALLEXCEPT" => {
                 let excluded = call.args[1..].iter().any(|arg| {
                     let [_, column] = &self.tokens[arg.clone()] else {

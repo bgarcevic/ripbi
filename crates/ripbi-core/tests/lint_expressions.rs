@@ -436,6 +436,61 @@ fn calculation_item_binding_agrees_across_breakage_dax_edges_and_cleanup(
 }
 
 #[test]
+fn datesinperiod_iterator_sees_only_its_date_column() {
+    use ripbi_core::{DependencyGraph, ObjectId, Provenance};
+
+    let model = read(
+        json!([
+            {"name":"Dates","columns":[{"name":"Day","dataType":"dateTime"},{"name":"Daily count"}]},
+            {"name":"Metrics","measures":[
+                measure("Daily count", "1"),
+                measure("Rolling", "AVERAGEX(DATESINPERIOD('Dates'[Day], MAX('Dates'[Day]), -14, DAY), [Daily count])"),
+                measure("Last day", "VAR Period = DATESINPERIOD('Dates'[Day], TODAY(), -1, MONTH) RETURN MAXX(Period, [Day])")
+            ]}
+        ]),
+        json!([]),
+    );
+    let graph = DependencyGraph::build(&model, &[]);
+    assert!(graph.unknown_row_sources().is_empty());
+    assert!(graph.broken_artifacts().is_empty());
+    let rolling = ObjectId::Measure {
+        table: "Metrics".into(),
+        measure: "Rolling".into(),
+    };
+    let dependencies = graph.producers_of(&rolling);
+    assert!(
+        dependencies
+            .iter()
+            .any(|(id, edge)| id.to_string() == "'Metrics'[Daily count]"
+                && matches!(edge, Provenance::Dax { .. }))
+    );
+    assert!(
+        !dependencies
+            .iter()
+            .any(|(id, _)| id.to_string() == "'Dates'[Daily count]")
+    );
+}
+
+#[test]
+fn datesinperiod_calendar_input_keeps_uncertain_row_lineage() {
+    let model = read(
+        json!([
+            {"name":"Dates","columns":[{"name":"Day","dataType":"dateTime"}],
+             "calendars":[{"name":"Dates"}]},
+            {"name":"Metrics","measures":[
+                measure("Last day", "MAXX(DATESINPERIOD(Dates, TODAY(), -1, MONTH), [Day])")
+            ]}
+        ]),
+        json!([]),
+    );
+    let graph = ripbi_core::DependencyGraph::build(&model, &[]);
+    let [source] = graph.unknown_row_sources() else {
+        panic!("expected uncertain calendar output columns");
+    };
+    assert_eq!(source.field, "[Day]");
+}
+
+#[test]
 fn calculation_item_iterators_restore_scope_and_bare_measures_still_bind() {
     use ripbi_core::DependencyGraph;
 
