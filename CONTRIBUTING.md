@@ -202,6 +202,15 @@ Releases are automated by `.github/workflows/release-pr.yml` and
   GitHub release whose body is the changelog section, then the GitHub Action
   mirror and crates.io.
 
+The release workflow also publishes the three install-tested Python wheels.
+Configure a PyPI trusted publisher for project `ripbi`, repository
+`bgarcevic/ripbi`, workflow `release.yml`, and GitHub environment `pypi`.
+Maturin reads the version from the CLI crate's workspace metadata.
+
+To check the wheel locally, run `maturin build --release --out dist`, install
+the resulting wheel in a fresh Python 3.11+ environment, then run
+`python scripts/check_installed_wheel.py` from the checkout.
+
 ### Versioning
 
 The bump comes from the PR titles since the last release: `feat` is a minor,

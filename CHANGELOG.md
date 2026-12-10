@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Python wheels bundle the CLI for Linux x86-64, Windows x86-64 and Apple Silicon.
+  Fabric notebooks can scan local projects or fetch a published model and its
+  reports, then inspect the findings in pandas.
+
 ## [0.16.1] - 2026-12-10
 
 ### Fixed
