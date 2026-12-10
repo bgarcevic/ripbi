@@ -24,17 +24,18 @@ use ripbi_core::graph::DependencyGraph;
 use ripbi_core::ingest::{report, semantic_model};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let mut paths: Vec<&String> = Vec::new();
-    let mut deps_query: Option<&String> = None;
-    let mut index = 0;
-    while index < args.len() {
-        if args[index] == "--deps" {
-            deps_query = args.get(index + 1);
-            index += 2;
+    let mut args = env::args_os().skip(1);
+    let mut paths = Vec::new();
+    let mut deps_query = None;
+    while let Some(arg) = args.next() {
+        if arg == "--deps" {
+            let Some(name) = args.next().and_then(|name| name.into_string().ok()) else {
+                eprintln!("--deps requires a Unicode object name");
+                return ExitCode::from(2);
+            };
+            deps_query = Some(name);
         } else {
-            paths.push(&args[index]);
-            index += 1;
+            paths.push(arg);
         }
     }
     let Some(model_path) = paths.first() else {
@@ -73,7 +74,7 @@ fn main() -> ExitCode {
     let report_refs: Vec<&ripbi_core::ReportModel> = reports.iter().collect();
     let graph = DependencyGraph::build(&db, &report_refs);
 
-    match deps_query {
+    match deps_query.as_deref() {
         Some(query) => print_deps(&graph, query),
         None => print_findings(&graph),
     }

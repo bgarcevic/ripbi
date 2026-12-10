@@ -22,10 +22,11 @@ pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     pub fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("ripbi-cli-it-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self(path)
+        let dir = tempfile::Builder::new()
+            .prefix(name)
+            .tempdir()
+            .expect("create temp dir");
+        Self(dir.keep())
     }
 
     pub fn write(&self, relative: &str, contents: &str) -> PathBuf {
@@ -64,6 +65,12 @@ fn copy_recursive(from: &Path, to: &Path) {
             fs::copy(entry.path(), &target).expect("copy file");
         }
     }
+}
+
+/// Read-only cwd for tests that pass absolute input paths. Its empty config
+/// stops discovery before it can inherit a developer's settings.
+pub fn isolated_cwd() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/isolated-cwd")
 }
 
 /// The mini PBIP fixture: one model, one report, one dead chain.

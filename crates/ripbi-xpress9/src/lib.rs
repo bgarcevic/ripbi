@@ -90,8 +90,11 @@ impl std::error::Error for Error {}
 /// A stateful XPress9 decoder: one per independently compressed stream.
 #[derive(Debug)]
 pub struct Decoder {
-    raw: NonNull<c_void>,
+    handle: Result<DecoderHandle, Error>,
 }
+
+#[derive(Debug)]
+struct DecoderHandle(NonNull<c_void>);
 
 // SAFETY: the decoder state is plain heap memory owned exclusively by this
 // handle; nothing in it is tied to the creating thread. `&mut self` on every
@@ -108,7 +111,9 @@ impl Decoder {
         // that only `ripbi_xpress9_decoder_free` releases (in `Drop`).
         let raw = unsafe { ripbi_xpress9_decoder_new() };
         NonNull::new(raw)
-            .map(|raw| Self { raw })
+            .map(|raw| Self {
+                handle: Ok(DecoderHandle(raw)),
+            })
             .ok_or(Error::OutOfMemory)
     }
 
@@ -118,20 +123,18 @@ impl Decoder {
     ///
     /// # Errors
     /// When the input is corrupt or decodes to any size other than
-    /// `out.len()`. The decoder's history is then undefined; drop it.
+    /// `out.len()`. Subsequent calls return the same codec or size-mismatch error.
     pub fn decode_chunk(&mut self, compressed: &[u8], out: &mut [u8]) -> Result<(), Error> {
+        let handle = self.handle.as_ref().map_err(|error| *error)?;
         let input_len = c_uint::try_from(compressed.len()).map_err(|_| Error::TooLarge)?;
         let output_len = c_uint::try_from(out.len()).map_err(|_| Error::TooLarge)?;
         let mut written: c_uint = 0;
-        // SAFETY: `self.raw` is a live decoder (created in `new`, freed only
-        // in `Drop`, used exclusively through `&mut self`). The input pointer
-        // is valid for `input_len` reads and the output pointer for
-        // `output_len` writes, both borrowed for the whole call; the shim
-        // never writes past `output_len` and keeps no pointer after returning
-        // (it detaches the input before it does).
+        // SAFETY: the handle is live and exclusively borrowed. The shim reads
+        // and writes within the slice lengths. Success detaches the input.
+        // On failure we destroy the handle while the input is still borrowed.
         let status = unsafe {
             ripbi_xpress9_decode(
-                self.raw.as_ptr(),
+                handle.0.as_ptr(),
                 compressed.as_ptr(),
                 input_len,
                 out.as_mut_ptr(),
@@ -140,26 +143,28 @@ impl Decoder {
             )
         };
         let actual = written as usize;
-        match status {
-            0 if actual == out.len() => Ok(()),
-            0 => Err(Error::SizeMismatch {
+        let error = match status {
+            0 if actual == out.len() => return Ok(()),
+            0 => Error::SizeMismatch {
                 expected: out.len(),
                 actual,
-            }),
-            OUTPUT_OVERFLOW => Err(Error::SizeMismatch {
+            },
+            OUTPUT_OVERFLOW => Error::SizeMismatch {
                 expected: out.len(),
                 actual: actual + 1,
-            }),
-            code => Err(Error::Corrupt(code)),
-        }
+            },
+            code => Error::Corrupt(code),
+        };
+        self.handle = Err(error);
+        Err(error)
     }
 }
 
-impl Drop for Decoder {
+impl Drop for DecoderHandle {
     fn drop(&mut self) {
-        // SAFETY: `self.raw` came from `ripbi_xpress9_decoder_new` and is
+        // SAFETY: this pointer came from `ripbi_xpress9_decoder_new` and is
         // released exactly once, here.
-        unsafe { ripbi_xpress9_decoder_free(self.raw.as_ptr()) }
+        unsafe { ripbi_xpress9_decoder_free(self.0.as_ptr()) }
     }
 }
 
@@ -168,8 +173,12 @@ impl Drop for Decoder {
 #[cfg(feature = "encoder")]
 #[derive(Debug)]
 pub struct Encoder {
-    raw: NonNull<c_void>,
+    handle: Result<EncoderHandle, Error>,
 }
+
+#[cfg(feature = "encoder")]
+#[derive(Debug)]
+struct EncoderHandle(NonNull<c_void>);
 
 // SAFETY: as for `Decoder`.
 #[cfg(feature = "encoder")]
@@ -185,7 +194,9 @@ impl Encoder {
         // SAFETY: as in `Decoder::new`.
         let raw = unsafe { ripbi_xpress9_encoder_new() };
         NonNull::new(raw)
-            .map(|raw| Self { raw })
+            .map(|raw| Self {
+                handle: Ok(EncoderHandle(raw)),
+            })
             .ok_or(Error::OutOfMemory)
     }
 
@@ -193,8 +204,9 @@ impl Encoder {
     /// decodes back to `original`.
     ///
     /// # Errors
-    /// When the codec fails.
+    /// When the codec fails. Subsequent calls return the same codec error.
     pub fn encode_chunk(&mut self, original: &[u8]) -> Result<Vec<u8>, Error> {
+        let handle = self.handle.as_ref().map_err(|error| *error)?;
         let input_len = c_uint::try_from(original.len()).map_err(|_| Error::TooLarge)?;
         let mut out = vec![0; original.len() * 2 + 1024];
         let output_len = c_uint::try_from(out.len()).map_err(|_| Error::TooLarge)?;
@@ -202,7 +214,7 @@ impl Encoder {
         // SAFETY: as in `Decoder::decode_chunk`, with the encoder handle.
         let status = unsafe {
             ripbi_xpress9_encode(
-                self.raw.as_ptr(),
+                handle.0.as_ptr(),
                 original.as_ptr(),
                 input_len,
                 out.as_mut_ptr(),
@@ -211,7 +223,9 @@ impl Encoder {
             )
         };
         if status != 0 {
-            return Err(Error::Corrupt(status));
+            let error = Error::Corrupt(status);
+            self.handle = Err(error);
+            return Err(error);
         }
         out.truncate(written as usize);
         Ok(out)
@@ -219,10 +233,10 @@ impl Encoder {
 }
 
 #[cfg(feature = "encoder")]
-impl Drop for Encoder {
+impl Drop for EncoderHandle {
     fn drop(&mut self) {
-        // SAFETY: as in `Decoder::drop`.
-        unsafe { ripbi_xpress9_encoder_free(self.raw.as_ptr()) }
+        // SAFETY: this handle owns the pointer returned by ripbi_xpress9_encoder_new.
+        unsafe { ripbi_xpress9_encoder_free(self.0.as_ptr()) }
     }
 }
 
@@ -281,6 +295,10 @@ mod tests {
         let mut decoder = Decoder::new().unwrap();
         let mut out = vec![0; chunks[0].len()];
         let cut = &encoded[0][..encoded[0].len() / 2];
-        assert!(decoder.decode_chunk(cut, &mut out).is_err());
+        let failure = decoder.decode_chunk(cut, &mut out).unwrap_err();
+        assert_eq!(decoder.decode_chunk(&encoded[0], &mut out), Err(failure));
+
+        let failure = encoder.encode_chunk(&[]).unwrap_err();
+        assert_eq!(encoder.encode_chunk(&chunks[0]), Err(failure));
     }
 }

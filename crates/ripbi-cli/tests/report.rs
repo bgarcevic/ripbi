@@ -8,8 +8,8 @@ mod common;
 use std::path::PathBuf;
 
 use common::{
-    TempDir, broken_visual_pbip, by_connection, json_payload, mini_pbip, model_into, project_into,
-    report_into, report_path, run_report,
+    TempDir, broken_visual_pbip, by_connection, isolated_cwd, json_payload, mini_pbip, model_into,
+    project_into, report_into, report_path, run_report,
 };
 use ripbi_cli::cli::ReportArgs;
 
@@ -34,7 +34,7 @@ fn only_closing(stdout: &str) -> bool {
 
 #[test]
 fn human_prints_the_mini_fixture_tree() {
-    let (code, stdout, stderr) = report_path(&mini_pbip().join("Mini.pbip"), &std::env::temp_dir());
+    let (code, stdout, stderr) = report_path(&mini_pbip().join("Mini.pbip"), &isolated_cwd());
 
     assert_eq!(code, 0, "the inventory is informational:\n{stderr}");
     assert!(
@@ -67,7 +67,7 @@ fn json_mode_emits_the_v1_schema() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
 
@@ -104,7 +104,7 @@ fn plain_mode_is_one_tab_separated_record_per_row() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     let lines: Vec<&str> = stdout.lines().collect();
@@ -129,7 +129,7 @@ fn broken_bindings_are_attributed_and_do_not_gate_the_exit_code() {
         path: Some(broken_visual_pbip().join("Broken.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "breakage is listed, never failed on:\n{stderr}");
 
@@ -155,7 +155,7 @@ fn broken_bindings_are_attributed_and_do_not_gate_the_exit_code() {
 /// one page, seventeen visuals.
 #[test]
 fn adventure_works_inventories_one_page_seventeen_visuals() {
-    let (code, stdout, stderr) = report_path(&sample_pbip(), &std::env::temp_dir());
+    let (code, stdout, stderr) = report_path(&sample_pbip(), &isolated_cwd());
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("AdventureWorks Sales — 1 page, 17 visuals"));
@@ -166,7 +166,7 @@ fn adventure_works_inventories_one_page_seventeen_visuals() {
         path: Some(sample_pbip()),
         ..ReportArgs::default()
     };
-    let (_, stdout, _) = run_report(&args, &std::env::temp_dir(), "");
+    let (_, stdout, _) = run_report(&args, &isolated_cwd(), "");
     let report = &json_payload(&stdout)["reports"][0];
     assert_eq!(report["pages"].as_array().map(Vec::len), Some(1));
     assert_eq!(
@@ -210,7 +210,7 @@ fn quiet_prints_nothing() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0);
     assert!(stdout.is_empty());
@@ -221,8 +221,7 @@ fn quiet_prints_nothing() {
 /// resolves it.
 #[test]
 fn a_bare_report_folder_pairs_with_its_model() {
-    let (code, stdout, stderr) =
-        report_path(&mini_pbip().join("Mini.Report"), &std::env::temp_dir());
+    let (code, stdout, stderr) = report_path(&mini_pbip().join("Mini.Report"), &isolated_cwd());
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("Mini.Report — 1 page, 1 visual"));
@@ -245,7 +244,7 @@ fn the_pages_view_lists_every_page() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("page  display   hidden  mobile  visuals"));
@@ -265,7 +264,7 @@ fn the_visuals_view_rolls_up_per_visual() {
         path: Some(broken_visual_pbip().join("Broken.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("page      visual  type  fields  unresolved"));
@@ -301,7 +300,7 @@ fn the_fields_view_narrows_by_visual() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(
@@ -326,7 +325,7 @@ fn the_match_filter_finds_every_site_of_a_field() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(table_lines(&stdout), 3, "{stdout}");
@@ -336,7 +335,7 @@ fn the_match_filter_finds_every_site_of_a_field() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("'Sales'[Total]"), "{stdout}");
 }
@@ -350,7 +349,7 @@ fn the_used_view_lists_live_objects_and_excludes_dead() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("kind"), "{stdout}");
@@ -372,7 +371,7 @@ fn the_broken_filter_yields_only_the_broken_rows() {
         path: Some(broken_visual_pbip().join("Broken.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "breakage is listed, never failed on:\n{stderr}");
     assert_eq!(
@@ -398,7 +397,7 @@ fn an_empty_filter_prints_a_note_and_exits_zero() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(only_closing(&stdout), "{stdout}");
@@ -415,7 +414,7 @@ fn filters_narrow_the_json_output() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     let payload = json_payload(&stdout);
@@ -436,7 +435,7 @@ fn page_and_report_level_unresolved_are_itemized() {
         path: Some(golden_report()),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     let payload = json_payload(&stdout);
@@ -481,7 +480,7 @@ fn the_visual_filter_matches_the_type_too() {
         path: Some(sample_pbip()),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("1 visual"), "{stdout}");
@@ -501,7 +500,7 @@ fn the_visual_filter_still_matches_the_hash() {
         path: Some(sample_pbip()),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("11a03bbd46fd39147235"), "{stdout}");
@@ -521,7 +520,7 @@ fn an_empty_visual_filter_names_the_note() {
         path: Some(sample_pbip()),
         ..ReportArgs::default()
     };
-    let (code, _, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, _, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0);
     assert!(stderr.contains("no visuals match zzz*"), "{stderr}");
@@ -538,7 +537,7 @@ fn the_kind_filter_selects_rows() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("measure"), "{stdout}");
@@ -559,7 +558,7 @@ fn the_site_filter_selects_rows() {
         path: Some(golden_report()),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     let rows = stdout.lines().skip(2);
@@ -585,7 +584,7 @@ fn the_kind_filter_keeps_whole_filter_blocks() {
         path: Some(golden_report()),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("Filter1 (Categorical)"), "{stdout}");
@@ -613,7 +612,7 @@ fn intersecting_filters_empty_output_names_the_note() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(only_closing(&stdout), "{stdout}");
@@ -633,7 +632,7 @@ fn the_kind_unresolved_filter_prunes_the_tree() {
         path: Some(broken_visual_pbip().join("Broken.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(
@@ -658,7 +657,7 @@ fn the_used_view_filters_by_kind_and_match() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("measure  'Sales'[Total]"), "{stdout}");
     assert!(!stdout.contains("partition"), "{stdout}");
@@ -669,7 +668,7 @@ fn the_used_view_filters_by_kind_and_match() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("'Sales'[Amount]"), "{stdout}");
     assert!(!stdout.contains("'Sales'[Total]"), "{stdout}");
@@ -680,7 +679,7 @@ fn the_used_view_filters_by_kind_and_match() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
     assert_eq!(code, 0, "{stderr}");
     assert!(
         stdout.contains("table") && stdout.contains("partition"),
@@ -698,7 +697,7 @@ fn an_empty_used_filter_names_the_note() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0);
     assert!(only_closing(&stdout), "{stdout}");
@@ -718,7 +717,7 @@ fn the_used_view_ignores_binding_tree_filters() {
         path: Some(mini_pbip().join("Mini.pbip")),
         ..ReportArgs::default()
     };
-    let (code, stdout, stderr) = run_report(&args, &std::env::temp_dir(), "");
+    let (code, stdout, stderr) = run_report(&args, &isolated_cwd(), "");
 
     assert_eq!(code, 0, "{stderr}");
     assert!(

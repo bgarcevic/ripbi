@@ -149,17 +149,10 @@ fn malformed_archive_returns_an_error() {
 
 #[test]
 fn model_archive_is_detected_by_contents_even_with_a_pbix_extension() {
-    let path = std::env::temp_dir().join(format!(
-        "ripbi-schema-{}-{}.pbix",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("schema.pbix");
     std::fs::copy(fixture("mashup-fallback.pbit"), &path).unwrap();
     let result = semantic_model(&path);
-    std::fs::remove_file(&path).unwrap();
     assert!(result.is_ok(), "{result:?}");
 }
 

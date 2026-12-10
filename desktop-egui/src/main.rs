@@ -550,12 +550,11 @@ impl App {
                     });
                 });
             });
-        if restart {
+        if restart && let Some(staged) = self.staged.take() {
             match staged.apply() {
                 Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 Err(error) => self.error = Some(error),
             }
-            self.staged = None;
         } else if later {
             self.staged = None;
         }

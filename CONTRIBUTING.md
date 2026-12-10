@@ -46,6 +46,14 @@ The `cargo doc` step checks links between Rust API docs. On PowerShell, run
 The standalone desktop package has its own lockfile and platform CI. Run
 `cargo lint-production` from `desktop-egui/` to check its production targets.
 
+CI also runs Semgrep's Rust security rules across the workspace and desktop app,
+including integration tests. Warning- and error-level findings fail the check.
+To run it locally with [pipx](https://pipx.pypa.io/), run this from the repository root.
+
+```sh
+pipx run --spec semgrep==1.188.0 semgrep scan --config p/rust --include '*.rs' --severity WARNING --severity ERROR --error --metrics=off .
+```
+
 ### Rust best practices
 
 | What gets checked | Where it runs |

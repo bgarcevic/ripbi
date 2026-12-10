@@ -20,14 +20,20 @@ use ripbi_core::ingest::{SkipNotice, report};
 use ripbi_core::report::{BindingKind, ReportModel};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let Some(path) = args.iter().find(|arg| !arg.starts_with("--")) else {
+    let mut path = None;
+    let mut dump_bindings = false;
+    for arg in env::args_os().skip(1) {
+        if arg == "--bindings" {
+            dump_bindings = true;
+        } else if path.is_none() && !arg.as_encoded_bytes().starts_with(b"--") {
+            path = Some(arg);
+        }
+    }
+    let Some(path) = path else {
         eprintln!("usage: parse-pbir <.Report folder | definition folder> [--bindings]");
         return ExitCode::from(2);
     };
-    let dump_bindings = args.iter().any(|arg| arg == "--bindings");
-
-    let ingested = match report(Path::new(path)) {
+    let ingested = match report(Path::new(&path)) {
         Ok(ingested) => ingested,
         Err(error) => {
             eprintln!("error: {error}");

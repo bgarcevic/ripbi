@@ -438,8 +438,9 @@ fn compare_root_rebases_a_relative_path_onto_the_other_checkout() {
     }
     let fixture =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mini-pbip");
-    let root = std::env::temp_dir().join(format!("ripbi-bin-compare-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+
     copy(&fixture, &root.join("base"));
     copy(&fixture, &root.join("head"));
     let sales = root.join("head/Mini.SemanticModel/definition/tables/Sales.tmdl");
@@ -457,7 +458,7 @@ fn compare_root_rebases_a_relative_path_onto_the_other_checkout() {
         .current_dir(root.join("head"))
         .args(["scan", "Mini.pbip", "--compare-root", "../base", "--plain"])
         .assert();
-    let _ = std::fs::remove_dir_all(&root);
+
     assert
         .code(1)
         .stdout(predicate::eq("measure\t'Sales'[Draft KPI]\n"));
