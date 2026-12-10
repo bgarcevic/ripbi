@@ -93,6 +93,31 @@ def deps(object_name, *options, model=None, reports=()):
     return _result("deps", [*arguments, *options, *_report_options(reports), "--", object_name])
 
 
+def search(pattern, *options, model=None, reports=(), regex=False, case_sensitive=False):
+    """Find matching DAX and Power Query lines. Use frame('hits') for the matches."""
+    arguments = ["--model", model] if model is not None else []
+    if regex:
+        arguments.append("--regex")
+    if case_sensitive:
+        arguments.append("--case-sensitive")
+    return _result("search", [*arguments, *options, *_report_options(reports), "--", pattern])
+
+
+def filter_paths(from_table=None, to_table=None, *, model=None, long=False,
+                 include_inactive=False, limit=None, offset=None):
+    """Trace filter routes between two tables, or page through long routes with long=True."""
+    arguments = ["--model", model] if model is not None else []
+    if long:
+        arguments.append("--long")
+    if include_inactive:
+        arguments.append("--include-inactive")
+    for flag, value in (("--from", from_table), ("--to", to_table),
+                        ("--limit", limit), ("--offset", offset)):
+        if value is not None:
+            arguments.append(f"{flag}={value}")
+    return _result("filter-paths", arguments)
+
+
 def report(path, *options, reports=()):
     """Inventory reports. Use frame('reports') for the inventories and nested pages."""
     return _result("report", [*options, *_report_options(reports), "--", path])
