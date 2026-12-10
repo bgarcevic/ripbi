@@ -90,6 +90,8 @@ field wells, report-side roots also live in:
 
 - report-, page-, and visual-level filters (`filterConfig`) — the declared field *and*
   the fields inside the condition tree
+- enabled DirectQuery page-refresh change detection. The page implicitly binds the
+  measure marked with `ChangeDetectionMetadata` in the paired model.
 - drillthrough parameters (`pageBinding.parameters[].fieldExpr`)
 - sort definitions (`sortDefinition.sort[].field`)
 - conditional-formatting rule keys

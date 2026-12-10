@@ -10,6 +10,10 @@ mod demo;
 mod fetching;
 mod filter_paths;
 mod inventory;
+#[cfg(test)]
+#[path = "../../crates/ripbi-core/tests/support/where_used.rs"]
+mod where_used;
+
 mod lineage;
 mod lint;
 mod navigation;

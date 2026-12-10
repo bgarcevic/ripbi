@@ -694,7 +694,7 @@ fn unresolved_node(binding: &BrokenBinding) -> UnresolvedNode {
 fn kind_of(target: &FieldTarget) -> &'static str {
     match target {
         FieldTarget::Column { .. } => "column",
-        FieldTarget::Measure { .. } => "measure",
+        FieldTarget::ChangeDetectionMeasure | FieldTarget::Measure { .. } => "measure",
         FieldTarget::HierarchyLevel { .. } => "hierarchy_level",
         FieldTarget::Aggregation { .. } => "aggregation",
         FieldTarget::Written(_) => "written",
@@ -714,6 +714,7 @@ fn site_of(site: &BindingSite) -> String {
         BindingSite::Sort => "sort".to_string(),
         BindingSite::Drillthrough => "drillthrough".to_string(),
         BindingSite::ConditionalFormatting => "conditional_formatting".to_string(),
+        BindingSite::PageRefreshChangeDetection => site.key().into(),
         BindingSite::AltText => "alt_text".to_string(),
         BindingSite::Code { file, line } => format!("app_code:{file}:{line}"),
         BindingSite::Paginated { owner, property } => format!("{owner}/{property}"),

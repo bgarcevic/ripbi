@@ -459,7 +459,7 @@ impl Detail {
             .collect();
         for list in [&mut uses, &mut used_by] {
             list.sort_by_key(|(other, _)| (kind_of(other), short_name(other).to_lowercase()));
-            list.dedup_by(|a, b| a.0 == b.0);
+            list.dedup();
         }
         let mut visuals: Vec<String> = focused
             .bindings
@@ -633,7 +633,7 @@ impl Graph {
         for slice in upstream.into_iter().chain(downstream) {
             for edge in &slice.edges {
                 if let (Some(&from), Some(&to)) = (index.get(&edge.to), index.get(&edge.from))
-                    && seen.insert((from, to))
+                    && seen.insert((from, to, &edge.provenance))
                 {
                     edges.push(Edge {
                         from,
@@ -658,13 +658,11 @@ impl Graph {
                 nodes.len() - 1
             });
             nodes[to].column = nodes[to].column.max(column);
-            if seen.insert((from, to)) {
-                edges.push(Edge {
-                    from,
-                    to,
-                    why: binding.located().to_string(),
-                });
-            }
+            edges.push(Edge {
+                from,
+                to,
+                why: binding.located().to_string(),
+            });
         }
         for (id, kept) in focused.kept.first().into_iter().flatten() {
             if let Some(&i) = index.get(id) {
@@ -996,7 +994,7 @@ fn visual_node(binding: &BindingEdge, column: i32) -> Node {
             .clone()
             .or_else(|| labels.visual_type.clone())
             .unwrap_or_else(|| visual.as_str().to_owned()),
-        (None, Some(page), _) => format!("{page} filters"),
+        (None, Some(page), _) => page.clone(),
         (None, None, Some(report)) => report.to_owned(),
         (None, None, None) => "Report".into(),
     };
@@ -1183,6 +1181,65 @@ pub(crate) mod tests {
             .unwrap();
         let model = root.join("AdventureWorks Sales.SemanticModel");
         load(&crate::analysis::deps_request(&model, &[root]).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn scan_findings_and_lineage_show_the_same_designations_and_page_refresh() {
+        use crate::where_used::{Check, MODEL, REPORT, copy_tree};
+
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ripbi-core/tests/fixtures/where-used");
+        for (check, object, reason) in [
+            (Check::ModelKey, "'Orders'[OrderID]", "model key (isKey)"),
+            (
+                Check::DefaultLabel,
+                "'Orders'[Caption]",
+                "default row label (isDefaultLabel)",
+            ),
+            (
+                Check::PageRefresh,
+                "'Orders'[Poll]",
+                "page-refresh change detection on page 'Order status' (id 'P1') in report 'Operations'",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            copy_tree(&source, dir.path());
+            for enabled in [true, false] {
+                if !enabled {
+                    check.disable(dir.path());
+                }
+                let analysis =
+                    crate::analysis::run(&dir.path().join(MODEL), &[dir.path().join(REPORT)])
+                        .unwrap();
+                let unused = analysis.unused_ids();
+                assert_eq!(unused.contains(object), !enabled);
+                assert!(unused.contains("'Orders'[Control]"));
+                assert!(unused.contains("table 'Dormant'"));
+                if matches!(check, Check::PageRefresh) {
+                    assert_eq!(unused.contains("'Orders'[Revision]"), !enabled);
+                }
+                let explorer = load(&analysis.deps).unwrap();
+                let request = DepsRequest {
+                    object: Some(object.into()),
+                    impact: true,
+                    depth: Some("1".into()),
+                    ..Default::default()
+                };
+                let DepsOutput::Focused(focused) = explorer.view(&request).unwrap() else {
+                    panic!("expected focused lineage")
+                };
+                let graph = Graph::build(&focused, &unused);
+                let found = graph.edges.iter().any(|edge| {
+                    let consumer = &graph.nodes[edge.to];
+                    let expected_consumer = match check {
+                        Check::PageRefresh => consumer.title == "Order status" && consumer.subtitle.contains("Operations"),
+                        _ => matches!(&consumer.what, What::Object(id) if id.to_string() == "table 'Orders'"),
+                    };
+                    expected_consumer && edge.why == reason
+                });
+                assert_eq!(found, enabled, "{object}, {reason}");
+            }
+        }
     }
 
     /// A bound measure lays out with its inputs to the left and its visuals

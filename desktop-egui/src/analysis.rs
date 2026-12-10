@@ -461,18 +461,7 @@ mod tests {
             .unwrap()
     }
 
-    fn copy_tree(source: &Path, destination: &Path) {
-        for entry in fs::read_dir(source).unwrap() {
-            let entry = entry.unwrap();
-            let to = destination.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                fs::create_dir(&to).unwrap();
-                copy_tree(&entry.path(), &to);
-            } else {
-                fs::copy(entry.path(), to).unwrap();
-            }
-        }
-    }
+    use crate::where_used::copy_tree;
 
     #[test]
     fn opening_a_saved_project_uses_its_config_for_preview_scan_and_dependencies() {

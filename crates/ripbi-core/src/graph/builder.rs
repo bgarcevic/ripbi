@@ -54,6 +54,7 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
                 reason: reason.to_string(),
             })
             .collect(),
+        change_detection_measures: Vec::new(),
         filter_flows: Vec::new(),
         unknown_rows: Vec::new(),
     };
@@ -83,6 +84,8 @@ struct Builder {
     edges: HashSet<(NodeIndex, NodeIndex, Provenance)>,
     roots: Vec<(ObjectId, Provenance)>,
     root_set: HashSet<(ObjectId, Provenance)>,
+    /// Model measures carrying the marker referenced implicitly by a CDM page.
+    change_detection_measures: Vec<ObjectId>,
     /// Columns named by M expressions — the supply chain, deliberately not
     /// edges. Key: the column. Value: the expressions that name it.
     m_named: HashMap<ObjectId, Vec<ObjectId>>,
@@ -189,10 +192,14 @@ impl Builder {
                 });
             }
             for measure in &table.measures {
-                self.node(&ObjectId::Measure {
+                let id = ObjectId::Measure {
                     table: table_name.clone(),
                     measure: NameKey::new(&measure.name),
-                });
+                };
+                self.node(&id);
+                if measure.is_change_detection_measure {
+                    self.change_detection_measures.push(id);
+                }
             }
             for partition in &table.partitions {
                 self.node(&ObjectId::Partition {
@@ -263,6 +270,25 @@ impl Builder {
                 };
                 // A used column keeps its table alive.
                 self.edge(&column_id, &table_id, member());
+
+                if column.is_key {
+                    self.edge(
+                        &table_id,
+                        &column_id,
+                        Provenance::Structural {
+                            role: StructuralEdge::ModelKey,
+                        },
+                    );
+                }
+                if column.is_default_label {
+                    self.edge(
+                        &table_id,
+                        &column_id,
+                        Provenance::Structural {
+                            role: StructuralEdge::DefaultRowLabel,
+                        },
+                    );
+                }
 
                 // Columns materialized by the table's own DAX cannot be dropped
                 // independently of it.
@@ -1061,6 +1087,9 @@ impl Builder {
             FieldTarget::Column { table, column } => {
                 self.qualified_outcome(db, index, table, column)
             }
+            FieldTarget::ChangeDetectionMeasure => {
+                TargetOutcome::resolved(self.change_detection_measures.clone())
+            }
             FieldTarget::Measure { measure, .. } => {
                 // Within its report, a report measure shadows a model measure of
                 // the same name.
@@ -1729,6 +1758,7 @@ fn binding_site(kind: BindingKind<'_>) -> BindingSite {
         BindingKind::Sort => BindingSite::Sort,
         BindingKind::Drillthrough => BindingSite::Drillthrough,
         BindingKind::ConditionalFormatting => BindingSite::ConditionalFormatting,
+        BindingKind::PageRefreshChangeDetection => BindingSite::PageRefreshChangeDetection,
         BindingKind::AltText => BindingSite::AltText,
     }
 }

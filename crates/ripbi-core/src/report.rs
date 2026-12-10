@@ -128,7 +128,7 @@ impl Default for DatasetReference {
 /// One page of a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
-    /// Source evidence for diagnostics about page roles and visibility.
+    /// Page settings and source evidence for diagnostics.
     pub metadata: PageMetadata,
     /// Page object name, e.g. `ReportSectionacd41c847407a998c130`. PBIR keys its
     /// folders and files by it, and bookmarks reference pages by it.
@@ -146,10 +146,12 @@ pub struct Page {
     pub visuals: Vec<Visual>,
 }
 
-/// Extra evidence retained for lint diagnostics. A missing optional PBIR
+/// Page settings and evidence retained for lint diagnostics. A missing optional PBIR
 /// property has its schema default. An unreadable value is unknown.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageMetadata {
+    /// This page polls the model-designated change detection measure.
+    pub change_detection: bool,
     /// Canvas height in authored pixels.
     pub height: Option<u64>,
     pub(crate) incomplete_visuals: bool,
@@ -503,6 +505,8 @@ pub struct ReportQuery {
 /// otherwise be guessing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FieldTarget {
+    /// Implicit reference to the model-designated polling measure.
+    ChangeDetectionMeasure,
     /// A column, by its table (`SourceRef.Entity`) and name (`Property`).
     Column {
         /// Owning table as written.
@@ -583,6 +587,7 @@ impl fmt::Display for FieldTarget {
     /// DAX — level references have no DAX syntax.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            FieldTarget::ChangeDetectionMeasure => f.write_str("change detection measure"),
             FieldTarget::Column { table, column } => {
                 write!(f, "{}[{}]", Quoted(table.as_str()), column.as_str())
             }
@@ -648,6 +653,8 @@ pub enum BindingKind<'a> {
     Filter,
     /// A visual's sort-by field.
     Sort,
+    /// An automatic page refresh driven by the model-designated polling measure.
+    PageRefreshChangeDetection,
     /// A drillthrough parameter's bound field.
     Drillthrough,
     /// A field driving a conditional-formatting rule.
@@ -820,6 +827,16 @@ fn extend_with_bookmark_sections<'a>(
 /// from; the two layouts parse to the same shapes and bind identically.
 fn extend_with_page<'a>(out: &mut Vec<BindingRef<'a>>, page: &'a Page, mobile: bool) {
     let page_id = Some(&page.name);
+    if page.metadata.change_detection {
+        out.push(BindingRef {
+            page: page_id,
+            visual: None,
+            bookmark: None,
+            mobile,
+            kind: BindingKind::PageRefreshChangeDetection,
+            target: &FieldTarget::ChangeDetectionMeasure,
+        });
+    }
 
     if let Some(binding) = &page.binding {
         for parameter in &binding.parameters {

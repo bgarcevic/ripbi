@@ -15,6 +15,8 @@ ripbi calls the starting points of a scan *roots*. They include the following so
 
 - Fields used by visuals, filters, slicers, sorts, conditional formatting,
   drillthrough pages, and bookmarks. The desktop and phone layouts both count.
+- A DirectQuery page using change detection keeps its polling measure and the
+  fields read by that measure.
 - Security roles, including filters and permissions on tables and columns.
   The roles themselves are kept.
 - Objects you mark with [`ripbi_keep`](scan/keep.md), for example a measure
@@ -26,7 +28,7 @@ From each starting point, ripbi follows the dependencies it finds.
 | In the model | What the scan keeps |
 |---|---|
 | DAX | A used measure, calculated column, calculation item, KPI, or function keeps the objects its expression uses. If a bare `[Name]` has several possible matches, ripbi keeps all of them. |
-| Tables | A used measure, column, or hierarchy keeps its table. A table keeps its partitions and engine-computed columns. Each ordinary column needs a use of its own. |
+| Tables | A used measure, column, or hierarchy keeps its table. A used table keeps its partitions, engine-computed columns, designated model key, and default row label. |
 | Sorting, grouping, and hierarchies | A used column keeps its sort-by and group-by columns. A used hierarchy keeps its level columns. |
 | Relationships | An active relationship touching a used table keeps both key columns. A used DAX expression can activate an inactive relationship with `USERELATIONSHIP`. ripbi also keeps bridge tables that carry a filter between two used tables. |
 | Power Query | A used query keeps the parameters, other queries, and merge-source tables it needs for refresh. An ordinary column can still be unused even if Power Query produces it. Pass `--power-query` to see which column findings Power Query also names. |

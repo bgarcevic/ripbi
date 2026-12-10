@@ -495,9 +495,33 @@ fn reconcile_pages(
     (order_set.union(&folder_set).cloned().collect(), incomplete)
 }
 
+/// Page refresh retains its mode even when switched off. Both properties must
+/// belong to the same formatting entry (see the where-used fixture).
+pub(super) fn page_change_detection(page: &Value) -> bool {
+    page.pointer("/objects/pageRefresh")
+        .and_then(Value::as_array)
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry
+                    .pointer("/properties/show/expr/Literal/Value")
+                    .and_then(Value::as_str)
+                    == Some("true")
+                    && entry
+                        .pointer("/properties/refreshType/expr/Literal/Value")
+                        .and_then(Value::as_str)
+                        == Some("'CDM'")
+            })
+        })
+}
+
 /// Parses one `page.json`.
 fn page(value: &Value, folder: &str, ctx: &mut Ctx) -> Page {
     check_keys(value, &PAGE_KEYS, ctx, "");
+    let display_name = value
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let change_detection = page_change_detection(value);
     let Some(name) = value.get("name").and_then(Value::as_str) else {
         ctx.notice(
             "/name",
@@ -506,13 +530,14 @@ fn page(value: &Value, folder: &str, ctx: &mut Ctx) -> Page {
         );
         return Page {
             metadata: crate::report::PageMetadata {
+                change_detection,
                 unknown_name: true,
                 unknown_role: true,
                 unknown_visibility: true,
                 ..Default::default()
             },
             name: NameKey::new(folder),
-            display_name: None,
+            display_name,
             is_hidden: false,
             filters: Vec::new(),
             binding: None,
@@ -520,6 +545,7 @@ fn page(value: &Value, folder: &str, ctx: &mut Ctx) -> Page {
         };
     };
     let mut metadata = crate::report::PageMetadata {
+        change_detection,
         height: value.get("height").and_then(Value::as_u64),
         alternate_folder: (folder != name).then(|| folder.to_owned()),
         ..Default::default()
@@ -578,10 +604,7 @@ fn page(value: &Value, folder: &str, ctx: &mut Ctx) -> Page {
     Page {
         metadata,
         name: NameKey::new(name),
-        display_name: value
-            .get("displayName")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        display_name,
         // Hidden pages still bind — the flag is display-only, never liveness.
         is_hidden,
         filters: filter_config(value.get("filterConfig"), ctx, "/filterConfig"),
@@ -2176,14 +2199,9 @@ const PAGE_KEYS: Keys = Keys {
         "pageBinding",
         "type",
         "visibility",
-    ],
-    ignored: &[
-        "displayOption",
-        "height",
         "objects",
-        "visualInteractions",
-        "width",
     ],
+    ignored: &["displayOption", "height", "visualInteractions", "width"],
 };
 
 /// `visual.json` (the visual container; position and grouping are layout).

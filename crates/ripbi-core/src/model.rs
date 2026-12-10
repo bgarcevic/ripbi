@@ -190,6 +190,10 @@ pub struct Column {
     pub kind: ColumnKind,
     /// Hidden from report authors; hidden objects are still live if referenced.
     pub is_hidden: bool,
+    /// The table designates this column as its model key.
+    pub is_key: bool,
+    /// The table designates this column as its default row label.
+    pub is_default_label: bool,
     /// Name of another column in the same table (TOM sortByColumn).
     /// Liveness edge: a used column keeps its sort-by column alive.
     pub sort_by_column: Option<String>,
@@ -294,6 +298,8 @@ pub enum ColumnKind {
 /// A DAX measure.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Measure {
+    /// Designated polling measure for pages using automatic change detection.
+    pub is_change_detection_measure: bool,
     /// The reader recovered only part of the authored expression.
     pub incomplete_expression: bool,
     /// A visibility value was supplied but could not be decoded.
@@ -1534,6 +1540,7 @@ mod tests {
                         },
                     ],
                     measures: vec![Measure {
+                        is_change_detection_measure: false,
                         incomplete_expression: false,
                         unknown_visibility: false,
                         bpa_ignored_rules: Vec::new(),

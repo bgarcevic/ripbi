@@ -181,6 +181,8 @@ fn table(
                 name,
                 kind,
                 is_hidden: bool_value(column, "isHidden"),
+                is_key: bool_value(column, "isKey"),
+                is_default_label: bool_value(column, "isDefaultLabel"),
                 storage: None,
                 sort_by_column: string(column, "sortByColumn"),
                 group_by_columns: column
@@ -232,6 +234,12 @@ fn table(
                     .is_some_and(|lines| lines.iter().any(|line| !line.is_string())),
                 expression: expression(measure, "expression").unwrap_or_default(),
                 is_hidden: bool_value(measure, "isHidden"),
+                is_change_detection_measure: array(measure, "extendedProperties").iter().any(
+                    |property| {
+                        property.get("name").and_then(Value::as_str)
+                            == Some(super::CHANGE_DETECTION_METADATA)
+                    },
+                ),
                 format_string_expression: measure
                     .get("formatStringDefinition")
                     .and_then(|v| expression(v, "expression")),

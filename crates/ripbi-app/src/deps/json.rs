@@ -102,6 +102,7 @@ pub fn write(out: &mut dyn io::Write, output: &DepsOutput) -> Result<(), ScanErr
                     object: id.to_string(),
                     report: edge.report.as_ref().map(|r| r.as_str().to_string()),
                     page: edge.page.as_ref().map(|p| p.as_str().to_string()),
+                    page_display_name: edge.labels.page.clone(),
                     visual: edge.visual.as_ref().map(|v| v.as_str().to_string()),
                     bookmark: edge.bookmark.as_ref().map(|b| b.as_str().to_string()),
                     mobile: edge.mobile,
@@ -235,6 +236,8 @@ struct JsonBinding {
     object: String,
     report: Option<String>,
     page: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_display_name: Option<String>,
     visual: Option<String>,
     bookmark: Option<String>,
     mobile: bool,

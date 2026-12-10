@@ -233,3 +233,29 @@ fn a_legacy_report_folder_parses_its_layout() {
             .any(|binding| binding.target.to_string() == "'Sales'[Amount]")
     );
 }
+
+#[test]
+fn legacy_page_config_counts_only_enabled_change_detection() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = |show, mode| {
+        serde_json::json!({"objects":{"pageRefresh":[{"properties":{
+            "show":{"expr":{"Literal":{"Value":show}}},
+            "refreshType":{"expr":{"Literal":{"Value":mode}}}
+        }}]}})
+        .to_string()
+    };
+    let layout = serde_json::json!({"sections":[
+        {"name":"Enabled", "config":config("true", "'CDM'")},
+        {"name":"Disabled", "config":config("false", "'CDM'")},
+        {"name":"OtherMode", "config":config("true", "'APR'")}
+    ]});
+    std::fs::write(dir.path().join("report.json"), layout.to_string()).unwrap();
+    let parsed = report(dir.path()).unwrap();
+    let bindings = parsed.value.bindings();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(
+        bindings[0].kind,
+        ripbi_core::report::BindingKind::PageRefreshChangeDetection
+    );
+    assert_eq!(bindings[0].page.unwrap().as_str(), "Enabled");
+}

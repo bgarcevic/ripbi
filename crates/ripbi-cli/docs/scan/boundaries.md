@@ -49,6 +49,11 @@ Some uses are easy to miss when you review the report by hand:
   can be the only consumer of a field. Both count. Phone references carry the
   label `mobile layout` and contribute to the root count. Report-level measures
   and bookmarks are read from the desktop report definition.
+- A used table retains its designated model key and default row label. Impact
+  and desktop Lineage identify the owning table for either designation.
+- A DirectQuery report page can poll a measure for changes. An enabled page
+  keeps the designated measure and its inputs live. Impact and Lineage show
+  the consuming report and page. The polling interval alone supplies no binding.
 - An inactive relationship can be used by a live `USERELATIONSHIP` call.
   When nothing activates it, the relationship and columns used only by it can
   appear together as findings.

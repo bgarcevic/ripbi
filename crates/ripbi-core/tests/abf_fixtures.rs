@@ -140,13 +140,17 @@ fn pbix_data_model_is_decoded_when_no_schema_is_present() {
 #[test]
 fn schema_json_wins_over_data_model() {
     let schema = br#"{"model": {"tables": [{"name": "FromJson",
+        "columns": [{"name":"ID","isKey":true},{"name":"Label","isDefaultLabel":true}],
         "partitions": [{"name": "p", "source": {"type": "calculated", "expression": "{1}"}}]}]}}"#;
     let pbix = archive(&[
         ("DataModelSchema", &schema[..]),
         ("DataModel", &b"not an abf"[..]),
     ]);
     let ingested = ingest("both.pbix", &pbix).unwrap();
-    assert_eq!(ingested.value.tables[0].name, "FromJson");
+    let table = &ingested.value.tables[0];
+    assert_eq!(table.name, "FromJson");
+    assert!(table.columns[0].is_key);
+    assert!(table.columns[1].is_default_label);
 }
 
 #[test]
@@ -565,4 +569,28 @@ fn calendar_groups_distinguish_primary_associated_and_time_related_columns() {
     let calendar = &parsed.value.tables[0].calendars[0];
     assert_eq!(calendar.primary_time_units, ["weekOfYear"]);
     assert_eq!(calendar.columns, ["Amount", "ProductKey", "Double"]);
+}
+
+#[test]
+fn column_designations_and_polling_measure_survive_abf_and_pbix() {
+    let sqlite = metadata_db(
+        r#"
+        ALTER TABLE "Column" ADD COLUMN IsKey INTEGER DEFAULT 0;
+        ALTER TABLE "Column" ADD COLUMN IsDefaultLabel INTEGER DEFAULT 0;
+        UPDATE "Column" SET IsKey = 1 WHERE ID = 21;
+        UPDATE "Column" SET IsDefaultLabel = 1 WHERE ID = 22;
+        CREATE TABLE ExtendedProperty (ID INTEGER, ObjectID INTEGER, ObjectType INTEGER, Name TEXT, Type INTEGER, Value TEXT);
+        INSERT INTO ExtendedProperty VALUES (900,15,8,'ChangeDetectionMetadata',1,'{"version":0,"refreshInterval":"PT5S"}');
+    "#,
+    );
+    let abf = single_threaded(&decoded_backup(&sqlite, &Backup::default()), 4096);
+    let pbix = archive(&[("DataModel", &abf)]);
+    for (name, bytes) in [("model.abf", abf), ("model.pbix", pbix)] {
+        let model = ingest(name, &bytes).unwrap().value;
+        let key = column(&model, "Product", "Key");
+        let label = column(&model, "Product", "Category");
+        assert_eq!((key.is_key, key.is_default_label), (true, false));
+        assert_eq!((label.is_key, label.is_default_label), (false, true));
+        assert!(model.tables[0].measures[0].is_change_detection_measure);
+    }
 }

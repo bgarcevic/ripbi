@@ -1,0 +1,10 @@
+table Dormant
+	column ID
+		dataType: int64
+		isKey
+		sourceColumn: ID
+
+	column Label
+		dataType: string
+		isDefaultLabel
+		sourceColumn: Label

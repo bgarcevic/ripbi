@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Opening a second desktop instance preserves an update waiting for restart.
 - XPress9 releases the codec handle after a failed chunk. Later calls on that
   encoder or decoder return the original error.
+- Scan keeps the model key and default row label of a used table, along with
+  measures used for DirectQuery page-refresh change detection and their inputs.
+  CLI Impact and desktop Lineage identify the owning table or consuming report page.
 
 ## [0.16.0] - 2026-12-09
 

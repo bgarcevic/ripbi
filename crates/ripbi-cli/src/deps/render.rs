@@ -407,6 +407,9 @@ fn binding_trie(edges: &[&BindingEdge]) -> Vec<Node> {
 fn site_label(edge: &BindingEdge) -> String {
     let mut label = match &edge.kind {
         BindingSite::FieldWell { role } => role.clone(),
+        BindingSite::PageRefreshChangeDetection if let Some(name) = &edge.labels.page => {
+            format!("{} ({name})", edge.kind)
+        }
         other => other.to_string(),
     };
     if edge.mobile {
