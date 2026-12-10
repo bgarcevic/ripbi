@@ -44,7 +44,7 @@ a release, or set `RIPBI_DESKTOP_INSTALL_DIR` to choose another folder.
    to see why it appears. Filter by table, object name, or type to narrow
    the list.
 
-![AdventureWorks walkthrough from report selection to the ShipDateKey inspector and a highlighted three-hop filter path](../docs/media/ripbi-desktop.gif)
+![AdventureWorks walkthrough showing lint findings, rule coverage, the Essential profile, an unused measure, and the inactive ShipDateKey relationship](../docs/media/ripbi-desktop.gif)
 
 ### Lint a project
 
