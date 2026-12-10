@@ -806,3 +806,39 @@ fn weekly_calendar_category_verdicts_match_the_engine() {
         }
     }
 }
+
+#[test]
+fn interval_literal_does_not_create_a_model_dependency() {
+    use ripbi_core::ObjectId;
+
+    let mut db = model("1");
+    db.tables.push(Table {
+        name: "MONTH".into(),
+        ..Default::default()
+    });
+    let owner = ObjectId::Measure {
+        table: "Probe".into(),
+        measure: "Argument test".into(),
+    };
+    let month = ObjectId::Table {
+        table: "MONTH".into(),
+    };
+    for (expression, reads_month) in [
+        ("COUNTROWS(DATEADD('Probe'[Date], -1, MONTH))", false),
+        (
+            "COUNTROWS('MONTH') + COUNTROWS(DATEADD('Probe'[Date], -1, MONTH))",
+            true,
+        ),
+    ] {
+        db.tables[0].measures[1].expression = expression.into();
+        let graph = DependencyGraph::build(&db, &[]);
+        assert_eq!(
+            graph
+                .producers_of(&owner)
+                .iter()
+                .any(|(id, _)| id == &month),
+            reads_month,
+            "{expression}"
+        );
+    }
+}

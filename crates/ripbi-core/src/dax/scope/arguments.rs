@@ -1,5 +1,6 @@
 //! Argument positions in built-in DAX overloads that require a column.
 //! Some similar-looking functions (including MAXA and MEDIAN) accept a measure.
+use super::super::date_args::DateFunction;
 use super::{Binding, Call, K, ModelIndex, Range, RawRef, RowContexts, Token};
 use crate::{ObjectId, identity::fold_name, model::WeeklyGrain};
 use std::collections::{HashMap, HashSet};
@@ -147,12 +148,10 @@ impl Call {
         let calendar = match self.name.as_str() {
             "STARTOFWEEK" | "ENDOFWEEK" | "DATESWTD" | "PREVIOUSWEEK" | "NEXTWEEK" => i == 0,
             "TOTALWTD" | "OPENINGBALANCEWEEK" | "CLOSINGBALANCEWEEK" => i == 1,
-            "DATEADD" | "PARALLELPERIOD" | "DATESINPERIOD" if i == 0 => {
-                let interval = if self.name == "DATESINPERIOD" { 3 } else { 2 };
-                self.args.get(interval).is_some_and(
-                    |r| matches!(&tokens[r.clone()], [t] if t.text.eq_ignore_ascii_case("WEEK")),
-                )
-            }
+            name if i == 0 => DateFunction::named(name)
+                .filter(|f| *f != DateFunction::DateDiff)
+                .and_then(|f| self.args.get(f.interval_position()))
+                .is_some_and(|r| matches!(&tokens[r.clone()], [t] if t.kind == K::Identifier && t.text.eq_ignore_ascii_case("WEEK"))),
             _ => false,
         };
         if calendar {
