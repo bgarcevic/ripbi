@@ -64,6 +64,10 @@ After tokenization, `src/dax/refs.rs` recognizes these shapes.
    `AND`, `OR`, `EVALUATE`, `DEFINE`): `RETURN [Total]` and `ORDER BY [Year]` are
    unqualified references. DAX makes a table named like a keyword be quoted.
 3. `Table` alone, quoted or bare → a **table use** (`COUNTROWS(Sales)`).
+   A documented enum literal occupying its argument in `DATEADD`, `DATEDIFF`,
+   `DATESINPERIOD`, or `PARALLELPERIOD` contributes no table reference.
+   For example, `MONTH` in `DATEDIFF(a, b, MONTH)` names an interval, while
+   `COUNTROWS('MONTH')` reads the table.
 4. `Name` + `(` → a **call** (function candidate).
 5. `[Name]` alone → unqualified field reference.
 

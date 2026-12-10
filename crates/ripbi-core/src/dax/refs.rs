@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use super::date_args::DateFunction;
 use super::lexer::{Token, TokenKind, tokenize};
 use crate::identity::{FieldRef, NameKey};
 use crate::model::RelationshipColumns;
@@ -71,7 +72,9 @@ pub enum RawRef<'a> {
 /// ```
 #[must_use]
 pub fn references(text: &str) -> Vec<RawRef<'_>> {
-    extract(&tokenize(text))
+    let mut tokens = tokenize(text);
+    tokens.retain(|t| t.kind != TokenKind::Comment);
+    extract(&tokens)
 }
 
 /// Exact pairs from direct USERELATIONSHIP calls, including nested calls.
@@ -199,11 +202,33 @@ impl RawRef<'_> {
 
 pub(super) fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
     let mut out = Vec::new();
+    // Each delimiter has its own argument counter, including table constructors.
+    let mut calls: Vec<(Option<DateFunction>, usize)> = Vec::new();
     let mut index = 0usize;
 
     while index < tokens.len() {
         let token = &tokens[index];
         match token.kind {
+            TokenKind::OpenParen | TokenKind::OpenBrace => {
+                let function = match (token.kind, tokens[..index].last()) {
+                    (TokenKind::OpenParen, Some(name)) if name.kind == TokenKind::Identifier => {
+                        DateFunction::named(name.text)
+                    }
+                    _ => None,
+                };
+                calls.push((function, 0));
+                index += 1;
+            }
+            TokenKind::Comma | TokenKind::Semicolon => {
+                if let Some((_, arg)) = calls.last_mut() {
+                    *arg += 1;
+                }
+                index += 1;
+            }
+            TokenKind::CloseParen | TokenKind::CloseBrace => {
+                calls.pop();
+                index += 1;
+            }
             TokenKind::QuotedTable => {
                 let name = quoted_inner(token.text);
                 // 'Table'[Name] — the qualifier merges with the bracketed name.
@@ -243,6 +268,19 @@ pub(super) fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
                             name: token.text,
                             span: token.start..token.end(),
                         });
+                        index += 1;
+                    }
+                    // A bare identifier occupying an entire enum argument has
+                    // no model target. Quoted and qualified references stay visible.
+                    Some(TokenKind::Comma | TokenKind::Semicolon | TokenKind::CloseParen)
+                        if let Some((Some(function), arg)) = calls.last()
+                            && index > 0
+                            && matches!(
+                                tokens[index - 1].kind,
+                                TokenKind::Comma | TokenKind::Semicolon
+                            )
+                            && function.is_enum_literal(*arg, token.text) =>
+                    {
                         index += 1;
                     }
                     // A bare name — conservatively a table use. A variable or
@@ -597,6 +635,61 @@ mod tests {
         // TRUE resolves to nothing against any model; a variable named like a
         // table can only over-mark usage, which is the safe direction.
         assert_eq!(tables("TRUE && FALSE"), ["TRUE", "FALSE"]);
+    }
+
+    #[test]
+    fn date_enum_literals_are_scoped_to_the_function_and_argument() {
+        for (function, prefix, literals) in [
+            (
+                "DATEDIFF",
+                "TODAY(), TODAY()",
+                "SECOND MINUTE HOUR DAY WEEK MONTH QUARTER YEAR",
+            ),
+            ("DATEADD", "'Calendar', 1", "DAY WEEK MONTH QUARTER YEAR"),
+            ("PARALLELPERIOD", "'Calendar', 1", "WEEK MONTH QUARTER YEAR"),
+            (
+                "DATESINPERIOD",
+                "'Calendar', TODAY(), -1",
+                "DAY WEEK MONTH QUARTER YEAR",
+            ),
+        ] {
+            for literal in literals.split_whitespace() {
+                let text = format!("{function}({prefix}, {literal})");
+                assert!(!tables(&text).contains(&literal), "{text}");
+            }
+        }
+        for extension in ["EXTENDING", "PRECISE", "ENDALIGNED"] {
+            for truncation in ["BLANKS", "ANCHORED"] {
+                let text = format!("DATEADD('Fiscal', 1, WEEK, {extension}, {truncation})");
+                assert_eq!(tables(&text), ["Fiscal"], "{text}");
+            }
+        }
+        for end in ["PRECISE", "ENDALIGNED"] {
+            let text = format!("DATESINPERIOD('Fiscal', TODAY(), -1, WEEK, {end})");
+            assert_eq!(tables(&text), ["Fiscal"], "{text}");
+        }
+    }
+
+    #[test]
+    fn interval_names_in_other_positions_remain_table_references() {
+        assert_eq!(
+            tables(
+                "dateadd /* call */ (MONTH; COUNTROWS({1, 2}); /* interval */ mOnTh) + COUNTROWS('MONTH')"
+            ),
+            ["MONTH", "MONTH"]
+        );
+        assert_eq!(
+            tables("DATEDIFF(TODAY(), TODAY(), COUNTROWS(MONTH)) + My.DateAdd(T, 1, MONTH)"),
+            ["MONTH", "T", "MONTH"]
+        );
+        assert_eq!(tables("PARALLELPERIOD(T, 1, DAY)"), ["T", "DAY"]);
+        assert_eq!(tables("DATEADD(T, 1, HOUR)"), ["T", "HOUR"]);
+        assert_eq!(tables("DATEADD(T, 1, 'MONTH')"), ["T", "MONTH"]);
+        assert_eq!(tables("DATEADD(T, 1, MONTH + 1)"), ["T", "MONTH"]);
+        assert_eq!(
+            fields("DATEADD(T, 1, MONTH[Key])"),
+            [(Some("MONTH"), "Key")]
+        );
     }
 
     #[test]

@@ -34,6 +34,7 @@
 //! assert_eq!(field.to_string(), "'Sales Header'[Net Price]");
 //! ```
 
+mod date_args;
 pub mod duplicates;
 pub mod lexer;
 pub mod refs;
