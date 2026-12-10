@@ -202,7 +202,7 @@ to check, choose **Analyze model**, and select an object to see what references
 it. Download the `ripbi-desktop` archive for your platform.
 [Release downloads](https://github.com/bgarcevic/ripbi/releases/latest) · [Desktop walkthrough](desktop-egui/README.md)
 
-![AdventureWorks walkthrough showing checked reports, an unused measure, and the inactive ShipDateKey relationship](docs/media/ripbi-desktop.gif)
+![AdventureWorks walkthrough showing lint findings, rule coverage, the Essential profile, an unused measure, and the inactive ShipDateKey relationship](docs/media/ripbi-desktop.gif)
 
 ## Output
 

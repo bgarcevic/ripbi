@@ -170,19 +170,14 @@ fn demo() {
     );
     let mut demo = Demo::new();
     demo.hold(1.3);
-    demo.click_label("Tenant");
-    demo.wait_for("Sign in with Microsoft");
-    demo.hold(1.5);
-    demo.click_label("Local files");
-
     // Pick the model. The real button opens a file dialog, so only the click
     // is shown and the model is set as the dialog would.
     let choose = demo
         .harness
         .get_by_label(if cfg!(target_os = "macos") {
-            "Open model…"
+            "Open file or folder…"
         } else {
-            "Open model file…"
+            "Open file…"
         })
         .rect()
         .center();
@@ -193,6 +188,17 @@ fn demo() {
         .set_model(root.join("samples").join("AdventureWorks Sales.pbip"));
     demo.wait_for("1 report will be checked");
     demo.hold(1.7);
+
+    demo.click_control(Role::Button, "Lint project");
+    demo.wait_for("Rules");
+    demo.hold(3.0);
+
+    demo.click_control(Role::Button, "Coverage");
+    demo.hold(2.6);
+    demo.click_control(Role::Button, "Rules");
+    demo.click_label("Why Essential?");
+    demo.wait_for("Relationships, security and dates");
+    demo.hold(3.0);
 
     demo.click_control(Role::Button, "Analyze model");
     demo.wait_for("Last scan checked 1 report");
@@ -218,10 +224,6 @@ fn demo() {
     demo.wait_for("Object details");
     demo.hold(2.6);
 
-    demo.click_control(Role::Button, "Scan coverage");
-    demo.wait_for("AdventureWorks Sales.Report · 1 page · 17 visuals");
-    demo.hold(2.2);
-
     demo.click_control(Role::Button, "Filter paths");
     demo.pick_table("From", "Date");
     demo.pick_table("To", "Sales");
@@ -235,17 +237,6 @@ fn demo() {
     demo.click_control(Role::Button, ship_date);
     demo.wait_for("'Date Role'[By Ship Date]");
     demo.hold(2.8);
-    demo.click_label("List");
-    demo.hold(1.7);
-
-    demo.click_label("Graph");
-    demo.click_control(Role::ComboBox, "Long paths (3+ hops)");
-    let route = "Category → Sales Order · 3 hops";
-    demo.wait_for(route);
-    demo.hold(1.5);
-    demo.click_label(route);
-    demo.wait_for("'Category'[Category] (1) → 'Product'[Category] (*) · single · active");
-    demo.hold(3.0);
 
     let out = std::env::var_os("RIPBI_DEMO_OUT")
         .map_or_else(|| root.join("docs/media/ripbi-desktop.gif"), PathBuf::from);
