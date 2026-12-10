@@ -136,7 +136,7 @@ reinstall binaries you run directly from `target/`. On Windows you may see
 Run `%pip install ripbi` in a notebook cell. Wheels include the CLI for Linux
 x86-64 (glibc 2.28+), Windows x86-64, and Apple Silicon. Upgrade with
 `%pip install --upgrade ripbi`. The [sample Fabric notebook](https://github.com/bgarcevic/ripbi/blob/main/samples/fabric-scan.ipynb)
-builds a small model and report and checks the unused measure.
+downloads the public Revenue Opportunities PBIX and displays its findings.
 
 ```python
 import ripbi
@@ -149,7 +149,8 @@ For scheduled Fabric jobs that install the wheel in a cell, enable the boolean
 `_inlineInstallationEnabled` job parameter. Interactive notebook sessions can
 run the install cell directly.
 
-Pass extra CLI options as separate arguments, such as `"--report", report_path`.
+PBIX files include their report, and PBIP projects identify it. To select reports
+explicitly, use `ripbi.scan(model_path, reports=[report_a, report_b])`.
 Each helper exposes the versioned JSON as `.data`. Use `deps(object_name,
 model=model_path).frame("edges")`, `report(path).frame("reports")`, or
 `lint(path).frame("findings")` for pandas views.

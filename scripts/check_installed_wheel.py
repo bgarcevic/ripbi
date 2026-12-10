@@ -1,4 +1,4 @@
-"""Exercise the installed wheel and the same scan assertions as the Fabric notebook."""
+"""Exercise the installed wheel and the public sample used in the Fabric notebook."""
 
 import json
 import subprocess
@@ -20,11 +20,19 @@ for cell in notebook["cells"]:
     if cell["cell_type"] == "code" and not source.startswith("%pip"):
         exec(compile(source, "fabric-scan.ipynb", "exec"), namespace)
 
-model = namespace["model"]
-report = namespace["report"]
-assert ripbi.report(model, "--report", report).frame("reports").iloc[0]["name"] == "Sales.Report"
-assert "edges" in ripbi.deps("'Sales'[Total]", "--report", report, model=model).data
-assert "findings" in ripbi.lint(model, "--report", report).data
+findings = namespace["findings"]
+assert "'Account'[Account]" in set(findings.loc[findings["category"] == "unused", "id"])
+
+fixture = root / "crates/ripbi-cli/tests/fixtures/mini-pbip"
+model = fixture / "Mini.SemanticModel"
+report = fixture / "Mini.Report"
+expected_unused = set(ripbi.scan(fixture / "Mini.pbip").findings_df()["id"])
+assert "'Sales'[Legacy Total]" in expected_unused
+assert "'Sales'[Total]" not in expected_unused
+assert set(ripbi.scan(model, reports=report).findings_df()["id"]) == expected_unused
+assert Path(ripbi.report(model, reports=[report]).data["reports"][0]["path"]).name == report.name
+assert "edges" in ripbi.deps("'Sales'[Total]", reports=report, model=model).data
+assert "findings" in ripbi.lint(model, reports=report).data
 try:
     ripbi.scan(model / "missing.pbix")
 except ripbi.RipbiError as error:

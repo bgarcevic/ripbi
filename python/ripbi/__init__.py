@@ -76,25 +76,31 @@ def _result(command, arguments, *, cwd=None):
     return ScanResult(data) if command == "scan" else Result(data)
 
 
-def scan(path, *options):
-    """Scan a local model and its reports. Pass extra CLI flags as separate arguments."""
-    return _result("scan", [*options, "--", path])
+def _report_options(reports):
+    if isinstance(reports, (str, os.PathLike)):
+        reports = (reports,)
+    return [arg for path in reports for arg in ("--report", path)]
 
 
-def deps(object_name, *options, model=None):
+def scan(path, *options, reports=()):
+    """Scan a project. Optionally select a report path or a sequence of report paths."""
+    return _result("scan", [*options, *_report_options(reports), "--", path])
+
+
+def deps(object_name, *options, model=None, reports=()):
     """Explore a model object. Use frame('edges') for its dependency edges."""
     arguments = ["--model", model] if model is not None else []
-    return _result("deps", [*arguments, *options, "--", object_name])
+    return _result("deps", [*arguments, *options, *_report_options(reports), "--", object_name])
 
 
-def report(path, *options):
+def report(path, *options, reports=()):
     """Inventory reports. Use frame('reports') for the inventories and nested pages."""
-    return _result("report", [*options, "--", path])
+    return _result("report", [*options, *_report_options(reports), "--", path])
 
 
-def lint(path, *options):
+def lint(path, *options, reports=()):
     """Lint a project. Use frame('findings') for individual findings."""
-    return _result("lint", [*options, "--", path])
+    return _result("lint", [*options, *_report_options(reports), "--", path])
 
 
 def scan_fabric(link, *, allow_incomplete=False):
