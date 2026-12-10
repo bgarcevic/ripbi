@@ -31,6 +31,7 @@ fn concurrent_settings_edits_preserve_comments_and_independent_changes() {
         }
     });
     let text = fs::read_to_string(&config).unwrap();
+    assert!(dir.path().join("ripbi.toml.lock").is_file());
     assert!(text.contains("ignore = ['Legacy*'] # owned by Finance"));
     let cfg = config::find_in(dir.path()).unwrap().unwrap();
     assert_eq!(cfg.config.ignore, ["Legacy*"]);

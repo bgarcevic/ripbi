@@ -5,6 +5,9 @@ __pycache__/
 **/*.rs.bk
 *.pdb
 
+# Persistent lock for project lint settings
+ripbi.toml.lock
+
 # Cargo tooling output
 /coverage
 *.profraw

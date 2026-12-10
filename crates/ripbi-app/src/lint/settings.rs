@@ -9,7 +9,6 @@ use super::{
     policy::{self, Policy},
 };
 use crate::{ScanError, config, discover};
-use sha2::{Digest, Sha256};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
 
 pub(super) fn user_path() -> Option<PathBuf> {
@@ -125,15 +124,12 @@ fn edit(
         .ok_or_else(|| ScanError::new("settings file needs a parent directory"))?;
     fs::create_dir_all(dir)?;
     // A stable lock survives atomic replacement of the actual TOML file.
-    let key = discover::canonical_key(dir).join(path.file_name().unwrap_or_default());
-    let digest = Sha256::digest(key.as_os_str().as_encoded_bytes());
-    let digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(env::temp_dir().join(format!("ripbi-lint-{digest}.lock")))?;
+        .open(path.with_extension("toml.lock"))?;
     lock.lock()?;
     let old = read_existing(&path)?;
     let mut doc = old

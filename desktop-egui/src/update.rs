@@ -47,6 +47,8 @@ pub struct Staged {
     staged: PathBuf,
     /// The installed executable (or bundle) it replaces.
     installed: PathBuf,
+    /// Held until this update is applied or dismissed.
+    lock: fs::File,
 }
 
 /// Starts the background check, or returns `None` for builds that never
@@ -61,7 +63,6 @@ pub fn spawn(ctx: egui::Context) -> Option<Receiver<Staged>> {
     let installed = installed_path().ok()?;
     let target = target_triple()?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).ok()?;
-    sweep(&installed);
     let (sender, receiver) = channel();
     std::thread::spawn(move || {
         let client = Client::new();
@@ -80,8 +81,9 @@ pub fn spawn(ctx: egui::Context) -> Option<Receiver<Staged>> {
 impl Staged {
     /// Moves the staged copy into place and starts it. The caller then closes
     /// this window. On failure the installed copy is put back.
-    pub fn apply(&self) -> Result<(), String> {
+    pub fn apply(self) -> Result<(), String> {
         self.swap()?;
+        drop(self.lock);
         relaunch(&self.installed)
             .map_err(|error| format!("Updated, but cannot restart ripbi: {error}"))
     }
@@ -111,6 +113,8 @@ fn check(
     target: &str,
     installed: &Path,
 ) -> Result<Option<Staged>, String> {
+    let lock = lock_installation(installed).map_err(|error| error.to_string())?;
+    sweep(installed);
     let release = parse_latest_release(&client.text(LATEST_RELEASE_URL)?)?;
     if release.version <= *current {
         return Ok(None);
@@ -130,13 +134,13 @@ fn check(
         return Err(format!("checksum mismatch for {name}"));
     }
     let staging = sibling(installed, STAGING);
-    remove(&staging);
     fs::create_dir(&staging).map_err(|error| io_error("create", &staging, &error))?;
     let staged = unpack(&data, &release.version, &staging).inspect_err(|_| remove(&staging))?;
     Ok(Some(Staged {
         version: release.version,
         staged,
         installed: installed.to_path_buf(),
+        lock,
     }))
 }
 
@@ -162,6 +166,18 @@ fn installed_path() -> Result<PathBuf, String> {
 fn sweep(installed: &Path) {
     remove(&sibling(installed, ASIDE));
     remove(&sibling(installed, STAGING));
+}
+
+/// Keep the lock file in place so every instance locks the same file.
+fn lock_installation(installed: &Path) -> io::Result<fs::File> {
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(sibling(installed, ".ripbi-desktop.update.lock"))?;
+    lock.try_lock()?;
+    Ok(lock)
 }
 
 fn sibling(installed: &Path, name: &str) -> PathBuf {
@@ -496,9 +512,13 @@ mod tests {
             version: Version::new(0, 12, 0),
             staged: staging.join("app"),
             installed: installed.clone(),
+            lock: lock_installation(&installed).unwrap(),
         };
+        assert!(lock_installation(&installed).is_err());
         staged.swap().unwrap();
         assert_eq!(fs::read(&installed).unwrap(), b"new");
         assert!(!dir.path().join(ASIDE).exists());
+        drop(staged);
+        assert!(lock_installation(&installed).is_ok());
     }
 }

@@ -167,6 +167,9 @@ unsigned ripbi_xpress9_encode(void *encoder, const unsigned char *in, unsigned i
         }
     }
     Xpress9EncoderDetach(&detach, handle, in, in_len);
+    if (result == RIPBI_OK && detach.m_uStatus != Xpress9Status_OK) {
+        result = detach.m_uStatus;
+    }
     return result;
 }
 #endif

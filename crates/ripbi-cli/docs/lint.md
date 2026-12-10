@@ -224,6 +224,10 @@ ripbi lint --show-suppressed
 
 Project and model actions edit `ripbi.toml`. Use `--user` to store the ignore for all your projects in `ripbi/lint.toml` under the platform configuration directory (an absolute `XDG_CONFIG_HOME`, or the platform default). `--no-user-config` bypasses personal settings. Matching exceptions accumulate. The last matching exception must be removed for a finding to affect the verdict again.
 
+The CLI and desktop app leave a small lock file beside the settings file so
+concurrent edits are saved in order. You can add `ripbi.toml.lock` to your
+project's `.gitignore`.
+
 The semantic model reader also recognizes the Tabular Editor model or object annotation `BestPracticeAnalyzer_IgnoreRules`, including its historical spelling `BestPractizeAnalyzer_IgnoreRules` when the canonical spelling is absent. Its value is JSON, for example `{"RuleIDs":["EVALUATEANDLOG_SHOULD_NOT_BE_USED_IN_PRODUCTION_MODELS"]}`. A model annotation applies to semantic findings throughout that model. An object annotation applies to findings on that owner. The rule ID matches without case. Existing scan ignore patterns and `ripbi_keep` apply to the unused-object analysis.
 
 ## Automation
