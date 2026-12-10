@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ripbi"
+dynamic = ["version"]
+requires-python = ">=3.9"
+description = "Analyze Power BI semantic models and reports from Python"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-*", "crates/ripbi-core/NOTICE.md"]
+dependencies = ["pandas>=1.5"]
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "crates/ripbi-cli/Cargo.toml"
+targets = [{ name = "ripbi", kind = "bin" }]
+module-name = "ripbi"
+python-source = "python"
+python-packages = ["ripbi"]
+locked = true
+strip = true

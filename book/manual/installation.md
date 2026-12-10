@@ -130,3 +130,31 @@ when using `-q`.
 For a Cargo installation, update with `cargo install ripbi --force`. Rebuild or
 reinstall binaries you run directly from `target/`. On Windows you may see
 `ripbi.exe.old` or `rib.exe.old` after updating. The next update removes it.
+
+## Python and Fabric notebooks
+
+Run `%pip install ripbi` in a notebook cell. Wheels include the CLI for Linux
+x86-64 (glibc 2.28+), Windows x86-64, and Apple Silicon. Upgrade with
+`%pip install --upgrade ripbi`. The [sample Fabric notebook](https://github.com/bgarcevic/ripbi/blob/main/samples/fabric-scan.ipynb)
+builds a small model and report and checks the unused measure.
+
+```python
+import ripbi
+
+result = ripbi.scan("/lakehouse/default/Files/Sales.pbip")
+display(result.findings_df())
+```
+
+For scheduled Fabric jobs that install the wheel in a cell, enable the boolean
+`_inlineInstallationEnabled` job parameter. Interactive notebook sessions can
+run the install cell directly.
+
+Pass extra CLI options as separate arguments, such as `"--report", report_path`.
+Each helper exposes the versioned JSON as `.data`. Use `deps(object_name,
+model=model_path).frame("edges")`, `report(path).frame("reports")`, or
+`lint(path).frame("findings")` for pandas views.
+
+In Fabric, `ripbi.scan_fabric(model_or_report_link)` uses the notebook identity
+to download the model and its consumer reports into temporary storage. The
+usual fetch permissions apply. Pass `allow_incomplete=True` to opt into a scan
+with missing reports.
