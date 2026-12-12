@@ -1368,6 +1368,10 @@ mod tests {
             let graph = DependencyGraph::build(&db, &[&report]);
             let unused = graph.unused_objects();
 
+            let dependencies = graph.field_dependencies(&measure_id("Sales", "Total"));
+            assert!(dependencies.contains(&&table_id("Sales")));
+            assert!(!dependencies.contains(&&relationship_id));
+
             not_unused(&unused, &table_id("Sales"));
 
             // The relationship is a finding; its two tables are the recorded

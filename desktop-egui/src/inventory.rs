@@ -1,28 +1,16 @@
-//! Every object the analysis read, as a filterable tree with two ways in:
-//!
-//! - **Model → reports**: tables and their members, then the model's other
-//!   objects, each drilling down to the report visuals it reaches — directly,
-//!   or through the measures and columns that use it.
-//! - **Reports → model**: reports, pages and visuals, each visual drilling
-//!   down to the fields it binds and on through what those fields use.
-//!
-//! The Inventory tab browses it beside a detail panel; the Lineage tab uses it
-//! to pick the object to focus.
+//! Browse analyzed objects by usage or inspect the fields bound in reports.
+use egui_extras::{Column, TableBuilder};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-
-use eframe::egui::{
-    self, Align, Id, Label, RichText, ScrollArea, Sense, TextEdit,
-    collapsing_header::CollapsingState, vec2,
-};
+use eframe::egui::{self, Align, Label, RichText, Sense, TextEdit};
 use ripbi_app::deps::Explorer;
 use ripbi_app::inventory::Metadata;
 use ripbi_app::output::kind_of;
 use ripbi_core::{BindingEdge, ObjectId};
 
-use crate::lineage::{short_name, tint};
+use crate::lineage::short_name;
 
-/// Compact rows for the detail panel, also indexed by the model tree.
+/// Compact rows for the detail panel, also indexed by the object list.
 pub(crate) fn properties(settings: &Metadata) -> Vec<(&'static str, String)> {
     match settings {
         Metadata::Table { storage_modes } => vec![(
@@ -102,21 +90,27 @@ type Site = (usize, usize, usize);
 
 pub struct Inventory {
     default_mode: Option<String>,
-    tables: Vec<Table>,
-    /// Objects outside tables, by group heading.
-    others: Vec<(&'static str, Vec<Item>)>,
+    items: Vec<Item>,
+    expanded: HashSet<ObjectId>,
+    collapsed_matches: HashSet<ObjectId>,
+    summaries: HashMap<ObjectId, String>,
+    tables: BTreeSet<String>,
+    kinds: BTreeSet<&'static str>,
+    table: Option<String>,
+    kind: Option<&'static str>,
+    usage: Option<bool>,
+    report_search: String,
+    expanded_reports: HashSet<Branch>,
+    collapsed_reports: HashSet<Branch>,
+    pub selection_hidden: bool,
     reports: Vec<Report>,
-    objects: usize,
-    unused: usize,
+    unused: HashSet<ObjectId>,
     visuals: usize,
-    /// What each object uses directly, to drill down from a visual's fields.
-    uses: HashMap<ObjectId, Vec<Item>>,
     /// The visuals each object reaches, to drill down from a model object.
     reach: HashMap<ObjectId, Vec<Reach>>,
     mode: Mode,
     search: String,
-    unused_only: bool,
-    /// Open the model tree to this object and scroll it into view, once.
+    /// Open the list to this object and scroll it into view, once.
     reveal: Option<ObjectId>,
     /// Open the reports tree to this visual and scroll it into view, once.
     reveal_site: Option<Site>,
@@ -128,17 +122,57 @@ struct Item {
     name: String,
     folded: String,
     settings: String,
+    storage: String,
     kind: &'static str,
     unused: bool,
 }
 
-struct Table {
-    name: String,
-    modes: String,
-    folded: String,
-    /// The table object itself; absent only if the graph has members without it.
-    item: Option<Item>,
-    members: Vec<Item>,
+struct TreeRow<'a> {
+    item: &'a Item,
+    child: bool,
+    open: Option<bool>,
+    context: bool,
+}
+
+/// Count every member of the table, independent of the current search.
+fn member_summary(members: &[Item]) -> String {
+    [("column", "columns"), ("measure", "measures")]
+        .into_iter()
+        .filter_map(|(kind, plural)| {
+            let mut total = 0;
+            let mut unused = 0;
+            for member in members.iter().filter(|item| item.kind == kind) {
+                total += 1;
+                unused += usize::from(member.unused);
+            }
+            let label = if total == 1 { kind } else { plural };
+            (total > 0).then(|| format!("{unused}/{total} {label} unused"))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn same_table(a: &Item, b: &Item) -> bool {
+    a.id.owning_table() == b.id.owning_table()
+}
+
+fn set_open<T: Clone + Eq + std::hash::Hash>(
+    expanded: &mut HashSet<T>,
+    collapsed_matches: &mut HashSet<T>,
+    filtered: bool,
+    id: &T,
+    open: bool,
+) {
+    let set = if filtered {
+        collapsed_matches
+    } else {
+        expanded
+    };
+    if open != filtered {
+        set.insert(id.clone());
+    } else {
+        set.remove(id);
+    }
 }
 
 struct Report {
@@ -152,6 +186,7 @@ struct Page {
 }
 
 struct Visual {
+    is_visual: bool,
     title: String,
     kind: String,
     folded: String,
@@ -166,13 +201,14 @@ struct Reach {
 }
 
 impl Item {
-    fn new(id: &ObjectId, unused: &HashSet<String>) -> Self {
+    fn new(id: &ObjectId, unused: &HashSet<ObjectId>) -> Self {
         let name = short_name(id);
         Self {
             folded: name.to_lowercase(),
             settings: String::new(),
+            storage: String::new(),
             kind: kind_of(id),
-            unused: unused.contains(&id.to_string()),
+            unused: unused.contains(id),
             id: id.clone(),
             name,
         }
@@ -201,474 +237,815 @@ fn by_kind_then_name(a: &Item, b: &Item) -> std::cmp::Ordering {
 impl Inventory {
     /// Groups the graph's objects and bindings, and works out what each
     /// object reaches. Run it off the UI thread: it walks the whole graph.
-    pub fn build(explorer: &Explorer, unused: &HashSet<String>) -> Self {
-        let mut tables: BTreeMap<String, Table> = BTreeMap::new();
-        let mut others: BTreeMap<usize, (&'static str, Vec<Item>)> = BTreeMap::new();
-        let mut uses = HashMap::new();
-        let mut objects = 0;
-        let mut unused_count = 0;
+    pub fn build(explorer: &Explorer) -> Self {
+        let unused: HashSet<_> = explorer
+            .graph()
+            .unused_objects()
+            .into_iter()
+            .map(|o| o.id)
+            .collect();
+        let mut items = Vec::new();
+        let mut tables = BTreeSet::new();
+        let mut kinds = BTreeSet::new();
         for id in explorer.object_ids() {
-            let mut used: Vec<Item> = explorer
-                .uses(id)
-                .iter()
-                .map(|(used, _)| Item::new(used, unused))
-                .collect();
-            used.sort_by(by_kind_then_name);
-            used.dedup_by(|a, b| a.id == b.id);
-            uses.insert(id.clone(), used);
-
-            let mut item = Item::new(id, unused);
+            let mut item = Item::new(id, &unused);
             // Index settings separately so they never affect name ordering.
             if let Some(settings) = explorer.metadata.get(id) {
+                item.storage = match settings {
+                    Metadata::Table { storage_modes } => storage_modes.join(", "),
+                    Metadata::Partition { effective_mode, .. } => effective_mode.clone(),
+                    _ => String::new(),
+                };
                 for (_, value) in properties(settings) {
                     item.settings.push(' ');
                     item.settings.push_str(&value.to_lowercase());
                 }
             }
-            objects += 1;
-            unused_count += usize::from(item.unused);
-            let group = match id {
-                ObjectId::Relationship { .. } => Some((0, "Relationships")),
-                ObjectId::Role { .. } => Some((1, "Roles")),
-                ObjectId::Expression { .. } => Some((2, "Power Query expressions")),
-                ObjectId::Function { .. } => Some((3, "Functions")),
-                ObjectId::ReportMeasure { .. } => Some((4, "Report measures")),
-                ObjectId::Bookmark { .. } => Some((5, "Bookmarks")),
-                _ => None,
-            };
-            match (group, id.owning_table()) {
-                (None, Some(table)) => {
-                    let entry = tables
-                        .entry(table.folded().to_owned())
-                        .or_insert_with(|| Table {
-                            name: table.as_str().to_owned(),
-                            modes: String::new(),
-                            folded: table.folded().to_lowercase(),
-                            item: None,
-                            members: Vec::new(),
-                        });
-                    if matches!(id, ObjectId::Table { .. }) {
-                        if let Some(Metadata::Table { storage_modes }) = explorer.metadata.get(id) {
-                            entry.modes = storage_modes.join(", ");
-                        }
-                        entry.item = Some(item);
-                    } else {
-                        entry.members.push(item);
-                    }
-                }
-                (group, _) => {
-                    let (order, heading) = group.unwrap_or((6, "Other"));
-                    others
-                        .entry(order)
-                        .or_insert((heading, Vec::new()))
-                        .1
-                        .push(item);
-                }
+            if let Some(table) = id.owning_table() {
+                tables.insert(table.as_str().to_owned());
             }
+            kinds.insert(item.kind);
+            items.push(item);
         }
-        let mut tables: Vec<Table> = tables.into_values().collect();
-        for table in &mut tables {
-            table.members.sort_by(by_kind_then_name);
+        items.sort_by(|a, b| {
+            let owner = |item: &Item| item.id.owning_table().is_none();
+            owner(a)
+                .cmp(&owner(b))
+                .then_with(|| a.id.owning_table().cmp(&b.id.owning_table()))
+                .then_with(|| by_kind_then_name(a, b))
+        });
+        let summaries = items
+            .chunk_by(same_table)
+            .filter_map(|group| {
+                let (table, members) = group.split_first()?;
+                (table.kind == "table").then(|| (table.id.clone(), member_summary(members)))
+            })
+            .collect();
+        let (reports, visuals) = reports(explorer, &unused);
+        let mut reach = reach(&reports, explorer);
+        for sites in reach.values_mut() {
+            sites.sort_by_key(|site| site.via.is_some());
         }
-        let mut others: Vec<_> = others.into_values().collect();
-        for (_, items) in &mut others {
-            items.sort_by(|a, b| a.folded.cmp(&b.folded));
-        }
-        let (reports, visuals) = reports(explorer, unused);
-        let reach = reach(&reports, &uses);
         Self {
             default_mode: explorer.default_mode.clone(),
             tables,
-            others,
+            expanded: HashSet::new(),
+            collapsed_matches: HashSet::new(),
+            summaries,
+            items,
+            kinds,
+            table: None,
+            kind: None,
+            usage: None,
+            report_search: String::new(),
+            expanded_reports: HashSet::new(),
+            collapsed_reports: HashSet::new(),
+            selection_hidden: false,
             reports,
-            objects,
-            unused: unused_count,
+            unused,
             visuals,
-            uses,
             reach,
             mode: Mode::Model,
             search: String::new(),
-            unused_only: false,
+
             reveal: None,
             reveal_site: None,
         }
     }
 
-    /// Opens the model tree to `id` and scrolls it into view.
+    pub fn unused_ids(&self) -> HashSet<String> {
+        self.unused.iter().map(ToString::to_string).collect()
+    }
+
+    pub fn is_unused(&self, id: &ObjectId) -> bool {
+        self.unused.contains(id)
+    }
+
+    fn reset(&mut self) {
+        self.usage = None;
+        self.table = None;
+        self.kind = None;
+        self.search.clear();
+    }
+
     pub fn reveal(&mut self, id: &ObjectId) {
+        self.mode = Mode::Model;
+        self.reset();
         self.reveal = Some(id.clone());
     }
 
-    /// Draws the mode switch, the filter row and the tree; returns the
-    /// object clicked.
     pub fn ui(&mut self, ui: &mut egui::Ui, selected: Option<&ObjectId>) -> Option<Pick> {
-        ui.horizontal(|ui| {
-            for (mode, text, hover) in [
-                (
-                    Mode::Model,
-                    "Model → reports",
-                    "Tables and objects, each down to the visuals it reaches",
-                ),
-                (
-                    Mode::Reports,
-                    "Reports → model",
-                    "Pages and visuals, each down to the fields it binds and what they use",
-                ),
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.mode, Mode::Model, "Objects");
+            ui.selectable_value(&mut self.mode, Mode::Reports, "Report fields");
+            if let Some(mode) = &self.default_mode {
+                ui.small(format!(
+                    "{} tables · Default mode {mode}",
+                    self.tables.len()
+                ));
+            }
+        });
+        self.selection_hidden = false;
+        if self.mode == Mode::Reports {
+            return self.reports_ui(ui, selected);
+        }
+        let changed = self.filters_ui(ui);
+        let previous_usage = self.usage;
+        let needle = self.search.trim().to_lowercase();
+        let matches = |item: &Item| {
+            let owner = item.id.owning_table();
+            self.kind.is_none_or(|k| k == item.kind)
+                && self
+                    .table
+                    .as_ref()
+                    .is_none_or(|t| owner.is_some_and(|o| o.as_str() == t))
+                && (Filter { needle: &needle }.keeps(item, false)
+                    || owner.is_some_and(|o| o.folded().contains(&needle)))
+        };
+        let mut total = 0;
+        let mut unused = 0;
+        for item in self.items.iter().filter(|item| matches(item)) {
+            total += 1;
+            unused += usize::from(item.unused);
+        }
+        let mut expand_all = None;
+        ui.horizontal_wrapped(|ui| {
+            for (choice, title, n) in [
+                (None, "All", total),
+                (Some(false), "Used", total - unused),
+                (Some(true), "Unused", unused),
             ] {
-                if ui
-                    .selectable_value(&mut self.mode, mode, text)
-                    .on_hover_text(hover)
-                    .clicked()
-                    && mode == Mode::Model
-                    && let Some(id) = selected
-                {
-                    self.reveal = Some(id.clone());
+                ui.selectable_value(&mut self.usage, choice, format!("{title} ({n})"));
+            }
+            if !self.tables.is_empty() {
+                if ui.link("Expand all").clicked() {
+                    expand_all = Some(true);
+                }
+                if ui.link("Collapse all").clicked() {
+                    expand_all = Some(false);
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.search)
-                    .hint_text(match self.mode {
-                        Mode::Model => "Name, type or storage mode…",
-                        Mode::Reports => "Filter visuals and fields…",
-                    })
-                    .desired_width(200.0),
-            );
-            ui.checkbox(&mut self.unused_only, "Unused only");
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{} objects · {} unused · {} visuals",
-                    self.objects, self.unused, self.visuals
-                ))
-                .small()
-                .weak(),
-            );
-            if self.mode == Mode::Model
-                && let Some(mode) = &self.default_mode
-            {
-                ui.label(
-                    RichText::new(format!("· Model default {mode}"))
-                        .small()
-                        .weak(),
-                );
-            }
-        });
-        ui.separator();
+        ui.small("Usage reflects analyzed inputs only. Check external consumers before deleting.");
+        let filtered = self.kind.is_some()
+            || self.table.is_some()
+            || self.usage.is_some()
+            || !needle.is_empty();
+        let changed = changed || previous_usage != self.usage;
+        if changed {
+            self.collapsed_matches.clear();
+        }
+        let visible =
+            |item: &Item| matches(item) && self.usage.is_none_or(|unused| unused == item.unused);
+        let mut rows = Vec::new();
+        self.selection_hidden = selected.is_some();
+        for group in self.items.chunk_by(same_table) {
+            let (table, members) = match group {
+                [table, rest @ ..] if table.kind == "table" => (Some(table), rest),
+                _ => (None, group),
+            };
 
-        let needle = self.search.trim().to_lowercase();
-        let mut view = View {
-            filter: Filter {
-                needle: &needle,
-                unused_only: self.unused_only,
-            },
-            selected,
-            reveal: self.reveal.take(),
-            reveal_site: self.reveal_site.take(),
-            pick: None,
-            jump: None,
-        };
-        let mode = self.mode;
-        ScrollArea::vertical()
-            .auto_shrink(false)
-            .id_salt("inventory-tree")
-            .show(ui, |ui| match mode {
-                Mode::Model => self.model_ui(ui, &mut view),
-                Mode::Reports => self.reports_ui(ui, &mut view),
-            });
-        if let Some(site) = view.jump {
-            self.mode = Mode::Reports;
-            self.reveal_site = Some(site);
-            ui.ctx().request_repaint();
-        }
-        view.pick
-    }
-
-    fn model_ui(&self, ui: &mut egui::Ui, view: &mut View) {
-        let mut shown = false;
-        for table in &self.tables {
-            let named = view.filter.names(&table.folded);
-            let items: Vec<&Item> = table
-                .item
-                .iter()
-                .chain(&table.members)
-                .filter(|item| view.filter.keeps(item, named))
-                .collect();
-            if items.is_empty() {
-                continue;
+            let mut show_members = true;
+            if let Some(table) = table {
+                let context = !visible(table);
+                if !context && selected == Some(&table.id) {
+                    self.selection_hidden = false;
+                }
+                let children = members.iter().any(&visible);
+                if context && !children {
+                    continue;
+                }
+                if let Some(open) = expand_all {
+                    set_open(
+                        &mut self.expanded,
+                        &mut self.collapsed_matches,
+                        filtered,
+                        &table.id,
+                        open,
+                    );
+                }
+                if self
+                    .reveal
+                    .as_ref()
+                    .is_some_and(|id| id.owning_table() == table.id.owning_table())
+                {
+                    self.expanded.insert(table.id.clone());
+                }
+                show_members = if filtered {
+                    !self.collapsed_matches.contains(&table.id)
+                } else {
+                    self.expanded.contains(&table.id)
+                };
+                rows.push(TreeRow {
+                    item: table,
+                    child: false,
+                    open: children.then_some(show_members),
+                    context,
+                });
             }
-            shown = true;
-            let unused = table.members.iter().filter(|item| item.unused).count();
-            let mut text = format!("{}   {}", table.name, table.members.len());
-            if !table.modes.is_empty() {
-                text.push_str(&format!(" · {}", table.modes));
-            }
-            if unused > 0 {
-                text.push_str(&format!(" · {unused} unused"));
-            }
-            let holds = view.holds(&items);
-            group(
-                ui,
-                view.id(("table", &table.folded)),
-                view.filter.active(),
-                holds,
-                RichText::new(text),
-                |ui| {
-                    for item in items {
-                        self.object_ui(ui, item, view);
-                    }
-                },
-            );
-        }
-        for (heading, items) in &self.others {
-            let items: Vec<&Item> = items
-                .iter()
-                .filter(|item| view.filter.keeps(item, false))
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            shown = true;
-            let holds = view.holds(&items);
-            group(
-                ui,
-                view.id(("group", heading)),
-                view.filter.active(),
-                holds,
-                RichText::new(format!("{heading}   {}", items.len())),
-                |ui| {
-                    for item in items {
-                        self.object_ui(ui, item, view);
-                    }
-                },
-            );
-        }
-        if !shown {
-            ui.label(RichText::new("No matching model objects").weak());
-        }
-    }
-
-    /// A model object, drilling down to the visuals it reaches.
-    fn object_ui(&self, ui: &mut egui::Ui, item: &Item, view: &mut View) {
-        let reach = self.reach.get(&item.id).map_or(&[][..], Vec::as_slice);
-        if reach.is_empty() {
-            leaf(ui, |ui| row(ui, item, Some("no visuals"), view));
-            return;
-        }
-        let badge = match reach.len() {
-            1 => "1 visual".to_owned(),
-            n => format!("{n} visuals"),
-        };
-        let id = view.id(("reach", &item.id));
-        CollapsingState::load_with_default_open(ui.ctx(), id, false)
-            .show_header(ui, |ui| row(ui, item, Some(&badge), view))
-            .body(|ui| {
-                for reach in reach {
-                    let (r, p, v) = reach.site;
-                    let report = &self.reports[r];
-                    let page = &report.pages[p];
-                    let visual = &page.visuals[v];
-                    ui.horizontal_wrapped(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                        ui.painter()
-                            .circle_filled(dot.center(), 3.5, tint("visual"));
-                        if ui
-                            .add(egui::Button::selectable(false, &visual.title).wrap())
-                            .on_hover_text("Open this visual under Reports → model")
-                            .clicked()
-                        {
-                            view.jump = Some(reach.site);
-                        }
-                        let mut place = page.name.clone();
-                        if self.reports.len() > 1 {
-                            place = format!("{place} · {}", report.name);
-                        }
-                        ui.label(RichText::new(place).small().weak());
-                        if let Some(via) = &reach.via {
-                            ui.label(
-                                RichText::new(format!("via {}", short_name(via)))
-                                    .small()
-                                    .color(tint(kind_of(via))),
-                            );
-                        }
+            for item in members.iter().filter(|item| visible(item)) {
+                if selected == Some(&item.id) {
+                    self.selection_hidden = false;
+                }
+                if show_members {
+                    rows.push(TreeRow {
+                        item,
+                        child: table.is_some(),
+                        open: None,
+                        context: false,
                     });
                 }
+            }
+        }
+        if rows.is_empty() {
+            ui.weak("No matching objects. Reset the filters to see all objects.");
+            return None;
+        }
+        let width = ui.available_width();
+        let reveal = self
+            .reveal
+            .take()
+            .and_then(|id| rows.iter().position(|i| i.item.id == id));
+        let mut pick = None;
+        let mut toggle = None;
+        tree_grid(ui, false, rows.len(), reveal, changed, |mut row| {
+            let entry = &rows[row.index()];
+            let item = entry.item;
+            let mut arrow = false;
+            let active = selected == Some(&item.id);
+            row.set_selected(active);
+            let mut select = |res: egui::Response| {
+                if res.double_clicked() {
+                    pick = Some(Pick::Open(item.id.clone()));
+                } else if res.clicked() {
+                    pick = Some(Pick::Select(item.id.clone()));
+                }
+            };
+            row.col(|ui| {
+                if entry.child {
+                    ui.add_space(42.0);
+                } else if let Some(open) = entry.open {
+                    arrow = disclosure(ui, open, &item.name);
+                }
+                crate::type_icon::show(ui, item.kind);
+                let mut title = RichText::new(&item.name);
+                if item.kind == "table" {
+                    title = title.strong();
+                }
+                if entry.context {
+                    title = title.weak();
+                }
+                select(
+                    ui.add(
+                        egui::Button::selectable(active, title)
+                            .frame(false)
+                            .truncate(),
+                    )
+                    .on_hover_text(item.id.to_string()),
+                );
             });
+            if width >= 310.0 {
+                row.col(|ui| {
+                    ui.add(
+                        Label::new(crate::label(item.kind))
+                            .selectable(false)
+                            .truncate(),
+                    );
+                });
+            }
+            if width >= 790.0 {
+                row.col(|ui| {
+                    ui.add(Label::new(&item.storage).selectable(false).truncate())
+                        .on_hover_text(&item.storage);
+                });
+            }
+            row.col(|ui| usage(ui, (!entry.context).then_some(item)));
+            if width >= 495.0 {
+                row.col(|ui| {
+                    self.usage_cell(ui, item);
+                });
+            }
+            if arrow {
+                toggle = Some((&item.id, entry.open == Some(false)));
+            } else {
+                select(row.response());
+                if matches!(&pick, Some(Pick::Select(id)) if id == &item.id)
+                    && let Some(open) = entry.open
+                {
+                    toggle = Some((&item.id, !open));
+                    if entry.context {
+                        pick = None;
+                    }
+                }
+            }
+        });
+        if let Some((id, open)) = toggle {
+            set_open(
+                &mut self.expanded,
+                &mut self.collapsed_matches,
+                filtered,
+                id,
+                open,
+            );
+            ui.ctx().request_repaint();
+        }
+        pick
     }
 
-    fn reports_ui(&self, ui: &mut egui::Ui, view: &mut View) {
-        if self.reports.is_empty() {
-            ui.label(RichText::new("No report bindings were read").weak());
+    fn filters_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let previous = (
+            self.kind,
+            self.table.clone(),
+            self.usage,
+            self.search.clone(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 28.0;
+            ui.add(
+                TextEdit::singleline(&mut self.search)
+                    .hint_text("Find object, table or mode")
+                    .desired_width(190.0),
+            );
+            {
+                let picker = egui::ComboBox::from_id_salt("inventory-kind")
+                    .selected_text(self.kind.map_or_else(|| "All types".into(), crate::label))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.kind, None, "All types");
+                        for &kind in &self.kinds {
+                            ui.selectable_value(&mut self.kind, Some(kind), crate::label(kind));
+                        }
+                    });
+                ui.ctx().accesskit_node_builder(picker.response.id, |node| {
+                    node.set_label("Object type")
+                });
+            }
+            let picker = egui::ComboBox::from_id_salt("inventory-table")
+                .selected_text(self.table.as_deref().unwrap_or("All tables"))
+                .truncate()
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.table, None, "All tables");
+                    for name in &self.tables {
+                        ui.selectable_value(&mut self.table, Some(name.clone()), name);
+                    }
+                });
+            ui.ctx()
+                .accesskit_node_builder(picker.response.id, |node| node.set_label("Table filter"));
+            if ui.button("Reset").clicked() {
+                self.reset();
+            }
+        });
+        previous
+            != (
+                self.kind,
+                self.table.clone(),
+                self.usage,
+                self.search.clone(),
+            )
+    }
+
+    fn usage_cell(&self, ui: &mut egui::Ui, item: &Item) {
+        if let Some(summary) = self.summaries.get(&item.id) {
+            ui.add(Label::new(summary).selectable(false).truncate())
+                .on_hover_text(summary);
+        } else if let Some(sites) = self.reach.get(&item.id).filter(|_| !item.unused) {
+            let (r, p, v) = sites[0].site;
+            let page = &self.reports[r].pages[p];
+            let mut label = format!("{} / {}", page.name, page.visuals[v].title);
+            if sites.len() > 1 {
+                label.push_str(&format!(" +{}", sites.len() - 1));
+            }
+            ui.add(Label::new(label).selectable(false).truncate())
+                .on_hover_ui(|ui| {
+                    for site in sites.iter().take(5) {
+                        let (r, p, v) = site.site;
+                        let report = &self.reports[r];
+                        let page = &report.pages[p];
+                        ui.label(format!(
+                            "{} / {} / {}",
+                            report.name, page.name, page.visuals[v].title
+                        ));
+                    }
+                });
+        }
+    }
+
+    pub fn summary(&self, id: &ObjectId) -> Option<&str> {
+        self.summaries
+            .get(id)
+            .map(String::as_str)
+            .filter(|text| !text.is_empty())
+    }
+
+    pub fn via(&self, id: &ObjectId) -> Option<&ObjectId> {
+        self.reach
+            .get(id)?
+            .iter()
+            .find_map(|site| site.via.as_ref())
+    }
+
+    pub fn report_usage(&mut self, ui: &mut egui::Ui, id: &ObjectId) {
+        let sites = self.reach.get(id).map_or(&[][..], Vec::as_slice);
+        if sites.is_empty() {
             return;
         }
-        let mut shown = false;
-        for (r, report) in self.reports.iter().enumerate() {
-            let pages: Vec<ShownPage> = report
-                .pages
-                .iter()
-                .enumerate()
-                .map(|(p, page)| {
-                    let visuals = page
-                        .visuals
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(v, visual)| {
-                            let named = view.filter.names(&visual.folded);
-                            let fields: Vec<&Item> = visual
-                                .fields
-                                .iter()
-                                .filter(|item| view.filter.keeps(item, named))
-                                .collect();
-                            (!fields.is_empty()).then_some((v, visual, fields))
-                        })
-                        .collect::<Vec<_>>();
-                    (p, page, visuals)
+        ui.add_space(8.0);
+        ui.strong(format!("Report usage ({})", sites.len()));
+        let expanded = ui.make_persistent_id(("all-sites", id));
+        let show_all = ui.data(|data| data.get_temp::<bool>(expanded).unwrap_or_default());
+        for site in sites.iter().take(if show_all { sites.len() } else { 3 }) {
+            let (r, p, v) = site.site;
+            let report = &self.reports[r];
+            let page = &report.pages[p];
+            let visual = &page.visuals[v];
+            if ui
+                .link(format!(
+                    "{} / {} / {}",
+                    report.name, page.name, visual.title
+                ))
+                .clicked()
+            {
+                self.mode = Mode::Reports;
+                self.report_search.clear();
+                self.reveal_site = Some(site.site);
+            }
+            if let Some(via) = &site.via {
+                ui.small(format!("Through {via}"));
+            } else {
+                ui.small("Direct reference");
+            }
+        }
+        if sites.len() > 3
+            && ui
+                .link(if show_all {
+                    "Show fewer visuals"
+                } else {
+                    "Show all visuals"
                 })
-                .filter(|(.., visuals)| !visuals.is_empty())
-                .collect();
-            if pages.is_empty() {
+                .clicked()
+        {
+            ui.data_mut(|data| data.insert_temp(expanded, !show_all));
+        }
+    }
+
+    fn reports_ui(&mut self, ui: &mut egui::Ui, selected: Option<&ObjectId>) -> Option<Pick> {
+        if self.reports.is_empty() {
+            ui.weak("No report bindings were read");
+            return None;
+        }
+        let mut changed = false;
+        let mut expand = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 28.0;
+            changed = ui
+                .add(
+                    TextEdit::singleline(&mut self.report_search)
+                        .hint_text("Find a report, page, visual or field")
+                        .desired_width(240.0),
+                )
+                .changed();
+            if ui.button("Reset").clicked() {
+                self.report_search.clear();
+                changed = true;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(count(self.visuals, "visual"));
+            if ui.link("Expand all").clicked() {
+                expand = Some(true);
+            }
+            if ui.link("Collapse all").clicked() {
+                expand = Some(false);
+            }
+        });
+        ui.small("Expand a report and page to see the fields each visual uses.");
+        if changed {
+            self.collapsed_reports.clear();
+        }
+        let needle = self.report_search.trim().to_lowercase();
+        let filter = Filter { needle: &needle };
+        let filtered = filter.active();
+        let target = self.reveal_site.take();
+        if let Some((r, p, v)) = target {
+            self.expanded_reports.extend([
+                Branch::Report(r),
+                Branch::Page(r, p),
+                Branch::Visual((r, p, v)),
+            ]);
+        }
+        let mut open = |branch| {
+            if let Some(value) = expand {
+                set_open(
+                    &mut self.expanded_reports,
+                    &mut self.collapsed_reports,
+                    filtered,
+                    &branch,
+                    value,
+                );
+            }
+            if filtered {
+                !self.collapsed_reports.contains(&branch)
+            } else {
+                self.expanded_reports.contains(&branch)
+            }
+        };
+        let mut rows = Vec::new();
+        let mut reveal = None;
+        for (r, report) in self.reports.iter().enumerate() {
+            let named_report = filter.names(&report.name.to_lowercase());
+            let mut shown = Vec::new();
+            for (p, page) in report.pages.iter().enumerate() {
+                let named_page = named_report || filter.names(&page.name.to_lowercase());
+                let mut visuals = Vec::new();
+                for (v, visual) in page.visuals.iter().enumerate() {
+                    let named = named_page
+                        || filter.names(&visual.folded)
+                        || filter.names(&visual.kind.to_lowercase());
+                    let fields: Vec<_> = visual
+                        .fields
+                        .iter()
+                        .filter(|item| {
+                            filter.keeps(item, named)
+                                || item
+                                    .id
+                                    .owning_table()
+                                    .is_some_and(|t| filter.names(t.folded()))
+                        })
+                        .collect();
+                    if !fields.is_empty() {
+                        visuals.push((v, visual, fields));
+                    }
+                }
+                if !visuals.is_empty() {
+                    shown.push((p, page, visuals));
+                }
+            }
+            if shown.is_empty() {
                 continue;
             }
-            shown = true;
-            let count: usize = report.pages.iter().map(|page| page.visuals.len()).sum();
-            let target = view.reveal_site;
-            group(
-                ui,
-                view.id(("report", r)),
-                view.filter.active(),
-                target.is_some_and(|(tr, ..)| tr == r),
-                RichText::new(format!("{}   {count} visuals", report.name)),
-                |ui| {
-                    for (p, page, visuals) in pages {
-                        group(
-                            ui,
-                            view.id(("page", r, p)),
-                            view.filter.active(),
-                            target.is_some_and(|(tr, tp, _)| (tr, tp) == (r, p)),
-                            RichText::new(format!("{}   {}", page.name, page.visuals.len())),
-                            |ui| {
-                                for (v, visual, fields) in visuals {
-                                    self.visual_ui(ui, (r, p, v), visual, fields, view);
-                                }
-                            },
-                        );
-                    }
-                },
-            );
-        }
-        if !shown {
-            ui.label(RichText::new("No matching visuals").weak());
-        }
-    }
-
-    fn visual_ui(
-        &self,
-        ui: &mut egui::Ui,
-        site: Site,
-        visual: &Visual,
-        fields: Vec<&Item>,
-        view: &mut View,
-    ) {
-        let target = view.reveal_site == Some(site);
-        let mut title = RichText::new(&visual.title).color(tint("visual"));
-        if target {
-            title = title.strong();
-        }
-        let id = view.id(("visual", site));
-        let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, view.filter.active());
-        if target {
-            state.set_open(true);
-        }
-        let mut clicked = false;
-        let mut header = state.show_header(ui, |ui| {
-            let label = ui.add(Label::new(title).wrap().sense(Sense::click()));
-            if !visual.kind.is_empty() && visual.kind != visual.title {
-                ui.label(RichText::new(&visual.kind).small().weak());
-            }
-            if target {
-                label.scroll_to_me(Some(Align::Center));
-            }
-            clicked = label.clicked();
-        });
-        if clicked {
-            header.toggle();
-        }
-        header.body(|ui| {
-            for item in fields {
-                self.uses_ui(ui, item, id, &mut Vec::new(), view);
-            }
-        });
-    }
-
-    /// A bound field, or something it uses, drilling down through what it
-    /// uses. `path` holds the ancestors, so a cycle ends in a leaf.
-    fn uses_ui<'a>(
-        &'a self,
-        ui: &mut egui::Ui,
-        item: &'a Item,
-        parent: Id,
-        path: &mut Vec<&'a ObjectId>,
-        view: &mut View,
-    ) {
-        let uses = self.uses.get(&item.id).map_or(&[][..], Vec::as_slice);
-        if uses.is_empty() || path.contains(&&item.id) {
-            leaf(ui, |ui| row(ui, item, None, view));
-            return;
-        }
-        let id = parent.with(&item.id);
-        let badge = format!("uses {}", uses.len());
-        CollapsingState::load_with_default_open(ui.ctx(), id, false)
-            .show_header(ui, |ui| row(ui, item, Some(&badge), view))
-            .body(|ui| {
-                path.push(&item.id);
-                for used in uses {
-                    self.uses_ui(ui, used, id, path, view);
+            let branch = Branch::Report(r);
+            let report_open = open(branch);
+            rows.push(ReportRow::Group(
+                branch,
+                report_open,
+                &report.name,
+                "report",
+                count(shown.len(), "page"),
+            ));
+            for (p, page, visuals) in shown {
+                let branch = Branch::Page(r, p);
+                let page_open = open(branch);
+                if report_open {
+                    rows.push(ReportRow::Group(branch, page_open, &page.name, "page", {
+                        let n = visuals
+                            .iter()
+                            .filter(|(_, visual, _)| visual.is_visual)
+                            .count();
+                        if n == visuals.len() {
+                            count(n, "visual")
+                        } else if n == 0 {
+                            "Settings only".to_owned()
+                        } else {
+                            format!("{} · settings", count(n, "visual"))
+                        }
+                    }));
                 }
-                path.pop();
+                for (v, visual, fields) in visuals {
+                    let site = (r, p, v);
+                    let branch = Branch::Visual(site);
+                    let visual_open = open(branch);
+                    if !report_open || !page_open {
+                        continue;
+                    }
+                    if target == Some(site) {
+                        reveal = Some(rows.len());
+                    }
+                    let mut info = count(fields.len(), "field");
+                    if !visual.kind.is_empty() && visual.kind != visual.title {
+                        info = format!("{} · {info}", visual.kind);
+                    }
+                    rows.push(ReportRow::Group(
+                        branch,
+                        visual_open,
+                        &visual.title,
+                        if visual.is_visual {
+                            "visual"
+                        } else {
+                            "settings"
+                        },
+                        info,
+                    ));
+                    if visual_open {
+                        rows.extend(fields.into_iter().map(ReportRow::Field));
+                    }
+                }
+            }
+        }
+        if rows.is_empty() {
+            ui.weak("No matching report fields. Reset the search to see all fields.");
+            return None;
+        }
+        let width = ui.available_width();
+        let mut pick = None;
+        let mut toggle = None;
+        tree_grid(ui, true, rows.len(), reveal, changed, |mut row| {
+            let entry = &rows[row.index()];
+            let (depth, title, kind, item) = match entry {
+                ReportRow::Group(branch, _, title, kind, _) => {
+                    (branch.depth(), *title, *kind, None)
+                }
+                ReportRow::Field(item) => (3, item.name.as_str(), item.kind, Some(*item)),
+            };
+            let active = item.is_some_and(|i| selected == Some(&i.id));
+            row.set_selected(active);
+            let mut clicked = false;
+            let mut double = false;
+            row.col(|ui| {
+                if depth > 0 {
+                    let indent = if width < 550.0 { 12.0 } else { 20.0 };
+                    let arrow_space = if item.is_some() { 22.0 } else { 0.0 };
+                    ui.add_space(depth as f32 * indent + arrow_space);
+                }
+                if let ReportRow::Group(_, open, ..) = entry {
+                    clicked = disclosure(ui, *open, title);
+                }
+                crate::type_icon::show(ui, kind);
+                let mut text = RichText::new(title);
+                if depth == 0 {
+                    text = text.strong();
+                }
+                let response = ui
+                    .add(
+                        egui::Button::selectable(active, text)
+                            .frame(false)
+                            .truncate(),
+                    )
+                    .on_hover_text(item.map_or_else(|| title.to_owned(), |i| i.id.to_string()));
+                clicked |= response.clicked();
+                double = response.double_clicked();
             });
+            if width >= 310.0 {
+                row.col(|ui| {
+                    ui.add(Label::new(crate::label(kind)).selectable(false).truncate());
+                });
+            }
+            if width >= 790.0 {
+                row.col(|ui| {
+                    if let Some(table) = item.and_then(|i| i.id.owning_table()) {
+                        ui.add(Label::new(table.as_str()).selectable(false).truncate())
+                            .on_hover_text(table.as_str());
+                    }
+                });
+            }
+            row.col(|ui| {
+                if item.is_some() {
+                    usage(ui, item);
+                }
+            });
+            if width >= 495.0 {
+                row.col(|ui| {
+                    let details = match entry {
+                        ReportRow::Group(_, _, _, _, info) => info.clone(),
+                        ReportRow::Field(field) if width < 790.0 => field.id.to_string(),
+                        ReportRow::Field(_) => "Direct reference".to_owned(),
+                    };
+                    ui.add(Label::new(&details).selectable(false).truncate())
+                        .on_hover_text(details);
+                });
+            }
+            let response = row.response();
+            if clicked || response.clicked() {
+                match entry {
+                    ReportRow::Group(branch, open, ..) => {
+                        toggle = Some((*branch, !open));
+                    }
+                    ReportRow::Field(field) => {
+                        pick = Some(if double || response.double_clicked() {
+                            Pick::Open(field.id.clone())
+                        } else {
+                            Pick::Select(field.id.clone())
+                        });
+                    }
+                }
+            }
+        });
+        if let Some((branch, open)) = toggle {
+            set_open(
+                &mut self.expanded_reports,
+                &mut self.collapsed_reports,
+                filtered,
+                &branch,
+                open,
+            );
+            ui.ctx().request_repaint();
+        }
+        pick
     }
 }
 
-/// One frame's drawing state.
-struct View<'a> {
-    filter: Filter<'a>,
-    selected: Option<&'a ObjectId>,
-    reveal: Option<ObjectId>,
-    reveal_site: Option<Site>,
-    pick: Option<Pick>,
-    /// A visual clicked in the model tree, to open under Reports.
-    jump: Option<Site>,
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum Branch {
+    Report(usize),
+    Page(usize, usize),
+    Visual(Site),
 }
 
-impl View<'_> {
-    /// Tree state lives under its own ids while filtering, so clearing the
-    /// filter returns the tree to how the user left it.
-    fn id(&self, salt: impl std::hash::Hash + std::fmt::Debug) -> Id {
-        Id::unique(("inventory", salt, self.filter.active()))
-    }
-
-    /// Whether `items` hold the object to reveal, so their group opens.
-    fn holds(&self, items: &[&Item]) -> bool {
-        self.reveal
-            .as_ref()
-            .is_some_and(|id| items.iter().any(|item| item.id == *id))
+impl Branch {
+    fn depth(self) -> usize {
+        match self {
+            Self::Report(_) => 0,
+            Self::Page(..) => 1,
+            Self::Visual(_) => 2,
+        }
     }
 }
 
-/// A page with the visuals, and their fields, that pass the filter.
-type ShownPage<'a> = (usize, &'a Page, Vec<(usize, &'a Visual, Vec<&'a Item>)>);
+enum ReportRow<'a> {
+    Group(Branch, bool, &'a str, &'static str, String),
+    Field(&'a Item),
+}
+
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+pub(crate) fn disclosure(ui: &mut egui::Ui, open: bool, name: &str) -> bool {
+    let action = if open { "Collapse" } else { "Expand" };
+    let label = format!("{action} {name}");
+    let button = ui
+        .small_button(if open { "▼" } else { "▶" })
+        .on_hover_text(&label);
+    ui.ctx()
+        .accesskit_node_builder(button.id, |node| node.set_label(label));
+    button.clicked()
+}
+
+fn usage(ui: &mut egui::Ui, item: Option<&Item>) {
+    let text = match item {
+        None => RichText::new("—").weak(),
+        Some(item) if item.unused => RichText::new("Unused").color(ui.visuals().warn_fg_color),
+        Some(_) => RichText::new("Used").strong(),
+    };
+    ui.add(Label::new(text).selectable(false));
+}
+
+fn tree_grid(
+    ui: &mut egui::Ui,
+    reports: bool,
+    len: usize,
+    reveal: Option<usize>,
+    changed: bool,
+    render: impl FnMut(egui_extras::TableRow<'_, '_>),
+) {
+    let width = ui.available_width();
+    let height = ui.text_style_height(&egui::TextStyle::Body) + 12.0;
+    let mut grid = TableBuilder::new(ui)
+        .id_salt(if reports {
+            "inventory-reports"
+        } else {
+            "inventory-list"
+        })
+        .sense(Sense::click() - Sense::FOCUSABLE)
+        .cell_layout(egui::Layout::left_to_right(Align::Center))
+        .column(Column::remainder().clip(true));
+    let mut headers = vec![if reports { "Report" } else { "Model" }];
+    for (min, title, size) in [
+        (310.0, "Type", 84.0),
+        (790.0, if reports { "Table" } else { "Storage" }, 88.0),
+        (0.0, "Usage", 64.0),
+        (
+            495.0,
+            if reports { "Details" } else { "Usage details" },
+            (width * 0.39).min(325.0),
+        ),
+    ] {
+        if width >= min {
+            grid = grid.column(Column::exact(size).clip(true));
+            headers.push(title);
+        }
+    }
+    if let Some(index) = reveal {
+        grid = grid.scroll_to_row(index, Some(Align::Center));
+    } else if changed {
+        grid = grid.scroll_to_row(0, Some(Align::TOP));
+    }
+    grid.header(height, |mut header| {
+        for title in headers {
+            header.col(|ui| {
+                ui.strong(title);
+            });
+        }
+    })
+    .body(|body| body.rows(height, len, render));
+}
 
 /// The tree's filter for one frame.
 struct Filter<'a> {
     needle: &'a str,
-    unused_only: bool,
 }
 
 impl Filter<'_> {
     fn active(&self) -> bool {
-        !self.needle.is_empty() || self.unused_only
+        !self.needle.is_empty()
     }
 
     /// Whether a group's own name matches, keeping all of its members.
@@ -677,83 +1054,17 @@ impl Filter<'_> {
     }
 
     fn keeps(&self, item: &Item, named: bool) -> bool {
-        (!self.unused_only || item.unused)
-            && (self.needle.is_empty()
-                || named
-                || item.folded.contains(self.needle)
-                || item.kind.contains(self.needle)
-                || item.settings.contains(self.needle))
-    }
-}
-
-/// A collapsible group whose wrapped heading also toggles it; `open` forces
-/// it open this frame.
-fn group(
-    ui: &mut egui::Ui,
-    id: Id,
-    default_open: bool,
-    open: bool,
-    text: RichText,
-    body: impl FnOnce(&mut egui::Ui),
-) {
-    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
-    if open {
-        state.set_open(true);
-    }
-    let mut clicked = false;
-    let mut header = state.show_header(ui, |ui| {
-        clicked = ui
-            .add(Label::new(text).wrap().sense(Sense::click()))
-            .clicked();
-    });
-    if clicked {
-        header.toggle();
-    }
-    header.body(body);
-}
-
-/// A row with no children, indented to line up with collapsible siblings.
-fn leaf(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_space(ui.spacing().icon_width);
-        add(ui);
-    });
-}
-
-fn row(ui: &mut egui::Ui, item: &Item, badge: Option<&str>, view: &mut View) {
-    let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-    ui.painter()
-        .circle_filled(dot.center(), 3.5, tint(item.kind));
-    let text = if item.unused {
-        RichText::new(&item.name).color(ui.visuals().weak_text_color())
-    } else {
-        RichText::new(&item.name)
-    };
-    let response = ui
-        .add(egui::Button::selectable(view.selected == Some(&item.id), text).wrap())
-        .on_hover_text(format!("{} · {}", item.kind.replace('_', " "), item.id));
-    if item.unused {
-        ui.label(
-            RichText::new("unused")
-                .small()
-                .color(ui.visuals().warn_fg_color),
-        );
-    } else if let Some(badge) = badge {
-        ui.label(RichText::new(badge).small().weak());
-    }
-    if view.reveal.as_ref() == Some(&item.id) {
-        response.scroll_to_me(Some(Align::Center));
-    }
-    if response.double_clicked() {
-        view.pick = Some(Pick::Open(item.id.clone()));
-    } else if response.clicked() {
-        view.pick = Some(Pick::Select(item.id.clone()));
+        self.needle.is_empty()
+            || named
+            || item.folded.contains(self.needle)
+            || item.kind.contains(self.needle)
+            || item.settings.contains(self.needle)
     }
 }
 
 /// The reports' pages and visuals, in report order, from the live bindings
 /// (bookmark state is left out); the second value counts the visuals.
-fn reports(explorer: &Explorer, unused: &HashSet<String>) -> (Vec<Report>, usize) {
+fn reports(explorer: &Explorer, unused: &HashSet<ObjectId>) -> (Vec<Report>, usize) {
     let key = |name: &Option<ripbi_core::NameKey>| {
         name.as_ref()
             .map_or(String::new(), |name| name.folded().to_owned())
@@ -790,6 +1101,7 @@ fn reports(explorer: &Explorer, unused: &HashSet<String>) -> (Vec<Report>, usize
                 let (title, kind) = visual_label(binding);
                 visuals += usize::from(binding.visual.is_some());
                 page.visuals.push(Visual {
+                    is_visual: binding.visual.is_some(),
                     folded: title.to_lowercase(),
                     title,
                     kind,
@@ -813,7 +1125,7 @@ fn reports(explorer: &Explorer, unused: &HashSet<String>) -> (Vec<Report>, usize
 
 /// For every object, the visuals whose bound fields use it, transitively:
 /// a column reaches the visuals of every measure built on it.
-fn reach(reports: &[Report], uses: &HashMap<ObjectId, Vec<Item>>) -> HashMap<ObjectId, Vec<Reach>> {
+fn reach(reports: &[Report], explorer: &Explorer) -> HashMap<ObjectId, Vec<Reach>> {
     // What each bound field uses, walked once per field.
     let mut upstream: HashMap<&ObjectId, Vec<&ObjectId>> = HashMap::new();
     let mut reach: HashMap<ObjectId, Vec<Reach>> = HashMap::new();
@@ -835,7 +1147,7 @@ fn reach(reports: &[Report], uses: &HashMap<ObjectId, Vec<Item>>) -> HashMap<Obj
                 for field in &visual.fields {
                     let walked = upstream
                         .entry(&field.id)
-                        .or_insert_with(|| walk(&field.id, uses));
+                        .or_insert_with(|| explorer.graph().field_dependencies(&field.id));
                     for &object in walked.iter() {
                         if seen.insert((object, site)) {
                             reach.entry(object.clone()).or_default().push(Reach {
@@ -849,22 +1161,6 @@ fn reach(reports: &[Report], uses: &HashMap<ObjectId, Vec<Item>>) -> HashMap<Obj
         }
     }
     reach
-}
-
-/// Everything `root` uses, transitively, without `root` itself.
-fn walk<'a>(root: &'a ObjectId, uses: &'a HashMap<ObjectId, Vec<Item>>) -> Vec<&'a ObjectId> {
-    let mut seen: HashSet<&ObjectId> = HashSet::from([root]);
-    let mut queue = VecDeque::from([root]);
-    let mut out = Vec::new();
-    while let Some(id) = queue.pop_front() {
-        for used in uses.get(id).into_iter().flatten() {
-            if seen.insert(&used.id) {
-                out.push(&used.id);
-                queue.push_back(&used.id);
-            }
-        }
-    }
-    out
 }
 
 fn report_name(binding: &BindingEdge) -> String {
@@ -927,19 +1223,8 @@ mod tests {
     #[test]
     fn lists_every_object_and_what_reaches_each_visual() {
         let explorer = crate::lineage::tests::sample();
-        let inventory = Inventory::build(&explorer, &HashSet::new());
-        let listed: usize = inventory
-            .tables
-            .iter()
-            .map(|table| table.members.len() + usize::from(table.item.is_some()))
-            .sum::<usize>()
-            + inventory
-                .others
-                .iter()
-                .map(|(_, items)| items.len())
-                .sum::<usize>();
-        assert_eq!(listed, explorer.object_ids().count());
-        assert_eq!(listed, inventory.objects);
+        let inventory = Inventory::build(&explorer);
+        assert_eq!(inventory.items.len(), explorer.object_ids().count());
         assert!(inventory.visuals > 0);
 
         let (field, site) = inventory
@@ -956,7 +1241,7 @@ mod tests {
                         })
                 })
             })
-            .find(|(field, _)| !inventory.uses[&field.id].is_empty())
+            .find(|(field, _)| !explorer.graph().field_dependencies(&field.id).is_empty())
             .expect("a bound field that uses something");
         let direct = &inventory.reach[&field.id];
         assert!(
@@ -964,7 +1249,7 @@ mod tests {
                 .iter()
                 .any(|reach| reach.site == site && reach.via.is_none())
         );
-        let used = &inventory.uses[&field.id][0].id;
+        let used = explorer.graph().field_dependencies(&field.id)[0];
         assert!(inventory.reach[used].iter().any(|reach| reach.site == site));
     }
 }

@@ -2,7 +2,7 @@
 //! runs, called with typed inputs and returning typed results. Notes the scan
 //! makes along the way are collected for the coverage tab.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -36,14 +36,45 @@ pub struct ScanOptions {
     pub queries_item: String,
 }
 
+pub type MemberTotals = std::collections::BTreeMap<&'static str, usize>;
+
+fn member_totals(
+    model: &ripbi_core::TabularDatabase,
+) -> HashMap<ripbi_core::NameKey, MemberTotals> {
+    let mut totals = HashMap::new();
+    for table in &model.tables {
+        totals.insert(
+            ripbi_core::NameKey::new(&table.name),
+            MemberTotals::from([
+                ("column", table.columns.len()),
+                ("measure", table.measures.len()),
+                ("hierarchy", table.hierarchies.len()),
+                ("partition", table.partitions.len()),
+                (
+                    "calculation_item",
+                    table
+                        .calculation_group
+                        .as_ref()
+                        .map_or(0, |g| g.items.len()),
+                ),
+            ]),
+        );
+    }
+    for relationship in &model.relationships {
+        if let Some(counts) = totals.get_mut(&ripbi_core::NameKey::new(&relationship.from_table)) {
+            *counts.entry("relationship").or_default() += 1;
+        }
+    }
+    totals
+}
+
 #[derive(Debug)]
 pub struct Analysis {
     pub output: ScanOutput,
+    pub unused_tables: HashSet<ripbi_core::NameKey>,
+    pub member_totals: HashMap<ripbi_core::NameKey, MemberTotals>,
     pub query_logged: bool,
     pub options: ScanOptions,
-    /// Unused objects omitted from the findings list because they already
-    /// existed in the baseline. Inventory and lineage show the current model.
-    existing_unused: Vec<String>,
     pub filter_graph: std::sync::Arc<FilterGraph>,
     pub report_coverage: Vec<ReportCoverage>,
     /// Additional report inputs chosen in setup, before discovery or config defaults.
@@ -55,22 +86,10 @@ pub struct Analysis {
 }
 
 impl Analysis {
+    #[cfg(test)]
     pub fn unused_ids(&self) -> HashSet<String> {
-        let unverified = self.output.compare.iter().flat_map(|compare| {
-            compare
-                .unverified
-                .iter()
-                .filter(|entry| entry.kind != "auto_date_time")
-                .map(|entry| &entry.id)
-        });
-        self.output
-            .findings
-            .iter()
-            .map(|finding| &finding.id)
-            .chain(&self.existing_unused)
-            .chain(unverified)
-            .cloned()
-            .collect()
+        let explorer = crate::lineage::load(&self.deps).unwrap();
+        crate::inventory::Inventory::build(&explorer).unused_ids()
     }
 
     /// The `{ result, diagnostics }` export: `result` is exactly what
@@ -426,14 +445,10 @@ fn scan_with(
                 })
                 .collect();
             Ok(Analysis {
+                member_totals: member_totals(&outcome.model),
+                unused_tables: outcome.unused_tables,
                 query_logged: outcome.query_logged,
                 options: options.clone(),
-                existing_unused: outcome
-                    .existing
-                    .findings
-                    .into_iter()
-                    .map(|finding| finding.id)
-                    .collect(),
                 filter_graph: graph.into(),
                 report_coverage,
                 selected_reports: selected_reports.to_vec(),

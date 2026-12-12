@@ -44,6 +44,17 @@ a release, or set `RIPBI_DESKTOP_INSTALL_DIR` to choose another folder.
    to see why it appears. Filter by table, object name, or type to narrow
    the list.
 
+**Unused tables** counts tables the scan found unused. They start collapsed.
+Expand a table to inspect its reported members. **Unused objects in active
+tables** counts individual findings. These tables start expanded, with
+folder icons to show that only their listed members are flagged.
+
+The **Unused members** column compares matching findings with the total of
+each type in the table. Search and type filters expand matching groups.
+The scan determines the table's status before filtering or comparing with a
+baseline. **Largest first** ranks individual objects across tables when sizes
+are available.
+
 ![AdventureWorks walkthrough showing lint findings, rule coverage, the Essential profile, an unused measure, and the inactive ShipDateKey relationship](../docs/media/ripbi-desktop.gif)
 
 ### Lint a project
@@ -149,12 +160,42 @@ including while a new scan is pending.
 | --- | --- |
 | Where is a broken reference? | Open **Broken references** for the report, page, visual and field well or filter. For a broken DAX expression, **Defined in** shows its source file and the declaration line when available. Expand **Report locations** to see affected bindings from this scan. |
 | Which measures share an expression? | Open **Lint → Findings** and look for the **Duplicate measures** rule under the semantic model. Expand **Shared DAX** to read the expression. |
-| Which tables use DirectQuery? | In **Inventory → Model → reports**, search for `DirectQuery`. Select a partition to compare its declared and effective modes. |
-| How does a relationship filter rows? | Expand **Relationships** in **Inventory** and select a relationship. **Settings** shows its active state, cardinality, cross-filter direction, row-level security direction and referential integrity assumption. |
-| Which visuals use this column or measure? | In **Inventory**, choose **Model → reports** and expand the field. For the fields used by a particular visual, choose **Reports → model**. |
+| Which tables use DirectQuery? | In **Inventory → Objects**, search for `DirectQuery`. Select a partition to compare its declared and effective modes. |
+| How does a relationship filter rows? | In **Inventory → Objects**, filter by type and select a relationship. **Settings** shows its active state, cardinality, cross-filter direction, row-level security direction and referential integrity assumption. |
+| Which visuals use this column or measure? | Select the field in **Inventory → Objects**. Under **Report usage**, follow a link to the visual. To start from a visual, open **Report fields** and search for its name. |
 | What would a change to this measure affect? | Choose **Show lineage** on the object. Its dependencies appear on the left and its consumers on the right. Click a node to follow it. Hide **Objects** to give the graph more room. |
 | Where did we use this expression? | In **Search expressions**, enter text from a DAX or Power Query expression. Each match includes its line and column. You can match case, use a regular expression, or restrict the search to one language. Double-click a result to see its lineage. |
 | How can one table filter another? | In **Filter paths**, choose the **From** and **To** tables. Choose **Swap** to check the reverse direction. |
+
+### Check what is used
+
+Open **Inventory → Objects** and expand a table to browse its columns,
+measures and other members. The table row shows how many columns and measures
+are unused across the whole table, even when filters hide some members.
+A used table can still contain unused columns.
+
+Search by name or setting, then narrow the
+list by table or type. **All**, **Used** and **Unused** count objects that
+match those filters. Matching tables expand automatically. A dash in the
+usage column marks a parent shown only to provide context. **Reset** clears all filters.
+
+The **Usage details** column previews a page and visual for fields used
+in reports. Hover for more locations or select a field for clickable links.
+The details panel stays in place as you browse.
+
+**Report fields** uses the same expandable rows. Expand a report, page and
+visual to see its fields. Select a field to inspect the model object, or
+double-click it to open lineage. Search opens matching branches automatically.
+
+Select a measure to see its DAX and the objects it **Depends on**. Follow a
+column to see which measures refer to it under **Used by**. A reference from
+an unused measure alone leaves the column unused. **Report usage** identifies
+direct bindings and shows which field connects a visual to an indirect dependency.
+
+Usage covers the analyzed inputs before scan ignores and baseline comparisons.
+Model requirements such as security roles can keep an object in use even without
+a visual. Check reports and other consumers outside the analysis before removing
+an unused object.
 
 ### Follow a filter path
 

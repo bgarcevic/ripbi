@@ -281,6 +281,76 @@ fn broken_references_show_where_each_binding_or_expression_is_defined() {
 }
 
 #[test]
+fn unused_table_keeps_its_members_together_and_search_reveals_them() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
+    let mut harness = analyze_model(&model);
+    harness.set_size(egui::vec2(1150.0, 900.0));
+    harness.run_ok();
+    let findings = &harness.state().analysis.as_ref().unwrap().output.findings;
+    let indices: Vec<_> = (0..findings.len()).collect();
+    let unused_tables = &harness.state().analysis.as_ref().unwrap().unused_tables;
+    let rows = crate::grouped_findings(findings, unused_tables, &indices, &Default::default());
+    harness.get_by_label("Unused tables · 1");
+    let active_count = findings
+        .iter()
+        .filter(|f| f.table.as_ref().is_some_and(|t| !unused_tables.contains(t)))
+        .count();
+    harness.get_by_label(&format!("Unused objects in active tables · {active_count}"));
+    harness.get_by_label("Collapse Customer");
+    harness.get_by_label_contains("5 of 7 columns · 1 of 1 hierarchy");
+    harness.get_by_label("'Customer'[City]");
+    harness.get_by_label("Unused table");
+    let mut displayed: Vec<_> = rows.iter().filter_map(|row| row.index).collect();
+    displayed.sort_unstable();
+    assert_eq!(displayed, indices);
+    let name = "Time Intelligence";
+    let header = rows
+        .iter()
+        .position(|row| row.group.is_some_and(|t| t.as_str() == name))
+        .unwrap();
+    let group = &rows[header];
+    let table = &findings[group.index.unwrap()];
+    assert_eq!(table.kind, "table");
+    let members = &rows[header + 1..][..group.members];
+    assert!(
+        members
+            .iter()
+            .all(|row| row.child && findings[row.index.unwrap()].table == table.table)
+    );
+    let column = members
+        .iter()
+        .map(|row| &findings[row.index.unwrap()])
+        .find(|f| f.kind == "column")
+        .unwrap()
+        .id
+        .clone();
+    let table_id = table.id.clone();
+    assert!(harness.query_by_label(&column).is_none());
+    harness.get_by_label("Expand Time Intelligence").click();
+    harness.run_ok();
+    let parent = harness.get_by_label(&table_id).rect();
+    let child = harness.get_by_label(&column).rect();
+    assert!(parent.left() < child.left() && parent.bottom() < child.top());
+    harness.get_by_label("Collapse Time Intelligence").click();
+    harness.run_ok();
+    assert!(harness.query_by_label(&column).is_none());
+    assert!(harness.state().unused.selected.is_none());
+    harness.get_by_label("Collapse Customer").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("'Customer'[City]").is_none());
+    let search = harness.get_by_label("Find an object or table");
+    search.focus();
+    search.type_text(&column);
+    harness.run_ok();
+    harness.get_by_label("1 matching object");
+    harness.get_by_label("1 unused");
+    harness.get_by_label("Unused table");
+    harness.get_by_label(&column).click();
+    harness.run_ok();
+    assert!(harness.state().unused.selected.is_some());
+}
+
+#[test]
 fn largest_first_keeps_unknown_sizes_last_and_preserves_selection() {
     use ripbi_app::output::UnusedStorage;
     use ripbi_core::{SizeBasis, StorageStats};

@@ -10,6 +10,7 @@ mod demo;
 mod fetching;
 mod filter_paths;
 mod inventory;
+mod type_icon;
 #[cfg(test)]
 #[path = "../../crates/ripbi-core/tests/support/where_used.rs"]
 mod where_used;
@@ -26,7 +27,7 @@ mod tenant;
 mod tenant_browser;
 mod update;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,8 +40,8 @@ use eframe::egui::{
 use egui_extras::{Column, TableBuilder};
 use fetching::{Answer, Event, Tone};
 use ripbi_app::fetch::AuthMode;
-use ripbi_app::output::{Finding, ScanOutput, format_bytes};
-use ripbi_core::{SizeBasis, ingest};
+use ripbi_app::output::{Finding, format_bytes};
+use ripbi_core::{NameKey, SizeBasis, ingest};
 
 const SETUP_ACTION_SIZE: egui::Vec2 = egui::vec2(128.0, 34.0);
 
@@ -198,6 +199,7 @@ struct UnusedView {
     query: String,
     kind: Option<String>,
     largest_first: bool,
+    collapsed: HashSet<NameKey>,
     /// Index into `analysis.output.findings`, independent of the display order.
     selected: Option<usize>,
 }
@@ -984,13 +986,16 @@ impl App {
     }
 
     fn show(&mut self, analysis: Analysis) {
-        let unused = analysis.unused_ids();
-        self.lineage = Some(lineage::Lineage::new(analysis.deps.clone(), unused));
+        self.lineage = Some(lineage::Lineage::new(analysis.deps.clone()));
         self.search = Some(search::Search::new(&analysis.deps));
         self.path_job = None;
         self.model_paths = None;
         self.setup_preview = None;
         self.paths = filter_paths::View::default();
+        self.unused = UnusedView {
+            collapsed: analysis.unused_tables.clone(),
+            ..Default::default()
+        };
         self.analysis = Some(analysis);
         self.editing_inputs = false;
         self.tab = match self.pending_scan_destination.take() {
@@ -1005,7 +1010,6 @@ impl App {
             Some(startup::ScanDestination::Broken) => Tab::Broken,
             None => Tab::Unused,
         };
-        self.unused = UnusedView::default();
     }
 
     fn pending_input_change(&self) -> Option<&'static str> {
@@ -1225,7 +1229,7 @@ impl App {
         let mut trace = None;
         match self.tab {
             Tab::Unused => {
-                trace = unused_tab(ui, r, &kinds, &mut self.unused);
+                trace = unused_tab(ui, analysis, &kinds, &mut self.unused);
             }
             Tab::Broken => broken::show(ui, &analysis.output),
             Tab::Dates => dates_tab(ui, analysis),
@@ -1261,12 +1265,155 @@ impl App {
     }
 }
 
+/// A table can be a finding itself or just context for member findings.
+/// Keep indices into the original scan so ordering never changes selection.
+struct UnusedRow<'a> {
+    section: Option<(&'static str, usize, &'static str)>,
+    index: Option<usize>,
+    group: Option<&'a NameKey>,
+    members: usize,
+    by_kind: analysis::MemberTotals,
+    child: bool,
+}
+
+impl UnusedRow<'_> {
+    fn section(title: &'static str, count: usize, description: &'static str) -> Self {
+        Self {
+            section: Some((title, count, description)),
+            index: None,
+            group: None,
+            members: 0,
+            by_kind: Default::default(),
+            child: false,
+        }
+    }
+
+    fn breakdown(&self, totals: Option<&analysis::MemberTotals>) -> String {
+        self.by_kind
+            .iter()
+            .map(|(&kind, &matching)| {
+                let total = totals
+                    .and_then(|counts| counts.get(kind))
+                    .copied()
+                    .filter(|&n| n >= matching);
+                let n = total.unwrap_or(matching);
+                let members = if kind == "hierarchy" && n != 1 {
+                    format!("{n} hierarchies")
+                } else {
+                    count_label(n, &label(kind))
+                };
+                if total.is_some() {
+                    format!("{matching} of {members}")
+                } else {
+                    members
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    fn object(index: usize, child: bool) -> Self {
+        Self {
+            section: None,
+            index: Some(index),
+            group: None,
+            members: 0,
+            by_kind: Default::default(),
+            child,
+        }
+    }
+}
+
+fn grouped_findings<'a>(
+    findings: &'a [Finding],
+    unused_tables: &HashSet<NameKey>,
+    indices: &[usize],
+    collapsed: &HashSet<NameKey>,
+) -> Vec<UnusedRow<'a>> {
+    #[derive(Default)]
+    struct Group {
+        table: Option<usize>,
+        members: Vec<usize>,
+    }
+    let mut groups = BTreeMap::<&NameKey, Group>::new();
+    let mut standalone = Vec::new();
+    for &index in indices {
+        let finding = &findings[index];
+        let Some(table) = &finding.table else {
+            standalone.push(UnusedRow::object(index, false));
+            continue;
+        };
+        let group = groups.entry(table).or_default();
+        if finding.kind == "table" {
+            group.table = Some(index);
+        } else {
+            group.members.push(index);
+        }
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(name, _)| !unused_tables.contains(*name));
+    let mut rows = Vec::with_capacity(indices.len() + groups.len());
+    let table_count = groups.partition_point(|(name, _)| unused_tables.contains(*name));
+    let active_count = groups[table_count..]
+        .iter()
+        .map(|(_, g)| g.members.len())
+        .sum();
+    if table_count > 0 {
+        rows.push(UnusedRow::section(
+            "Unused tables",
+            table_count,
+            "The scan found no active use of these tables.",
+        ));
+    }
+    for (position, (name, group)) in groups.into_iter().enumerate() {
+        if position == table_count {
+            rows.push(UnusedRow::section(
+                "Unused objects in active tables",
+                active_count,
+                "These tables are in use. Only the listed objects are flagged.",
+            ));
+        }
+        let mut by_kind = analysis::MemberTotals::new();
+        if position >= table_count {
+            for &i in &group.members {
+                *by_kind.entry(findings[i].kind).or_default() += 1;
+            }
+        }
+        rows.push(UnusedRow {
+            section: None,
+            index: group.table,
+            group: Some(name),
+            members: group.members.len(),
+            by_kind,
+            child: false,
+        });
+        if !collapsed.contains(name) {
+            rows.extend(
+                group
+                    .members
+                    .into_iter()
+                    .map(|index| UnusedRow::object(index, true)),
+            );
+        }
+    }
+    if !rows.is_empty() && !standalone.is_empty() {
+        rows.push(UnusedRow::section(
+            "Other unused objects",
+            standalone.len(),
+            "These objects have no parent table.",
+        ));
+    }
+    rows.extend(standalone);
+    rows
+}
+
 fn unused_tab(
     ui: &mut egui::Ui,
-    output: &ScanOutput,
+    analysis: &Analysis,
     kinds: &[&str],
     view: &mut UnusedView,
 ) -> Option<String> {
+    let output = &analysis.output;
     let unused = &output.findings;
     if unused.is_empty() {
         view.selected = None;
@@ -1305,9 +1452,13 @@ fn unused_tab(
         query,
         kind,
         largest_first,
+        collapsed,
         selected,
     } = view;
     let mut trace = None;
+    let grouped = unused.iter().any(|f| f.table.is_some());
+    let previous_kind = kind.clone();
+    let mut changed = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = 32.0;
         let picker_width = 148.0;
@@ -1328,6 +1479,7 @@ fn unused_tab(
         );
         ui.ctx()
             .accesskit_node_builder(search.id, |node| node.set_label("Find an object or table"));
+        changed = search.changed();
         let lens = search.rect.left_center() + egui::vec2(13.0, -1.0);
         let stroke = egui::Stroke::new(1.4, ui.visuals().weak_text_color());
         ui.painter().circle_stroke(lens, 4.5, stroke);
@@ -1348,10 +1500,26 @@ fn unused_tab(
         ui.ctx()
             .accesskit_node_builder(picker.id, |node| node.set_label("Object type"));
         if output.unused_storage.is_some() {
-            ui.checkbox(largest_first, "Largest first");
+            changed |= ui
+                .checkbox(largest_first, "Largest first")
+                .on_hover_text("Rank individual findings across all tables by size")
+                .changed();
         }
     });
     ui.add_space(4.0);
+    changed |= previous_kind != *kind;
+    if changed {
+        collapsed.clear();
+        if query.is_empty() && kind.is_none() && !*largest_first {
+            collapsed.clone_from(&analysis.unused_tables);
+            if let Some(name) = selected
+                .and_then(|i| unused.get(i))
+                .and_then(|f| f.table.as_ref())
+            {
+                collapsed.remove(name);
+            }
+        }
+    }
     let needle = query.to_lowercase();
     let mut rows: Vec<usize> = unused
         .iter()
@@ -1374,13 +1542,31 @@ fn unused_tab(
         });
     }
 
-    if selected.is_some_and(|index| rows.binary_search(&index).is_err()) {
-        *selected = None;
-    }
     if *largest_first {
         rows.sort_by_key(|&index| {
             std::cmp::Reverse(unused[index].storage.and_then(|stats| stats.bytes))
         });
+    }
+    let grouped = grouped && !*largest_first;
+    let rows = if grouped {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Grouped by table");
+            if ui.link("Expand all").clicked() {
+                collapsed.clear();
+            }
+            if ui.link("Collapse all").clicked() {
+                collapsed.extend(rows.iter().filter_map(|&i| unused[i].table.clone()));
+                changed = true;
+            }
+        });
+        grouped_findings(unused, &analysis.unused_tables, &rows, collapsed)
+    } else {
+        rows.into_iter()
+            .map(|index| UnusedRow::object(index, false))
+            .collect()
+    };
+    if selected.is_some_and(|i| !rows.iter().any(|row| row.index == Some(i))) {
+        *selected = None;
     }
     if let Some(index) = *selected {
         let finding = &unused[index];
@@ -1434,7 +1620,7 @@ fn unused_tab(
         .cell_layout(Layout::left_to_right(Align::Center))
         .column(Column::remainder().at_least(90.0).clip(true))
         .column(Column::exact((table_width * 0.24).clamp(72.0, 200.0)))
-        .column(Column::exact((table_width * 0.18).clamp(64.0, 140.0)))
+        .column(Column::exact((table_width * 0.18).clamp(100.0, 140.0)))
         .column(Column::exact(38.0));
     let has_sizes = output.unused_storage.is_some();
     let table = if has_sizes {
@@ -1442,11 +1628,22 @@ fn unused_tab(
     } else {
         table
     };
+    let table = if changed {
+        table.scroll_to_row(0, Some(Align::TOP))
+    } else {
+        table
+    };
+    let mut toggle = None;
     table
         .header(row_height, |mut header| {
-            for title in ["Object", "Table", "Type", "Refs"]
-                .into_iter()
-                .chain(has_sizes.then_some("Size"))
+            for title in [
+                "Object",
+                if grouped { "Unused members" } else { "Table" },
+                "Type",
+                "Refs",
+            ]
+            .into_iter()
+            .chain(has_sizes.then_some("Size"))
             {
                 header.col(|ui| {
                     ui.label(RichText::new(title).strong().size(12.0));
@@ -1458,22 +1655,61 @@ fn unused_tab(
         .body(|mut body| {
             body.ui_mut().shrink_clip_rect(table_rect);
             let painter = body.ui_mut().painter().clone();
-            body.rows(row_height, rows.len(), |mut row| {
-                let index = rows[row.index()];
-                let f = &unused[index];
-                let is_selected = *selected == Some(index);
+            let clip = painter.clip_rect();
+            let heights = rows.iter().map(|entry| {
+                if entry.section.is_some() {
+                    row_height * 1.8
+                } else {
+                    row_height
+                }
+            });
+            body.heterogeneous_rows(heights, |mut row| {
+                let entry = &rows[row.index()];
+                if let Some((title, count, description)) = entry.section {
+                    row.col(|ui| {
+                        ui.set_clip_rect(clip);
+                        ui.set_width(clip.width() - 8.0);
+                        ui.vertical(|ui| {
+                            ui.add_space(3.0);
+                            ui.strong(format!("{title} · {count}"));
+                            ui.add(
+                                egui::Label::new(RichText::new(description).small().weak())
+                                    .truncate(),
+                            )
+                            .on_hover_text(description);
+                        });
+                    });
+                    return;
+                }
+                let finding = entry.index.map(|index| &unused[index]);
+                let table_unused = entry
+                    .group
+                    .is_some_and(|name| analysis.unused_tables.contains(name));
+                let is_selected = finding.is_some() && *selected == entry.index;
                 row.set_selected(is_selected);
-                let mut pick = |response: egui::Response| {
-                    if response.clicked() {
-                        *selected = Some(index);
-                    }
-                    if response.double_clicked() {
-                        trace = Some(f.id.clone());
-                    }
-                };
+                let mut arrow = false;
+                let mut clicked = false;
+                let mut double = false;
                 row.col(|ui| {
+                    if let Some(name) = entry.group
+                        && entry.members > 0
+                    {
+                        arrow = inventory::disclosure(ui, !collapsed.contains(name), name.as_str());
+                    } else if entry.child {
+                        ui.add_space(42.0);
+                    }
+                    type_icon::show(
+                        ui,
+                        finding.map_or(if table_unused { "table" } else { "folder" }, |f| f.kind),
+                    );
+                    let title = match (finding, entry.group) {
+                        (Some(f), Some(_)) => RichText::new(&f.id).strong(),
+                        (Some(f), None) => RichText::new(&f.id),
+                        (None, Some(name)) => RichText::new(name.as_str()).strong(),
+                        _ => return,
+                    };
                     let object = ui.add(
-                        egui::Button::selectable(is_selected, &f.id)
+                        egui::Button::selectable(is_selected, title)
                             .frame(false)
                             .truncate(),
                     );
@@ -1485,36 +1721,105 @@ fn unused_tab(
                             egui::StrokeKind::Inside,
                         );
                     }
-                    pick(object);
+                    clicked = object.clicked();
+                    double = object.double_clicked();
+                    if let Some(f) = finding {
+                        object.on_hover_text(&f.id);
+                    } else {
+                        object.on_hover_text(if table_unused {
+                            "The table is unused in this scan. Only matching members are shown."
+                        } else {
+                            "The table is in use. Only the listed members were flagged as unused."
+                        });
+                    }
                 });
+                if let Some(name) = entry.group
+                    && !table_unused
+                {
+                    let breakdown = entry.breakdown(analysis.member_totals.get(name));
+                    row.col(|ui| {
+                        let space = clip.right() - ui.min_rect().left() - 8.0;
+                        ui.set_clip_rect(clip);
+                        ui.set_width(space.max(1.0));
+                        ui.add(
+                            egui::Label::new(RichText::new(&breakdown).weak())
+                                .selectable(false)
+                                .truncate(),
+                        )
+                        .on_hover_text(format!(
+                            "{breakdown}\nMatching unused findings out of all members of each type."
+                        ));
+                    });
+                    if arrow || clicked || row.response().clicked() {
+                        toggle = Some(name);
+                    }
+                    return;
+                }
                 row.col(|ui| {
-                    ui.add(
-                        egui::Label::new(f.table.as_ref().map_or("—", |t| t.as_str()))
+                    if grouped {
+                        if entry.members > 0 {
+                            ui.add(
+                                egui::Label::new(format!("{} unused", entry.members))
+                                    .selectable(false)
+                                    .truncate(),
+                            )
+                            .on_hover_text("Matching unused members, excluding the table itself");
+                        }
+                    } else {
+                        ui.add(
+                            egui::Label::new(
+                                finding
+                                    .and_then(|f| f.table.as_ref())
+                                    .map_or("—", |t| t.as_str()),
+                            )
                             .selectable(false)
                             .truncate(),
-                    );
+                        );
+                    }
                 });
                 row.col(|ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(label(f.kind)).weak())
-                            .selectable(false)
-                            .truncate(),
-                    );
+                    let text = if table_unused {
+                        RichText::new("Unused table")
+                            .strong()
+                            .color(hue(ui, Tone::Warn))
+                    } else {
+                        RichText::new(finding.map_or_else(String::new, |f| label(f.kind))).weak()
+                    };
+                    ui.add(egui::Label::new(text).selectable(false).truncate());
                 });
                 row.col(|ui| {
-                    ui.add(egui::Label::new(f.used_by.len().to_string()).selectable(false));
+                    if let Some(f) = finding {
+                        ui.add(egui::Label::new(f.used_by.len().to_string()).selectable(false));
+                    }
                 });
                 if has_sizes {
                     row.col(|ui| {
-                        let size = finding_size(f).unwrap_or_else(|| "—".into());
-                        ui.add(egui::Label::new(size).selectable(false));
+                        if let Some(f) = finding {
+                            let size = finding_size(f).unwrap_or_else(|| "—".into());
+                            ui.add(egui::Label::new(size).selectable(false));
+                        }
                     });
                 }
                 let response = row.response();
                 painter.hline(response.rect.x_range(), response.rect.bottom(), rule);
-                pick(response);
+                if arrow || (finding.is_none() && (clicked || response.clicked())) {
+                    toggle = entry.group;
+                } else if let Some(f) = finding {
+                    if clicked || response.clicked() {
+                        *selected = entry.index;
+                    }
+                    if double || response.double_clicked() {
+                        trace = Some(f.id.clone());
+                    }
+                }
             });
         });
+    if let Some(name) = toggle {
+        if !collapsed.remove(name) {
+            collapsed.insert(name.clone());
+        }
+        ui.ctx().request_repaint();
+    }
     trace
 }
 
@@ -2112,8 +2417,8 @@ mod tests {
     fn narrow_findings_workspace_opens_details_below_and_closes_them_on_filter() {
         let model = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../samples/AdventureWorks Sales.SemanticModel");
-        let output = analysis::run(&model, &[]).unwrap().output;
-        let id = &output.findings[0].id;
+        let analysis = analysis::run(&model, &[]).unwrap();
+        let id = &analysis.output.findings[0].id;
         let mut traced = None;
         let mut harness = Harness::builder()
             .with_size(egui::vec2(570.0, 400.0))
@@ -2126,7 +2431,7 @@ mod tests {
             })
             .build_ui_state(
                 |ui, app: &mut App| {
-                    if let Some(target) = unused_tab(ui, &output, &[], &mut app.unused) {
+                    if let Some(target) = unused_tab(ui, &analysis, &[], &mut app.unused) {
                         traced = Some(target);
                     }
                 },
