@@ -98,6 +98,7 @@ pub(crate) fn metadata(db: &TabularDatabase, mut add: impl FnMut(ObjectId, Metad
                 PartitionSource::M { .. } => "M",
                 PartitionSource::Calculated { .. } => "calculated",
                 PartitionSource::Query { .. } => "query",
+                PartitionSource::Entity { .. } => "entity",
                 PartitionSource::Other { kind } => kind.as_deref().unwrap_or("unknown"),
             };
             add(
