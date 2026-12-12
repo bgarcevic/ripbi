@@ -326,7 +326,7 @@ pub(super) fn load(
     explicit_pair: bool,
 ) -> Result<Ingested<ReportModel>> {
     if is_data_agent(path) {
-        return agent::load(path, names, service_id, explicit_pair);
+        return Ok(agent::load(path, names, service_id, explicit_pair));
     }
     let mut skips = Vec::new();
     let mut files = Vec::new();

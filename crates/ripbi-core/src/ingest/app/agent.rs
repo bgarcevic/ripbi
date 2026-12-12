@@ -261,7 +261,7 @@ pub(super) fn load(
     names: &[&str],
     id: Option<&str>,
     explicit: bool,
-) -> crate::Result<Ingested<ReportModel>> {
+) -> Ingested<ReportModel> {
     let mut skips = vec![];
     let inputs = sources(root, &mut skips);
     let mut value = ReportModel {
@@ -335,5 +335,5 @@ pub(super) fn load(
             "no Data Agent semantic source could be matched to the selected model",
         ));
     }
-    Ok(Ingested { value, skips })
+    Ingested { value, skips }
 }
