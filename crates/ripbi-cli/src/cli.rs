@@ -32,6 +32,14 @@ pub enum Command {
     )]
     Lint(LintArgs),
 
+    /// List model objects, partition storage modes and relationship settings.
+    #[command(
+        before_help = INVENTORY_EXAMPLES,
+        after_help = "Run ripbi inventory --help for object types and exit codes.",
+        after_long_help = INVENTORY_HELP
+    )]
+    Inventory(InventoryArgs),
+
     /// Print what ripbi sees in a report: pages → visuals → fields.
     #[command(after_help = REPORT_EXAMPLES)]
     Report(ReportArgs),
@@ -224,6 +232,61 @@ Examples:
   ripbi search --regex \"SUMX?\\(\"     # a regular expression
   ripbi search USERELATIONSHIP --plain | cut -f2 | sort -u  # the objects, once each
   ripbi search DIVIDE --json";
+
+const INVENTORY_EXAMPLES: &str = "Examples:
+  ripbi inventory Sales.pbip
+  ripbi inventory --type partition,relationship
+  ripbi inventory --table Sales --json";
+
+const INVENTORY_HELP: &str = "Object types:
+  table, column, measure, hierarchy, partition, relationship, role,
+  calculation_item, expression, function
+
+Without a path, use the configured target or discover a project here.
+Exit codes: 0 success, 2 invalid input or read error.
+Docs: https://bgarcevic.github.io/ripbi/inventory.html
+Issues: https://github.com/bgarcevic/ripbi/issues";
+
+/// Select model declarations without requiring a report.
+#[derive(Args, Debug)]
+pub struct InventoryArgs {
+    /// Project folder, .pbip, .SemanticModel, .bim, .pbix, .pbit or .abf
+    #[arg(value_name = "PATH")]
+    pub path: Option<PathBuf>,
+    /// Explicit model or project instead of PATH or discovery
+    #[arg(long, value_name = "PATH", conflicts_with = "path")]
+    pub model: Option<PathBuf>,
+    /// Only this table and its objects, including relationships from it
+    #[arg(long, value_name = "NAME")]
+    pub table: Option<String>,
+    /// Select object types, repeatable or comma-separated
+    #[arg(
+        long = "type",
+        value_name = "TYPE",
+        value_delimiter = ',',
+        hide_possible_values = true,
+        value_parser = clap::builder::PossibleValuesParser::new(ripbi_app::inventory::KINDS.iter().copied())
+    )]
+    pub types: Vec<String>,
+    /// Show counts by type
+    #[arg(short = 's', long, conflicts_with_all = ["plain", "json"])]
+    pub summary: bool,
+    /// Print structured JSON
+    #[arg(long, conflicts_with = "plain")]
+    pub json: bool,
+    /// Print one tab-separated record per object
+    #[arg(long)]
+    pub plain: bool,
+    /// Print nothing. The exit code indicates success or error
+    #[arg(short = 'q', long)]
+    pub quiet: bool,
+    /// Disable colored output
+    #[arg(long)]
+    pub no_color: bool,
+    /// Never prompt for project selection
+    #[arg(long)]
+    pub no_input: bool,
+}
 
 /// Arguments for the model's directed filter-path query.
 #[derive(Args, Debug)]
@@ -772,11 +835,11 @@ mod tests {
                 Some("model"),
                 "{name} must declare --model first — the inputs lead the help"
             );
-            // A filter path consumes only a model. Its next input is the source table.
-            let second = if name == "filter-paths" {
-                "from"
-            } else {
-                "reports"
+            // Model-only commands have no report input.
+            let second = match name {
+                "filter-paths" => "from",
+                "inventory" => "table",
+                _ => "reports",
             };
             assert_eq!(
                 options.get(1).map(String::as_str),

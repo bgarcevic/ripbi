@@ -594,3 +594,33 @@ fn column_designations_and_polling_measure_survive_abf_and_pbix() {
         assert!(model.tables[0].measures[0].is_change_detection_measure);
     }
 }
+
+#[test]
+fn catalog_modes_and_security_filters_preserve_codes_and_defaults() {
+    use ripbi_core::{PartitionMode, SecurityFilter};
+    let db = metadata_db(
+        r#"
+        ALTER TABLE "Model" ADD COLUMN DefaultMode INTEGER DEFAULT 1;
+        ALTER TABLE "Partition" ADD COLUMN Mode INTEGER DEFAULT 2;
+        UPDATE "Partition" SET Mode = 5 WHERE ID = 23;
+        UPDATE "Partition" SET Mode = 99 WHERE ID = 42;
+        ALTER TABLE "Relationship" ADD COLUMN SecurityFilteringBehavior INTEGER DEFAULT 3;
+        ALTER TABLE "Relationship" ADD COLUMN RelyOnReferentialIntegrity INTEGER DEFAULT 1;
+    "#,
+    );
+    let backup = decoded_backup(&db, &Backup::default());
+    let model = ingest("metadata.abf", &backup).unwrap().value;
+    let sales = &model.tables[0].partitions[0];
+    assert_eq!(sales.mode, PartitionMode::Default);
+    assert_eq!(sales.effective_mode(&model), &PartitionMode::DirectQuery);
+    assert_eq!(
+        model.tables[1].partitions[0].mode,
+        PartitionMode::DirectLake
+    );
+    assert_eq!(
+        model.tables[2].partitions[0].mode,
+        PartitionMode::Other("99".into())
+    );
+    assert_eq!(model.relationships[0].security_filter, SecurityFilter::None);
+    assert!(model.relationships[0].rely_on_referential_integrity);
+}

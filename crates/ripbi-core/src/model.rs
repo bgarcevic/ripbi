@@ -50,7 +50,7 @@ pub(crate) fn is_keep_annotation(name: &str) -> bool {
 /// Normalized semantic model, regardless of source format (TMDL, model.bim,
 /// .pbix DataModelSchema or DataModel, .abf). Downstream code never branches on
 /// source format.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabularDatabase {
     /// Database compatibility level if the input supplies it.
     pub compatibility_level: Option<u32>,
@@ -61,6 +61,8 @@ pub struct TabularDatabase {
     pub bpa_ignored_rules: Vec<String>,
     /// Model name, when the source format records one.
     pub name: Option<String>,
+    /// Declared TOM defaultMode. Omission implies Import.
+    pub default_mode: PartitionMode,
     /// Tables in source order.
     pub tables: Vec<Table>,
     /// Relationships between table columns.
@@ -76,6 +78,25 @@ pub struct TabularDatabase {
     /// segments, hierarchy and relationship indexes). Only `.abf`/PBIX
     /// `DataModel` inputs carry storage; every other format leaves `None`.
     pub storage_bytes: Option<u64>,
+}
+
+impl Default for TabularDatabase {
+    fn default() -> Self {
+        Self {
+            // PBIX stores Import explicitly where TMDL omits the model default.
+            default_mode: PartitionMode::Import,
+            compatibility_level: None,
+            bpa_objects: Default::default(),
+            bpa_ignored_rules: Vec::new(),
+            name: None,
+            tables: Vec::new(),
+            relationships: Vec::new(),
+            roles: Vec::new(),
+            expressions: Vec::new(),
+            functions: Vec::new(),
+            storage_bytes: None,
+        }
+    }
 }
 
 /// A table and everything defined on it.
@@ -154,6 +175,7 @@ impl Table {
     /// let top_products = Table {
     ///     name: "Top Products".to_string(),
     ///     partitions: vec![Partition {
+    ///         mode: Default::default(),
     ///         name: "Top Products".to_string(),
     ///         source: PartitionSource::Calculated {
     ///             expression: "TOPN(10, Products, Products[Sales])".to_string(),
@@ -167,6 +189,7 @@ impl Table {
     /// let imported = Table {
     ///     name: "Products".to_string(),
     ///     partitions: vec![Partition {
+    ///         mode: Default::default(),
     ///         name: "Products".to_string(),
     ///         source: PartitionSource::M { expression: "Sql.Database(...)".to_string() },
     ///     }],
@@ -355,11 +378,43 @@ pub struct Kpi {
     pub trend_expression: Option<String>,
 }
 
+/// Declared storage mode, independent of the partition's source language.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PartitionMode {
+    /// Inherit the model's default mode.
+    #[default]
+    Default,
+    /// Load data into the model.
+    Import,
+    /// Query the source at run time.
+    DirectQuery,
+    /// Push data into the model.
+    Push,
+    /// Use Import or DirectQuery depending on the query.
+    Dual,
+    /// Read data from the lake.
+    DirectLake,
+    /// Unrecognized name or catalog code.
+    Other(String),
+}
+
+impl Partition {
+    /// Resolve an omitted or inherited mode without losing the declaration.
+    pub fn effective_mode<'a>(&'a self, model: &'a TabularDatabase) -> &'a PartitionMode {
+        match self.mode {
+            PartitionMode::Default => &model.default_mode,
+            _ => &self.mode,
+        }
+    }
+}
+
 /// A partition supplying a table's rows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Partition {
     /// Partition name.
     pub name: String,
+    /// Declared storage mode. See [Self::effective_mode] for inheritance.
+    pub mode: PartitionMode,
     /// The partition's source query and its language.
     pub source: PartitionSource,
 }
@@ -419,6 +474,20 @@ pub struct RefreshPolicy {
     pub change_detection: Option<String>,
 }
 
+/// How a relationship propagates row-level security filters.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SecurityFilter {
+    /// Propagate from the to table to the from table.
+    #[default]
+    Single,
+    /// Propagate in both directions.
+    Both,
+    /// Block propagation.
+    None,
+    /// Unrecognized name or catalog code.
+    Other(String),
+}
+
 /// A relationship between a column of one table and a column of another.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relationship {
@@ -439,6 +508,10 @@ pub struct Relationship {
     pub is_active: bool,
     /// Cardinality at each endpoint and cross-filter direction.
     pub filtering: RelationshipFiltering,
+    /// Row-level security propagation, independent of ordinary cross-filtering.
+    pub security_filter: SecurityFilter,
+    /// Whether the engine may assume matching keys across this relationship.
+    pub rely_on_referential_integrity: bool,
     /// Storage statistics: the relationship's index. Display-only; `None` for
     /// formats without a storage catalog.
     pub storage: Option<StorageStats>,
@@ -463,6 +536,8 @@ impl Default for Relationship {
             to_column: String::new(),
             is_active: true,
             filtering: Default::default(),
+            security_filter: SecurityFilter::Single,
+            rely_on_referential_integrity: false,
             storage: None,
             keep: None,
         }
@@ -1487,6 +1562,7 @@ mod tests {
 
     fn partition(name: &str, source: PartitionSource) -> Partition {
         Partition {
+            mode: Default::default(),
             name: name.to_string(),
             source,
         }
@@ -1789,6 +1865,8 @@ mod tests {
                     to_column: String::new(),
                     is_active: true,
                     filtering: Default::default(),
+                    security_filter: SecurityFilter::Single,
+                    rely_on_referential_integrity: false,
                     storage: None,
                 }
             );

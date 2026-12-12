@@ -175,3 +175,19 @@ fn malformed_tom_collections_keep_their_valid_owners_and_report_unreadable_entri
         );
     }
 }
+
+#[test]
+fn direct_query_resolves_inheritance_without_treating_unknown_modes_as_import() {
+    let mut db = parsed(json!({
+        "defaultMode":"directQuery",
+        "tables":[{"name":"Sales","partitions":[
+            {"name":"Future","mode":"future","source":{"type":"m","expression":"1"}},
+            {"name":"Inherited","source":{"type":"m","expression":"2"}}
+        ]}]
+    }));
+    assert_eq!(direct_query(&db), Some(true));
+    db.default_mode = crate::PartitionMode::Import;
+    assert_eq!(direct_query(&db), None);
+    db.tables[0].partitions.remove(0);
+    assert_eq!(direct_query(&db), Some(false));
+}

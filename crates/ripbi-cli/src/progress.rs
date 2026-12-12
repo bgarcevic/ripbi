@@ -58,6 +58,11 @@ pub const DEPS: Pipeline = Pipeline {
     stages: &["discover", "model", "reports", "graph", "slice"],
 };
 
+/// Model declarations without reports or graph construction.
+pub const INVENTORY: Pipeline = Pipeline {
+    stages: &["discover", "model"],
+};
+
 /// Filter paths need only the model and its relationship graph.
 pub const FILTER_PATHS: Pipeline = Pipeline {
     stages: &["discover", "model", "graph"],

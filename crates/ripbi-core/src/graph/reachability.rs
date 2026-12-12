@@ -31,6 +31,23 @@ use std::collections::HashSet;
 
 use super::{DependencyGraph, ObjectId, Provenance};
 
+impl DependencyGraph {
+    /// Dependencies kept alive by a single bound field, excluding the field
+    /// itself. Uses both passes without adding other roots or inferring
+    /// bridges between independently used tables. Order is unspecified.
+    pub fn field_dependencies(&self, field: &ObjectId) -> Vec<&ObjectId> {
+        let Some(&root) = self.nodes.get(field) else {
+            return Vec::new();
+        };
+        let strong = self.reach([root], Provenance::is_strong_pass_edge);
+        self.reach(strong, Provenance::is_weak_pass_edge)
+            .into_iter()
+            .filter(|&idx| idx != root)
+            .map(|idx| self.object_at(idx))
+            .collect()
+    }
+}
+
 /// The liveness verdict for one graph: the set of live objects.
 pub(super) struct Reachability {
     live: HashSet<ObjectId>,

@@ -21,6 +21,7 @@ mod bpa;
 mod legacy;
 mod pbir;
 mod rdl;
+mod settings;
 mod tmdl;
 mod tmsl;
 mod vpax;

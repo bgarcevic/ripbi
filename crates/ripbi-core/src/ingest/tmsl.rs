@@ -11,10 +11,14 @@ use crate::ingest::{SkipKind, SkipNotice};
 use crate::model::{
     CalculationGroup, CalculationItem, Calendar, Column, ColumnKind, ColumnPermission, Function,
     Hierarchy, HierarchyLevel, HierarchyRef, Kpi, Measure, MetadataPermission,
-    ParameterValuesColumn, Partition, PartitionSource, RefreshPolicy, Relationship, Role,
-    SharedExpression, Table, TablePermission, TabularDatabase, Variation,
+    ParameterValuesColumn, Partition, PartitionMode, PartitionSource, RefreshPolicy, Relationship,
+    Role, SecurityFilter, SharedExpression, Table, TablePermission, TabularDatabase, Variation,
 };
 use crate::{Error, Result};
+
+fn partition_mode(value: &Value) -> PartitionMode {
+    PartitionMode::from_metadata(value.as_str().unwrap_or_default())
+}
 
 pub(super) fn load(
     bytes: &[u8],
@@ -32,6 +36,10 @@ pub(super) fn load(
         Error::UnsupportedFormat(format!("{} has no TMSL model object", path.display()))
     })?;
     let mut result = TabularDatabase {
+        default_mode: model
+            .get("defaultMode")
+            .map(partition_mode)
+            .unwrap_or(PartitionMode::Import),
         bpa_ignored_rules: bpa_ignores(model, path, || model_pointer.to_string(), "model", skips),
         name: string(database, "name"),
         ..Default::default()
@@ -67,6 +75,12 @@ pub(super) fn load(
                 .get("isActive")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            security_filter: setting("securityFilteringBehavior")
+                .map(SecurityFilter::from_metadata)
+                .unwrap_or_default(),
+            rely_on_referential_integrity: item["relyOnReferentialIntegrity"]
+                .as_bool()
+                .unwrap_or(false),
             filtering: crate::model::RelationshipFiltering::from_metadata(
                 setting("crossFilteringBehavior"),
                 setting("fromCardinality"),
@@ -281,7 +295,14 @@ fn table(
                 kind: Some(kind.to_string()),
             },
         };
-        table.partitions.push(Partition { name, source });
+        table.partitions.push(Partition {
+            name,
+            source,
+            mode: partition
+                .get("mode")
+                .map(partition_mode)
+                .unwrap_or_default(),
+        });
     }
     for hierarchy in array(item, "hierarchies") {
         if let Some(name) = string(hierarchy, "name") {

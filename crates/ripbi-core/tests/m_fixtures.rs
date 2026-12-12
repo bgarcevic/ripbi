@@ -284,6 +284,7 @@ fn an_engine_computed_column_matching_an_m_name_gets_no_supply_chain() {
                     ..Default::default() // Data: produced by the M query
                 }],
                 partitions: vec![ripbi_core::Partition {
+                    mode: Default::default(),
                     name: "Fact".to_string(),
                     source: ripbi_core::PartitionSource::M {
                         expression: r#"Table.SelectRows(Source, each [Join Key] <> null)"#

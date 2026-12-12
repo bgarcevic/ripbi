@@ -11,11 +11,10 @@ use serde::{Serialize, Serializer};
 pub use ripbi_core::filter_paths::{
     FilterGraph, FilterStep, LongPaths, MIN_LONG_PATH_HOPS, PathQuery,
 };
-use ripbi_core::ingest;
 
+use crate::ScanError;
 use crate::output::SkipNoticeOut;
-use crate::scan::{Observer, Stage, TargetInput, resolve_target, skip_notice_out};
-use crate::{ScanError, config, discover};
+use crate::scan::{Observer, Stage, skip_notice_out};
 
 /// Default number of model-wide routes to show on one page.
 pub const LONG_PATH_PAGE_SIZE: usize = 10;
@@ -84,38 +83,7 @@ pub fn load(
     no_input: bool,
     observer: &mut dyn Observer,
 ) -> Result<LoadedGraph, ScanError> {
-    let path = if let Some(model) = model {
-        let path = cwd.join(model);
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pbip"))
-        {
-            discover::resolve_model(&path)?.definition
-        } else {
-            path
-        }
-    } else {
-        let config = config::find_in(cwd)?.map(|loaded| loaded.config);
-        resolve_target(
-            TargetInput {
-                model: None,
-                path: None,
-                config_target: config.as_ref().and_then(|c| c.target.as_deref()),
-                app_mappings: &[],
-                extras: &[],
-                no_input,
-                quiet: false,
-                cwd,
-            },
-            observer,
-        )?
-        .paired
-        .model
-    };
-    observer.stage(Stage::Model);
-    let loaded = ingest::semantic_model(&path).map_err(|error| {
-        ScanError::new(format!("cannot read model {}: {error}", path.display()))
-    })?;
+    let (path, loaded) = crate::model_input::load(cwd, model, no_input, observer)?;
     observer.stage(Stage::Graph);
     Ok(LoadedGraph {
         model: path,

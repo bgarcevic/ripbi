@@ -304,6 +304,9 @@ pub enum Scan {
 /// One finished scan.
 #[derive(Debug)]
 pub struct ScanOutcome {
+    /// Tables unreachable in the current graph, before ignore rules, type
+    /// filters or baseline comparisons narrow the list of findings.
+    pub unused_tables: HashSet<NameKey>,
     /// The findings, counts, and notices. `elapsed` is left for the caller.
     pub output: ScanOutput,
     /// Findings that already existed in the compared checkout, kept under
@@ -801,7 +804,11 @@ fn analyze(
     // Dead auto date/time tables, filed under their verdict rows: removable
     // like any finding, so `--emit tx-rm` lists them too.
     let mut dead_machinery: Vec<&ObjectId> = Vec::new();
+    let mut unused_tables = HashSet::new();
     for finding in &unused {
+        if let ObjectId::Table { table } = &finding.id {
+            unused_tables.insert(table.clone());
+        }
         if is_machinery_member(&finding.id, &machinery) {
             machinery_members += 1;
             continue;
@@ -1162,6 +1169,7 @@ fn analyze(
         .collect();
     drop(graph);
     Ok(Some(Scan::Done(Box::new(ScanOutcome {
+        unused_tables,
         output,
         existing: kept_existing,
         locator,
@@ -1633,7 +1641,7 @@ fn names_semantic_model(path: &Path) -> bool {
 }
 
 /// Resolves an explicit PATH (argument or config `target`).
-fn resolve_explicit(path: &Path) -> Result<discover::Paired, ScanError> {
+pub(crate) fn resolve_explicit(path: &Path) -> Result<discover::Paired, ScanError> {
     if !path.exists() {
         return Err(ScanError::new(format!("no such path: {}", path.display()))
             .with_hint("pass a .pbip file, a project folder, a .SemanticModel, or a .Report"));
@@ -1653,7 +1661,7 @@ fn resolve_explicit(path: &Path) -> Result<discover::Paired, ScanError> {
 /// Finds the scan target in `cwd` when no PATH or config target names one.
 /// Several candidates go to the observer's picker unless `no_input` or
 /// `quiet` rules a prompt out.
-fn discover_target(
+pub(crate) fn discover_target(
     no_input: bool,
     quiet: bool,
     cwd: &Path,

@@ -36,7 +36,7 @@ const MARGIN: f32 = 24.0;
 /// The tab's state for one analysis: the loaded graph and where the user is.
 pub struct Lineage {
     base: DepsRequest,
-    /// The scan's unused findings, by display id, to dim in the graph.
+    /// The inventory's unused objects, by display id, to dim in the graph.
     unused: HashSet<String>,
     loading: Option<Receiver<Result<(Explorer, Inventory), String>>>,
     explorer: Option<Explorer>,
@@ -56,17 +56,17 @@ pub struct Lineage {
     inventory: Option<Inventory>,
     /// The object selected on the Inventory tab, with its direct links.
     picked: Option<Detail>,
-    /// Whether the object tree shows beside the graph.
+    /// Whether the object list shows beside the graph.
     browse: bool,
     /// Scroll the focused object into view on the next frame.
     recenter: bool,
 }
 
 impl Lineage {
-    pub fn new(base: DepsRequest, unused: HashSet<String>) -> Self {
+    pub fn new(base: DepsRequest) -> Self {
         Self {
             base,
-            unused,
+            unused: HashSet::new(),
             loading: None,
             explorer: None,
             objects: Vec::new(),
@@ -93,11 +93,10 @@ impl Lineage {
         }
         let (tx, rx) = channel();
         let base = self.base.clone();
-        let unused = self.unused.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             _ = tx.send(load(&base).map(|explorer| {
-                let inventory = Inventory::build(&explorer, &unused);
+                let inventory = Inventory::build(&explorer);
                 (explorer, inventory)
             }));
             ctx.request_repaint();
@@ -125,6 +124,7 @@ impl Lineage {
                     .collect();
                 objects.sort();
                 self.objects = objects;
+                self.unused = inventory.unused_ids();
                 self.inventory = Some(inventory);
                 self.explorer = Some(explorer);
                 self.loading = None;
@@ -159,7 +159,7 @@ impl Lineage {
     }
 
     /// Moves the focus, remembering the previous one for Back, and opens the
-    /// object tree to it.
+    /// object list to it.
     fn go(&mut self, id: ObjectId) {
         if let Some(inventory) = &mut self.inventory {
             inventory.reveal(&id);
@@ -167,7 +167,7 @@ impl Lineage {
         self.focus_on(id);
     }
 
-    /// Moves the focus without touching the tree: for a pick made there.
+    /// Moves the focus while preserving the filters used to pick the object.
     fn focus_on(&mut self, id: ObjectId) {
         if self.focus.as_ref() == Some(&id) {
             self.recenter = true;
@@ -234,7 +234,7 @@ impl Lineage {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(egui::Button::selectable(self.browse, "Objects"))
-                .on_hover_text("Show or hide the object tree, to give the graph more room")
+                .on_hover_text("Show or hide the object list, to give the graph more room")
                 .clicked()
             {
                 self.browse = !self.browse;
@@ -302,7 +302,7 @@ impl Lineage {
         }
     }
 
-    /// The Inventory tab: the object tree beside the selected object's
+    /// The Inventory tab: the object list beside the selected object's
     /// direct links. True when the user asked for the selection's lineage.
     pub fn inventory_ui(&mut self, ui: &mut egui::Ui) -> bool {
         self.ensure_loaded(ui.ctx());
@@ -320,27 +320,56 @@ impl Lineage {
         };
 
         let mut pick = None;
-        egui::Panel::right("inventory-detail")
-            .resizable(true)
-            .default_size(360.0)
-            .min_size(240.0)
-            .show(ui, |ui| {
-                ScrollArea::vertical().show(ui, |ui| match &self.picked {
-                    Some(detail) => pick = detail.ui(ui),
-                    None => {
-                        ui.label(
-                            RichText::new(
-                                "Select an object to see what it uses and what uses it. \
-                                 Double-click one for its lineage.",
+        let mut close = false;
+        {
+            let width = ui.available_width();
+            let panel = if width >= 865.0 {
+                egui::Panel::right("inventory-detail")
+                    .default_size(340.0)
+                    .min_size(250.0)
+                    .max_size(width * 0.48)
+            } else {
+                egui::Panel::bottom("inventory-detail-bottom")
+                    .default_size(200.0)
+                    .max_size(ui.available_height() * 0.48)
+            };
+            panel.resizable(true).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("Object details");
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        close = ui
+                            .add_enabled(
+                                self.picked.is_some(),
+                                egui::Button::new("Clear selection"),
                             )
-                            .weak(),
-                        );
-                    }
+                            .clicked();
+                    });
+                });
+                ui.separator();
+                let Some(detail) = &self.picked else {
+                    ui.label(
+                        "Select a table or field to see where it’s used and what it depends on.",
+                    );
+                    ui.small("Expand a table to browse its columns, measures and other objects.");
+                    return;
+                };
+                ScrollArea::vertical().id_salt(&detail.id).show(ui, |ui| {
+                    pick = detail.ui(ui, inventory, self.explorer.as_ref());
                 });
             });
+        }
+        if close {
+            self.picked = None;
+        }
+        if let Some(Pick::Select(id)) = &pick {
+            inventory.reveal(id);
+        }
         let selected = self.picked.as_ref().map(|detail| &detail.id);
         if let Some(clicked) = inventory.ui(ui, selected) {
             pick = Some(clicked);
+        } else if inventory.selection_hidden {
+            self.picked = None;
+            ui.ctx().request_repaint();
         }
         match pick {
             Some(Pick::Select(id)) => {
@@ -361,20 +390,7 @@ impl Lineage {
         let Some(explorer) = &self.explorer else {
             return;
         };
-        let request = DepsRequest {
-            object: Some(id.to_string()),
-            depth: Some("1".into()),
-            dependencies: true,
-            impact: true,
-            ..DepsRequest::default()
-        };
-        match explorer.view(&request) {
-            Ok(DepsOutput::Focused(focused)) => {
-                self.picked = Some(Detail::new(&focused, &self.unused));
-            }
-            Ok(DepsOutput::Overview(_)) => {}
-            Err(error) => self.error = Some(error.to_string()),
-        }
+        self.picked = Some(Detail::new(id, explorer));
     }
 
     fn search_box(&mut self, ui: &mut egui::Ui) {
@@ -427,7 +443,7 @@ impl Lineage {
 /// One object's direct links, for the Inventory tab's detail panel.
 struct Detail {
     id: ObjectId,
-    unused: bool,
+    settings: Vec<(&'static str, String)>,
     kept: Option<String>,
     queried: Option<usize>,
     /// `(object, why)`, for what it uses and what uses it.
@@ -438,55 +454,35 @@ struct Detail {
 }
 
 impl Detail {
-    fn new(focused: &FocusedOut, unused: &HashSet<String>) -> Self {
-        let id = focused.roots[0].clone();
-        let edges = |slices: &Option<Vec<DepSlice>>| {
-            slices
-                .as_ref()
-                .and_then(|slices| slices.first())
-                .map(|slice| slice.edges.clone())
-                .unwrap_or_default()
+    fn new(id: ObjectId, explorer: &Explorer) -> Self {
+        let graph = explorer.graph();
+        let links = |edges: Vec<(ObjectId, ripbi_core::Provenance)>| {
+            edges
+                .into_iter()
+                .map(|(id, why)| (id, why.to_string()))
+                .collect::<Vec<_>>()
         };
-        let mut uses: Vec<_> = edges(&focused.dependencies)
-            .into_iter()
-            .filter(|edge| edge.from == id)
-            .map(|edge| (edge.to, edge.provenance.to_string()))
-            .collect();
-        let mut used_by: Vec<_> = edges(&focused.impact)
-            .into_iter()
-            .filter(|edge| edge.to == id)
-            .map(|edge| (edge.from, edge.provenance.to_string()))
-            .collect();
+        let mut uses = links(graph.producers_of(&id));
+        let mut used_by = links(graph.consumers_of(&id));
         for list in [&mut uses, &mut used_by] {
             list.sort_by_key(|(other, _)| (kind_of(other), short_name(other).to_lowercase()));
             list.dedup();
         }
-        let mut visuals: Vec<String> = focused
-            .bindings
-            .first()
-            .into_iter()
-            .flatten()
-            .filter(|(target, _)| *target == id)
+        let mut visuals: Vec<String> = explorer
+            .bindings()
+            .filter(|(target, _)| *target == &id)
             .map(|(_, binding)| crate::inventory::site_text(binding))
             .collect();
         visuals.sort();
         visuals.dedup();
         Self {
-            unused: unused.contains(&id.to_string()),
-            kept: focused
-                .kept
-                .first()
-                .into_iter()
-                .flatten()
-                .find(|(kept, _)| *kept == id)
-                .map(|(_, kept)| kept.reason.clone()),
-            queried: focused
-                .queried
-                .first()
-                .into_iter()
-                .flatten()
-                .find(|queried| queried.id == id)
-                .map(|queried| queried.count),
+            settings: explorer
+                .metadata
+                .get(&id)
+                .map(crate::inventory::properties)
+                .unwrap_or_default(),
+            kept: graph.kept_by(&id).map(|k| k.reason.clone()),
+            queried: graph.queried_by(&id).map(|q| q.count),
             id,
             uses,
             used_by,
@@ -494,26 +490,47 @@ impl Detail {
         }
     }
 
-    fn ui(&self, ui: &mut egui::Ui) -> Option<Pick> {
+    fn ui(
+        &self,
+        ui: &mut egui::Ui,
+        inventory: &mut Inventory,
+        explorer: Option<&Explorer>,
+    ) -> Option<Pick> {
         let kind = kind_of(&self.id);
         let mut pick = None;
-        ui.label(
-            RichText::new(kind.replace('_', " ").to_uppercase())
-                .small()
-                .color(tint(kind)),
-        );
+        ui.horizontal(|ui| {
+            crate::type_icon::show(ui, kind);
+            ui.strong(crate::label(kind).to_uppercase());
+        });
         ui.heading(short_name(&self.id));
         ui.label(RichText::new(self.id.to_string()).weak());
         ui.add_space(4.0);
-        let status = if self.unused {
-            RichText::new("Unused: no report, role or kept object reaches it")
-                .color(ui.visuals().warn_fg_color)
+        let unused = inventory.is_unused(&self.id);
+        let status = if unused {
+            RichText::new("Unused in this analysis").color(ui.visuals().warn_fg_color)
         } else if let Some(reason) = &self.kept {
-            RichText::new(format!("Kept by ripbi_keep: {reason}"))
+            RichText::new(format!("Used · explicitly kept by ripbi_keep {reason}"))
+        } else if !self.visuals.is_empty() {
+            RichText::new("Used directly in a report")
+        } else if self.queried.is_some() {
+            RichText::new("Used in logged queries")
+        } else if matches!(self.id, ObjectId::Role { .. }) {
+            RichText::new("Used · security role")
+        } else if let Some(field) = inventory.via(&self.id) {
+            RichText::new(format!("Used in a report through {field}"))
+        } else if let Some((consumer, why)) = self
+            .used_by
+            .iter()
+            .find(|(other, _)| !inventory.is_unused(other))
+        {
+            RichText::new(format!("Used · referenced by {consumer} · {why}"))
         } else {
-            RichText::new("Used").weak()
+            RichText::new("Used · retained by the model")
         };
         ui.label(status);
+        if unused {
+            ui.small("No active dependency path from the analyzed inputs. External consumers may still use this object.");
+        }
         if let Some(count) = self.queried {
             ui.label(RichText::new(format!("Referenced by {count} logged queries")).weak());
         }
@@ -522,7 +539,37 @@ impl Detail {
             pick = Some(Pick::Open(self.id.clone()));
         }
 
-        for (title, links) in [("Uses", &self.uses), ("Used by", &self.used_by)] {
+        if let Some(summary) = inventory.summary(&self.id) {
+            ui.label(summary);
+        }
+        if !unused {
+            inventory.report_usage(ui, &self.id);
+        }
+        if !self.settings.is_empty() {
+            ui.add_space(10.0);
+            ui.strong("Settings");
+            for (label, value) in &self.settings {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak(*label);
+                    ui.label(value);
+                });
+            }
+        }
+
+        if let Some(expressions) = explorer.and_then(|e| e.expressions.get(&self.id)) {
+            for (index, (label, text)) in expressions.iter().enumerate() {
+                egui::CollapsingHeader::new(label)
+                    .id_salt((&self.id, index))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace())
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+            }
+        }
+        for (title, links) in [("Used by", &self.used_by), ("Depends on", &self.uses)] {
             ui.add_space(10.0);
             ui.label(RichText::new(format!("{title} ({})", links.len())).strong());
             if links.is_empty() {
@@ -530,27 +577,27 @@ impl Detail {
             }
             for (other, why) in links {
                 ui.horizontal_wrapped(|ui| {
-                    let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                    ui.painter()
-                        .circle_filled(dot.center(), 3.5, tint(kind_of(other)));
+                    crate::type_icon::show(ui, kind_of(other));
                     if ui
-                        .add(egui::Button::selectable(false, short_name(other)).wrap())
+                        .add(egui::Button::selectable(false, other.to_string()).wrap())
                         .on_hover_text(other.to_string())
                         .clicked()
                     {
                         pick = Some(Pick::Select(other.clone()));
                     }
+                    if inventory.is_unused(other) {
+                        ui.colored_label(ui.visuals().warn_fg_color, "Unused");
+                    }
                     ui.label(RichText::new(why).small().weak());
                 });
             }
         }
-        ui.add_space(10.0);
-        ui.label(RichText::new(format!("In report visuals ({})", self.visuals.len())).strong());
-        if self.visuals.is_empty() {
-            ui.label(RichText::new("Not bound by any report").weak());
-        }
-        for site in &self.visuals {
-            ui.label(RichText::new(site).small());
+        if !self.visuals.is_empty() {
+            ui.collapsing("Direct binding details", |ui| {
+                for site in &self.visuals {
+                    ui.small(site);
+                }
+            });
         }
         pick
     }
@@ -1139,6 +1186,8 @@ pub(crate) fn tint(kind: &str) -> Color32 {
         "measure" | "report_measure" => Color32::from_rgb(0xa3, 0x71, 0xf7),
         "hierarchy" | "calculation_item" => Color32::from_rgb(0xe0, 0x8a, 0x2e),
         "partition" | "expression" | "function" => Color32::from_rgb(0x5d, 0xa8, 0x3c),
+        "report" => Color32::from_rgb(0x56, 0x9b, 0xf9),
+        "page" => Color32::from_rgb(0x50, 0xb2, 0xc6),
         "visual" => Color32::from_rgb(0xe0, 0x5a, 0x8a),
         _ => Color32::from_rgb(0x8a, 0x8f, 0x98),
     }
@@ -1184,6 +1233,131 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn inventory_filters_and_follows_a_measure_to_its_column() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates/ripbi-cli/tests/fixtures/mini-pbip/Mini.pbip");
+        let explorer = load(&crate::analysis::deps_request(&model, &[]).unwrap()).unwrap();
+        let mut lineage = Lineage::new(DepsRequest::default());
+        lineage.inventory = Some(Inventory::build(&explorer));
+        lineage.explorer = Some(explorer);
+        let mut harness = Harness::builder()
+            .with_size(vec2(920.0, 640.0))
+            .with_context_setup(|ctx| {
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .build_ui_state(
+                |ui, state: &mut Lineage| {
+                    state.inventory_ui(ui);
+                },
+                lineage,
+            );
+        let panel = harness.get_by_label("Object details").rect();
+        let filters = harness.get_by_label("Object type").rect();
+        harness.get_by_label("1/2 columns unused · 1/2 measures unused");
+        assert!(harness.query_by_label("Legacy Total").is_none());
+        harness.get_by_label("Expand Sales").click();
+        harness.run_ok();
+        harness.get_by_label("Legacy Total");
+        harness.get_by_label("Collapse Sales").click();
+        harness.run_ok();
+        assert!(harness.query_by_label("Legacy Total").is_none());
+        harness.get_by_label("Unused (2)").click();
+        harness.run_ok();
+        harness.get_by_label("Legacy Total").click();
+        harness.run_ok();
+        harness.get_by_label("Unused in this analysis");
+        assert_eq!(panel, harness.get_by_label("Object details").rect());
+        assert_eq!(filters, harness.get_by_label("Object type").rect());
+        harness.get_by_label("1/2 columns unused · 1/2 measures unused");
+        harness.get_by_label("Used (4)").click();
+        harness.run_ok();
+        assert!(harness.state().picked.is_none());
+        harness.get_by_label("Total").click();
+        harness.run_ok();
+        harness.get_by_label("Used directly in a report");
+        harness.get_by_label("DAX · measure expression").click();
+        harness.run_ok();
+        harness.get_by_label("SUM('Sales'[Amount])");
+        harness.get_by_label("'Sales'[Amount]").click();
+        harness.run_ok();
+        harness.get_by_label("Through 'Sales'[Total]");
+        harness.get_by_label_contains(" / Overview / card").click();
+        harness.run_ok();
+        let page = harness.get_by_label("Overview").rect();
+        let visual = harness.get_by_label("card").rect();
+        let field = harness.get_by_label("Total").rect();
+        assert!(page.left() < visual.left() && visual.left() < field.left());
+        assert_eq!(
+            harness.get_by_label("page").rect().left(),
+            harness.get_by_label("visual").rect().left()
+        );
+        harness.get_by_label("1 field");
+        harness.get_by_label("Collapse Overview").click();
+        harness.run_ok();
+        assert!(harness.query_by_label("Total").is_none());
+        harness.get_by_label("Expand all").click();
+        harness.run_ok();
+        harness.get_by_label("Total").click();
+        harness.run_ok();
+        harness.get_by_label("Used directly in a report");
+        harness.get_by_label("Collapse all").click();
+        harness.run_ok();
+        assert!(harness.query_by_label("Overview").is_none());
+    }
+
+    #[test]
+    fn inventory_selection_shows_storage_and_relationship_settings() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let explorer = sample();
+        let find = |kind| {
+            explorer
+                .object_ids()
+                .find(|id| kind_of(id) == kind)
+                .unwrap()
+                .clone()
+        };
+        let partition = find("partition");
+        let relationship = find("relationship");
+        let table = find("table");
+        let mut lineage = Lineage::new(DepsRequest::default());
+        lineage.inventory = Some(Inventory::build(&explorer));
+        lineage.explorer = Some(explorer);
+        lineage.pick(table);
+        let mut harness = Harness::builder()
+            .with_size(vec2(920.0, 640.0))
+            .with_context_setup(|ctx| {
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .build_ui_state(
+                |ui, state: &mut Lineage| {
+                    state.inventory_ui(ui);
+                },
+                lineage,
+            );
+        harness.get_by_label("Storage mode");
+        harness.state_mut().pick(partition);
+        harness.run_ok();
+        harness.get_by_label("Declared mode");
+        harness.get_by_label("Effective mode");
+        harness.state_mut().pick(relationship);
+        harness.run_ok();
+        for label in [
+            "Cardinality",
+            "Cross-filter",
+            "RLS filter",
+            "Assume referential integrity",
+        ] {
+            harness.get_by_label(label);
+        }
+        assert!(harness.query_by_label("Effective mode").is_none());
+    }
+
+    #[test]
     fn scan_findings_and_lineage_show_the_same_designations_and_page_refresh() {
         use crate::where_used::{Check, MODEL, REPORT, copy_tree};
 
@@ -1211,7 +1385,12 @@ pub(crate) mod tests {
                 let analysis =
                     crate::analysis::run(&dir.path().join(MODEL), &[dir.path().join(REPORT)])
                         .unwrap();
-                let unused = analysis.unused_ids();
+                let unused: HashSet<_> = analysis
+                    .output
+                    .findings
+                    .iter()
+                    .map(|finding| finding.id.clone())
+                    .collect();
                 assert_eq!(unused.contains(object), !enabled);
                 assert!(unused.contains("'Orders'[Control]"));
                 assert!(unused.contains("table 'Dormant'"));

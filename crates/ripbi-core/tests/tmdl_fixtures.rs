@@ -34,6 +34,7 @@ fn fixture(groups: &[&str]) -> PathBuf {
 fn golden_database() -> TabularDatabase {
     TabularDatabase {
         compatibility_level: None,
+        default_mode: ripbi_core::PartitionMode::Import,
         bpa_objects: Default::default(),
         bpa_ignored_rules: Vec::new(),
         name: Some("Mini".to_string()),
@@ -111,6 +112,7 @@ fn golden_database() -> TabularDatabase {
                     },
                 ],
                 partitions: vec![Partition {
+                    mode: ripbi_core::PartitionMode::Import,
                     name: "Sales-ab12cd34".to_string(),
                     source: PartitionSource::M {
                         expression: "let\n    Source = Excel.Workbook(File.Contents(\"C:\\Data\\Mini.xlsx\"), null, true),\n\n    Sales_Table = Source{[Item=\"Sales\",Kind=\"Table\"]}[Data]\nin\n    Sales_Table".to_string(),
@@ -163,6 +165,7 @@ fn golden_database() -> TabularDatabase {
                     },
                 ],
                 partitions: vec![Partition {
+                    mode: ripbi_core::PartitionMode::Import,
                     name: "SalesOrder-cd34ef56".to_string(),
                     source: PartitionSource::M {
                         expression: "Sql.Database(\"server\", \"db\")".to_string(),
@@ -205,6 +208,7 @@ fn golden_database() -> TabularDatabase {
                     ),
                 }),
                 partitions: vec![Partition {
+                    mode: Default::default(),
                     name: "Partition_Time Intelligence".to_string(),
                     source: PartitionSource::Other {
                         kind: Some("calculationGroup".to_string()),
@@ -215,6 +219,8 @@ fn golden_database() -> TabularDatabase {
         ],
         relationships: vec![
             Relationship {
+                security_filter: ripbi_core::SecurityFilter::Single,
+                rely_on_referential_integrity: false,
                 keep: None,
                 name: Some("00000000-0000-0000-0000-000000000001".to_string()),
                 from_table: "Sales".to_string(),
@@ -226,6 +232,8 @@ fn golden_database() -> TabularDatabase {
                 storage: None,
             },
             Relationship {
+                security_filter: ripbi_core::SecurityFilter::Single,
+                rely_on_referential_integrity: false,
                 keep: None,
                 name: Some("00000000-0000-0000-0000-000000000002".to_string()),
                 from_table: "Sales Order".to_string(),
@@ -246,6 +254,8 @@ fn golden_database() -> TabularDatabase {
                 storage: None,
             },
             Relationship {
+                security_filter: ripbi_core::SecurityFilter::Single,
+                rely_on_referential_integrity: false,
                 keep: None,
                 name: Some("00000000-0000-0000-0000-000000000003".to_string()),
                 from_table: "Sales".to_string(),

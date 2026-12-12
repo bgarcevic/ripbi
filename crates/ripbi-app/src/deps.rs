@@ -92,7 +92,7 @@ pub struct DepsOutcome {
 pub fn run(request: &DepsRequest, observer: &mut dyn Observer) -> Result<DepsOutcome, ScanError> {
     // A bad --depth fails before any ingestion work.
     parse_depth(request.depth.as_deref())?;
-    let explorer = load(request, observer)?;
+    let explorer = load_inner(request, observer, false)?;
     observer.stage(Stage::Findings);
     let output = explorer.view(request)?;
     Ok(DepsOutcome {
@@ -108,6 +108,12 @@ pub fn run(request: &DepsRequest, observer: &mut dyn Observer) -> Result<DepsOut
 #[derive(Debug)]
 pub struct Explorer {
     graph: DependencyGraph,
+    /// Authored expression labels and text for interactive inspection.
+    pub expressions: std::collections::HashMap<ObjectId, Vec<(String, String)>>,
+    /// Storage default for a semantic model. Standalone reports have no model.
+    pub default_mode: Option<String>,
+    /// Storage and filtering settings for the desktop inventory, keyed like the graph.
+    pub metadata: std::collections::HashMap<ObjectId, crate::inventory::Metadata>,
     /// Skip notices from ingestion and the bound-report walk.
     pub skips: Vec<SkipNoticeOut>,
     /// Whether a query log was read.
@@ -117,6 +123,12 @@ pub struct Explorer {
 }
 
 impl Explorer {
+    /// Full graph for interactive inspection by typed object identity, before
+    /// any finding filters or baseline comparisons.
+    pub fn graph(&self) -> &DependencyGraph {
+        &self.graph
+    }
+
     /// The view `request`'s object operand and selectors ask for — the
     /// overview when it names none. Only the view fields are read: the
     /// target fields were spent by [`load`].
@@ -163,6 +175,14 @@ impl Explorer {
 /// # Errors
 /// Config, discovery, and ingestion failures.
 pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explorer, ScanError> {
+    load_inner(request, observer, true)
+}
+
+fn load_inner(
+    request: &DepsRequest,
+    observer: &mut dyn Observer,
+    interactive: bool,
+) -> Result<Explorer, ScanError> {
     let cwd = request.cwd.as_path();
     let loaded = config::find_in(cwd)?;
     let config = loaded.map(|loaded| loaded.config);
@@ -261,8 +281,39 @@ pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explor
     observer.stage(Stage::Graph);
     let report_refs: Vec<&ReportModel> = reports.iter().collect();
     let graph = DependencyGraph::build_with_queries(&model.value, &report_refs, &query_log);
+    let mut metadata = std::collections::HashMap::new();
+    let mut expressions = std::collections::HashMap::new();
+    if interactive {
+        crate::inventory::metadata(&model.value, |id, settings| {
+            metadata.insert(id, settings);
+        });
+        for dax in model
+            .value
+            .dax_expressions()
+            .into_iter()
+            .chain(reports.iter().flat_map(ReportModel::dax_expressions))
+        {
+            let label = format!("DAX · {}", dax.kind.key().replace('_', " "));
+            expressions
+                .entry(dax.owner.to_object_id())
+                .or_insert_with(Vec::new)
+                .push((label, dax.text.to_owned()));
+        }
+        for m in model.value.m_expressions() {
+            expressions
+                .entry(m.owner.to_object_id())
+                .or_default()
+                .push(("Power Query · M".into(), m.text.to_owned()));
+        }
+    }
     Ok(Explorer {
         graph,
+        expressions,
+        default_mode: resolved
+            .anchor
+            .model()
+            .map(|_| crate::inventory::mode_name(&model.value.default_mode).to_owned()),
+        metadata,
         skips,
         query_logged,
         workbooks,

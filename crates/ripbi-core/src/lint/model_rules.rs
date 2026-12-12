@@ -99,6 +99,20 @@ impl ModelField {
     }
 }
 
+/// An unknown storage mode cannot establish that DirectQuery is absent.
+pub(super) fn direct_query(db: &TabularDatabase) -> Option<bool> {
+    use crate::model::PartitionMode;
+    any(db
+        .tables
+        .iter()
+        .flat_map(|t| &t.partitions)
+        .map(|p| match p.effective_mode(db) {
+            PartitionMode::DirectQuery => Some(true),
+            PartitionMode::Other(_) | PartitionMode::Default => None,
+            _ => Some(false),
+        }))
+}
+
 fn any(values: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
     let mut result = Some(false);
     for value in values {
@@ -287,21 +301,7 @@ impl<'a> Context<'a> {
                 let model = self.model_object()?;
                 let v3 = optional_text(model, "defaultPowerBIDataSourceVersion", "powerBI_V1")
                     .map(|v| v.eq_ignore_ascii_case("powerBI_V3"));
-                let dq = any(self
-                    .db
-                    .tables
-                    .iter()
-                    .flat_map(|t| t.partitions.iter().map(move |p| (t, p)))
-                    .map(|(t, p)| {
-                        let part = self.db.bpa_object("Partition", Some(&t.name), &p.name)?;
-                        let mode = optional_text(part, "mode", "default")?;
-                        let mode = if mode.eq_ignore_ascii_case("default") {
-                            optional_text(model, "defaultMode", "import")?
-                        } else {
-                            mode
-                        };
-                        Some(mode.eq_ignore_ascii_case("directQuery"))
-                    }));
+                let dq = direct_query(self.db);
                 let aggregated = any(self
                     .db
                     .tables
