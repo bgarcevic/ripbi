@@ -96,6 +96,31 @@ fn tenant(viewer_report: bool) -> Rc<FakeTransport> {
 }
 
 fn tenant_with_rdl(viewer_report: bool, rdl: Option<&[u8]>) -> Rc<FakeTransport> {
+    tenant_with_consumers(viewer_report, rdl, None, false)
+}
+
+fn tenant_with_consumers(
+    viewer_report: bool,
+    rdl: Option<&[u8]>,
+    app: Option<&str>,
+    agent: bool,
+) -> Rc<FakeTransport> {
+    tenant_with_connector(viewer_report, rdl, app, agent, None)
+}
+
+struct ConnectorFixture<'a> {
+    workspace: &'a str,
+    model: &'a str,
+    ambiguous: bool,
+}
+
+fn tenant_with_connector(
+    viewer_report: bool,
+    rdl: Option<&[u8]>,
+    app: Option<&str>,
+    agent: bool,
+    connector: Option<ConnectorFixture<'_>>,
+) -> Rc<FakeTransport> {
     let transport = FakeTransport::new();
     let mut items = vec![
         item(REPORT, "Report", "Mini", MARKETING),
@@ -104,6 +129,94 @@ fn tenant_with_rdl(viewer_report: bool, rdl: Option<&[u8]>) -> Rc<FakeTransport>
         item(MODEL, "Model", "Mini", DATA),
     ];
     let mut edges = vec![(REPORT, MODEL), (REPORT_APP, MODEL), (DASHBOARD, REPORT)];
+    if let Some(connector) = connector {
+        items.push(item(
+            "function",
+            "UserDataFunction",
+            "sales_app_connector",
+            MARKETING,
+        ));
+        edges.push(("function", MODEL));
+        let mut apps = vec![
+            item("app", "AppBackend", "Sales-App", MARKETING),
+            item("unrelated", "AppBackend", "Other", MARKETING),
+        ];
+        if connector.ambiguous {
+            apps.push(item("ambiguous", "AppBackend", "Sales_App", MARKETING));
+        }
+        transport.reply(
+            "GET",
+            &format!("{FABRIC}/workspaces/{MARKETING}/items?type=AppBackend"),
+            200,
+            &list(&apps),
+        );
+        let yaml = format!(
+            "connectors:\n  books:\n    connector: fabric-semanticmodel\n    config: {{workspaceId: {}, itemId: {}}}\n",
+            connector.workspace, connector.model
+        );
+        transport.reply(
+            "POST",
+            &format!("{FABRIC}/workspaces/{MARKETING}/items/app/getDefinition"),
+            200,
+            &definition_json(
+                "AppBackendDefinition",
+                &[
+                    ("rayfin.yml".into(),yaml.into_bytes()),
+                    ("main.js".into(),b"client.connectors.books.executeQuery({query:'EVALUATE ROW(\"x\",[Legacy Total])'});".to_vec()),
+                ],
+            ),
+        );
+    }
+    if agent {
+        items.push(item("agent", "DataAgent", "Assistant", MARKETING));
+        edges.push(("agent", MODEL));
+        let source = serde_json::json!({
+            "type": "semantic_model",
+            "displayName": "Alias",
+            "artifactId": MODEL,
+            "elements": [{
+                "type": "semantic_model.table",
+                "display_name": "Sales",
+                "is_selected": true,
+                "children": [{
+                    "type": "semantic_model.column",
+                    "display_name": "Legacy",
+                    "is_selected": false
+                }]
+            }]
+        });
+        transport.reply(
+            "POST",
+            &format!("{FABRIC}/workspaces/{MARKETING}/dataAgents/agent/getDefinition"),
+            200,
+            &definition_json(
+                "DataAgentDefinition",
+                &[(
+                    "Files/Config/draft/semantic-model-demo/datasource.json".into(),
+                    source.to_string().into_bytes(),
+                )],
+            ),
+        );
+    }
+    if let Some(script) = app {
+        items.push(item("code-app", "AppBackend", "Books", MARKETING));
+        edges.push(("code-app", MODEL));
+        let manifest = format!(
+            "connectors:\n  books:\n    connector: fabric-semanticmodel\n    config: {{itemId: {MODEL}}}\n"
+        );
+        transport.reply(
+            "POST",
+            &format!("{FABRIC}/workspaces/{MARKETING}/items/code-app/getDefinition"),
+            200,
+            &definition_json(
+                "AppBackendDefinition",
+                &[
+                    ("rayfin.yml".into(), manifest.into_bytes()),
+                    ("functions/index.js".into(), script.as_bytes().to_vec()),
+                ],
+            ),
+        );
+    }
     if let Some(bytes) = rdl {
         // Two paginated reports with the same display name as the PBIR.
         for id in ["rdl-1", "rdl-2"] {
@@ -136,8 +249,13 @@ fn tenant_with_rdl(viewer_report: bool, rdl: Option<&[u8]>) -> Rc<FakeTransport>
     let edges: Vec<String> = edges
         .iter()
         .map(|(from, to)| {
+            let relation = if *from == "function" {
+                "WeakAssociation"
+            } else {
+                "Association"
+            };
             format!(
-                r#"{{"itemId":"{from}","dependentOnItemId":"{to}","relationType":"Association"}}"#
+                r#"{{"itemId":"{from}","dependentOnItemId":"{to}","relationType":"{relation}"}}"#
             )
         })
         .collect();
@@ -804,4 +922,123 @@ fn invalid_paginated_definition_marks_fetch_incomplete() {
             .count(),
         2
     );
+}
+
+#[test]
+fn deployed_code_apps_are_fetched_and_bound_separately_from_org_app_copies() {
+    let dir = TempDir::new("deployed-app");
+    let tenant = tenant_with_consumers(
+        false,
+        None,
+        Some(
+            r#"client.connectors.books.executeQuery({query:'EVALUATE ROW("x",[Legacy Total])'});"#,
+        ),
+        false,
+    );
+    let result = run(&args(), &tenant, &dir.0, "", false);
+    assert_eq!(result.code, 0, "{}", result.err);
+    let root = dir.0.join("Mini");
+    let manifest = Manifest::load(&root).unwrap();
+    assert_eq!(manifest.app_copies.len(), 1);
+    let app = manifest.reports.iter().find(|r| r.fabric_app).unwrap();
+    assert_eq!(
+        app.path.as_deref(),
+        Some("reports/Marketing/Books.FabricApp")
+    );
+    let (code, out, err) = run_scan(
+        &ScanArgs {
+            strict: true,
+            ..Default::default()
+        },
+        &root,
+        "",
+    );
+    assert_ne!(code, 2, "{err}");
+    assert!(!out.contains("Legacy Total"), "{out}");
+}
+
+#[test]
+fn fetched_data_agent_protects_selected_tables_by_item_id() {
+    let dir = TempDir::new("deployed-agent");
+    let tenant = tenant_with_consumers(false, None, None, true);
+    let result = run(&args(), &tenant, &dir.0, "", false);
+    assert_eq!(result.code, 0, "{}", result.err);
+    let root = dir.0.join("Mini");
+    let manifest = Manifest::load(&root).unwrap();
+    let agent = manifest.reports.iter().find(|r| r.data_agent).unwrap();
+    assert_eq!(
+        agent.path.as_deref(),
+        Some("reports/Marketing/Assistant.DataAgent")
+    );
+    let (code, out, err) = run_scan(
+        &ScanArgs {
+            strict: true,
+            json: true,
+            ..Default::default()
+        },
+        &root,
+        "",
+    );
+    assert_ne!(code, 2, "{err}");
+    let payload = common::json_payload(&out);
+    let held = payload["possibly_used"].as_array().unwrap();
+    assert!(held.iter().any(|id| id == "'Sales'[Legacy Total]"), "{out}");
+    assert!(held.iter().any(|id| id == "'Sales'[Legacy]"), "{out}");
+}
+
+#[test]
+fn generated_connector_requires_one_app_and_both_destination_ids() {
+    for (workspace, model, ambiguous) in [
+        (DATA, MODEL, false),
+        (MARKETING, MODEL, false),
+        (DATA, REPORT, false),
+        (DATA, MODEL, true),
+    ] {
+        let dir = TempDir::new("connector");
+        let fixture = ConnectorFixture {
+            workspace,
+            model,
+            ambiguous,
+        };
+        let transport = tenant_with_connector(false, None, None, false, Some(fixture));
+        let result = run(&args(), &transport, &dir.0, "", false);
+        let root = dir.0.join("Mini");
+        let manifest = Manifest::load(&root).unwrap();
+        let requests = transport.requests();
+        assert!(!requests.iter().any(|r| r.contains("/items/unrelated/")));
+        let exported = requests
+            .iter()
+            .any(|r| r.contains("/items/app/getDefinition"));
+        assert_eq!(exported, !ambiguous, "{requests:?}");
+        if ambiguous {
+            assert!(
+                result.err.contains("multiple Fabric apps"),
+                "{}",
+                result.err
+            );
+            assert!(!manifest.reports.iter().any(|r| r.fabric_app));
+            continue;
+        }
+        let app = manifest.reports.iter().find(|r| r.fabric_app).unwrap();
+        if workspace == DATA && model == MODEL {
+            assert_eq!(result.code, 0, "{}", result.err);
+            assert_eq!(app.status, ReportStatus::Downloaded);
+            let (code, out, err) = run_scan(
+                &ScanArgs {
+                    strict: true,
+                    ..Default::default()
+                },
+                &root,
+                "",
+            );
+            assert_ne!(code, 2, "{err}");
+            assert!(!out.contains("Legacy Total"), "{out}");
+        } else {
+            assert_eq!(result.code, 2, "{}", result.err);
+            assert!(!manifest.complete);
+            assert_eq!(app.status, ReportStatus::Failed);
+            assert!(app.path.is_none());
+            assert!(!root.join("reports/Marketing/Sales-App.FabricApp").exists());
+        }
+    }
 }

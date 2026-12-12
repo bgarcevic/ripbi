@@ -23,8 +23,8 @@ use crate::dax::{self, RawRef, unescape_name};
 use crate::identity::{BookmarkKey, NameKey, ObjectId, fold_name};
 use crate::model::index::{ModelIndex, Resolved, UnqualifiedMatches};
 use crate::model::{
-    ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, Relationship, RelationshipColumns,
-    Table, TabularDatabase, Variation,
+    ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, PartitionSource, Relationship,
+    RelationshipColumns, Table, TabularDatabase, Variation,
 };
 use crate::report::{BindingKind, Bookmark, FieldTarget, Page, ReportModel};
 
@@ -355,14 +355,25 @@ impl Builder {
             }
             // A used table loads through its partitions.
             for partition in &table.partitions {
-                self.edge(
-                    &table_id,
-                    &ObjectId::Partition {
-                        table: table_name.clone(),
-                        partition: NameKey::new(&partition.name),
-                    },
-                    table_partition(),
-                );
+                let partition_id = ObjectId::Partition {
+                    table: table_name.clone(),
+                    partition: NameKey::new(&partition.name),
+                };
+                self.edge(&table_id, &partition_id, table_partition());
+                if let PartitionSource::Entity { expression_source } = &partition.source {
+                    let source = ObjectId::Expression {
+                        name: NameKey::new(expression_source),
+                    };
+                    if self.nodes.contains_key(&source) {
+                        self.edge(
+                            &partition_id,
+                            &source,
+                            Provenance::Structural {
+                                role: StructuralEdge::PartitionExpressionSource,
+                            },
+                        );
+                    }
+                }
             }
             for hierarchy in &table.hierarchies {
                 let hierarchy_id = ObjectId::Hierarchy {
@@ -852,8 +863,7 @@ impl Builder {
     ///   binds the same-named columns of every table the app names; when none
     ///   of those has it, every same-named column in the model.
     ///
-    /// Everything here over-keeps, never under-keeps — an app's literals are
-    /// the only record of what it reads. Text is not a binding: a literal that
+    /// Literal names can coincide with labels or examples. Text is not a binding: a literal that
     /// resolves to nothing is a UI label, never a broken binding. Breakage is
     /// claimed only inside a DAX literal anchored to the model by a reference
     /// that does resolve ([`broken::code_breakage`]).
@@ -868,10 +878,13 @@ impl Builder {
             return;
         }
         let report_name = report.name.as_ref().map(NameKey::new);
-        let code_edge = |position: usize| {
+        let code_edge = |position: usize, possible: bool| {
             let literal = &report.code[position];
             BindingEdge {
                 kind: BindingSite::Code {
+                    inferred: literal.inferred,
+                    possible,
+                    connector: literal.connector.clone(),
                     file: literal.file.clone(),
                     line: literal.line,
                 },
@@ -886,18 +899,64 @@ impl Builder {
         for breakage in broken::code_breakage(db, index, report, &self.broken_artifacts) {
             self.broken.push(BrokenBinding {
                 report_index,
-                edge: code_edge(breakage.position),
+                edge: code_edge(breakage.position, false),
                 target: breakage.target,
                 reason: breakage.reason,
             });
         }
         let mut found: Vec<(usize, ObjectId)> = Vec::new();
+        let mut confirmed = HashSet::new();
         let mut named_tables: HashSet<NameKey> = HashSet::new();
         let mut bare_columns: Vec<(usize, &str)> = Vec::new();
         for (position, literal) in report.code.iter().enumerate() {
             let text = literal.text.as_str();
+            if literal.schema_table {
+                if let Some(t) = table_struct(db, index, text) {
+                    let table = NameKey::new(&t.name);
+                    found.push((
+                        position,
+                        ObjectId::Table {
+                            table: table.clone(),
+                        },
+                    ));
+                    found.extend(t.columns.iter().map(|c| {
+                        (
+                            position,
+                            ObjectId::Column {
+                                table: table.clone(),
+                                column: NameKey::new(&c.name),
+                            },
+                        )
+                    }));
+                    found.extend(t.measures.iter().map(|m| {
+                        (
+                            position,
+                            ObjectId::Measure {
+                                table: table.clone(),
+                                measure: NameKey::new(&m.name),
+                            },
+                        )
+                    }));
+                    found.extend(t.hierarchies.iter().map(|h| {
+                        (
+                            position,
+                            ObjectId::Hierarchy {
+                                table: table.clone(),
+                                hierarchy: NameKey::new(&h.name),
+                            },
+                        )
+                    }));
+                }
+                continue;
+            }
             if broken::looks_like_dax(text) {
-                for id in crate::usage::dax_references(db, index, text) {
+                let bindings = dax::bind_query(db, index, text);
+                let mut targets = returned_columns(db, index, text, &bindings);
+                targets.extend(crate::usage::dax_targets(db, index, bindings));
+                for id in targets {
+                    if !literal.uncertain {
+                        confirmed.insert((position, id.clone()));
+                    }
                     found.push((position, id));
                 }
             }
@@ -945,8 +1004,11 @@ impl Builder {
                 found.extend(scoped.into_iter().map(|id| (position, id.clone())));
             }
         }
+        found.sort();
+        found.dedup();
         for (position, target) in found {
-            let provenance = Provenance::Binding(Box::new(code_edge(position)));
+            let possible = !confirmed.contains(&(position, target.clone()));
+            let provenance = Provenance::Binding(Box::new(code_edge(position, possible)));
             self.root(target.clone(), provenance.clone());
             self.add_selection_edges(db, &target, provenance);
         }
@@ -963,7 +1025,14 @@ impl Builder {
         for query in &report.queries {
             let mut targets = match crate::usage::sniff_language(&query.text) {
                 crate::usage::QueryLanguage::Dax => {
-                    crate::usage::dax_references(db, index, &query.text)
+                    let bindings = dax::bind_query(db, index, &query.text);
+                    let mut targets = if query.explicit_projection {
+                        returned_columns(db, index, &query.text, &bindings)
+                    } else {
+                        Vec::new()
+                    };
+                    targets.extend(crate::usage::dax_targets(db, index, bindings));
+                    targets
                 }
                 crate::usage::QueryLanguage::Mdx => {
                     crate::usage::mdx_references(db, index, &query.text)
@@ -974,6 +1043,7 @@ impl Builder {
             }
             let columns: Vec<ObjectId> = targets
                 .iter()
+                .filter(|_| !query.explicit_projection)
                 .filter_map(|id| match id {
                     ObjectId::Table { table } => table_struct(db, index, table.as_str()),
                     _ => None,
@@ -1833,4 +1903,63 @@ fn role_permission() -> Provenance {
     Provenance::Structural {
         role: StructuralEdge::RolePermission,
     }
+}
+
+/// Expand only a direct EVALUATE result, never a table argument (COUNTROWS,
+/// SELECTCOLUMNS, etc.). Match bound token offsets so query-local names do
+/// not accidentally expand a model table with the same spelling.
+fn returned_columns(
+    db: &TabularDatabase,
+    index: &ModelIndex,
+    text: &str,
+    bindings: &[dax::Binding<'_>],
+) -> Vec<ObjectId> {
+    use dax::TokenKind as K;
+    if !bindings
+        .iter()
+        .any(|b| matches!(b.raw(), RawRef::Table { .. }))
+    {
+        return Vec::new();
+    }
+    let mut tokens = dax::tokenize(text);
+    tokens.retain(|t| t.kind != K::Comment);
+    // The DAX binder conservatively keeps table names that collide
+    // with query variables. Such a collision cannot establish a result schema.
+    let locals: HashSet<_> = tokens
+        .windows(3)
+        .take_while(|w| !w[0].text.eq_ignore_ascii_case("EVALUATE"))
+        .filter(|w| {
+            (w[0].text.eq_ignore_ascii_case("VAR") || w[0].text.eq_ignore_ascii_case("TABLE"))
+                && w[2].text == "="
+        })
+        .map(|w| fold_name(w[1].text))
+        .collect();
+    let starts: HashSet<_> = tokens
+        .windows(3)
+        .filter(|w| {
+            w[0].kind == K::Identifier
+                && w[0].text.eq_ignore_ascii_case("EVALUATE")
+                && !(w[1].kind == K::Identifier && locals.contains(&fold_name(w[1].text)))
+                && (matches!(w[2].kind, K::Eof | K::Semicolon)
+                    || ["ORDER", "EVALUATE", "START"]
+                        .iter()
+                        .any(|kw| w[2].text.eq_ignore_ascii_case(kw)))
+        })
+        .map(|w| w[1].start)
+        .collect();
+    bindings
+        .iter()
+        .filter(|b| matches!(b.raw(), RawRef::Table {span,..} if starts.contains(&span.start)))
+        .flat_map(|b| b.targets())
+        .filter_map(|id| match id {
+            ObjectId::Table { table } => table_struct(db, index, table.as_str()),
+            _ => None,
+        })
+        .flat_map(|t| {
+            t.columns.iter().map(|c| ObjectId::Column {
+                table: NameKey::new(&t.name),
+                column: NameKey::new(&c.name),
+            })
+        })
+        .collect()
 }

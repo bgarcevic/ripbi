@@ -336,7 +336,7 @@ pub fn load(request: &LintRequest, observer: &mut dyn Observer) -> Result<LintSe
 }
 
 fn standalone_consumer(path: &Path) -> bool {
-    ingest::is_rdl(path) || ingest::is_workbook(path) || ingest::is_fabric_app(path)
+    ingest::is_rdl(path) || ingest::is_workbook(path) || ingest::is_code_consumer(path)
 }
 
 fn resolve_inputs(
@@ -802,6 +802,7 @@ fn report_kind(report: &ReportModel) -> &'static str {
         ReportKind::Legacy => "legacy_layout",
         ReportKind::Paginated => "paginated_report",
         ReportKind::Workbook => "workbook",
+        ReportKind::DataAgent => "data_agent",
         ReportKind::FabricApp => "fabric_app",
         ReportKind::Unknown => "unknown",
     }

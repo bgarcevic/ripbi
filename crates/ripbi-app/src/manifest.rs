@@ -79,6 +79,12 @@ pub struct ManifestModel {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ManifestReport {
+    /// A deployed code app sharing the consumer download lifecycle.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fabric_app: bool,
+    /// A deployed Data Agent.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub data_agent: bool,
     /// The report GUID.
     pub id: String,
     /// The report name.

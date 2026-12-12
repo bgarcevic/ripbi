@@ -10,6 +10,12 @@ Start with `target` and `reports` to confirm what was scanned. Read
 `summary.unused` for the unused count and `unused` for the individual
 objects. Check `skips.count` and `skips.notices` before treating a result as complete.
 
+The optional top-level `possibly_used` array lists display IDs retained only
+through uncertain app references. It includes transitive dependencies and
+is omitted when empty. These objects count as reachable. They never increase
+the finding count or appear in removal output. For incomplete app coverage,
+check `skips.notices` and use `--strict` to fail the scan.
+
 The example below illustrates schema version 1. Its field order is stable,
 and later releases can add fields.
 
@@ -256,7 +262,7 @@ and later releases can add fields.
   could not be downloaded; see [fetch](../fetch.md)), and — when reports are discovered by walking search folders —
   `unresolved_dataset_reference` (a report item
   under a search folder with no usable `datasetReference`), `unresolved_app_binding` (a
-  Fabric app under a search folder whose `fabric.yaml` names no model to pair it with),
+  Fabric app under a search folder whose manifests name no model to pair it with),
   and `malformed_report_item`
   (an anchor-less `.Report` folder the search walk pruned). Under `--strict`,
   `count > 0` corresponds to exit code `2`.

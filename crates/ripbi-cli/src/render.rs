@@ -755,6 +755,7 @@ mod tests {
             ignored: 0,
             kept: 0,
             queried: 0,
+            possibly_used: vec![],
             filtered_out: 0,
             machinery_members: 0,
             broken: Vec::new(),

@@ -10,10 +10,12 @@ keywords = ["powerbi", "dax", "static-analysis", "dependency-graph"]
 categories = ["development-tools", "parser-implementations"]
 
 [dependencies]
+base64.workspace = true
 petgraph.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde-saphyr.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 flate2.workspace = true
@@ -21,6 +23,9 @@ ripbi-xpress9.workspace = true
 rusqlite.workspace = true
 quick-xml.workspace = true
 tempfile.workspace = true
+tree-sitter = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.23"
 
 [dev-dependencies]
 rstest.workspace = true

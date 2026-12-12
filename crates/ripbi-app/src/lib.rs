@@ -25,6 +25,7 @@ pub mod lint;
 pub mod locate;
 pub mod manifest;
 pub mod markdown;
+mod model_inference;
 mod model_input;
 pub mod output;
 pub mod report;

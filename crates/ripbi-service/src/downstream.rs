@@ -77,6 +77,13 @@ pub struct ItemRef {
 /// A workspace report bound to the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportRef {
+    /// A deployed code app, distinct from a published report copy.
+    pub fabric_app: bool,
+    /// Discovery only saw the generated connector function. Verify both
+    /// destination IDs in the app definition before accepting this candidate.
+    pub via_connector: bool,
+    /// A Data Agent with draft and published configurations.
+    pub data_agent: bool,
     /// This item exports as a paginated report definition.
     pub paginated: bool,
     /// The report GUID.
@@ -172,12 +179,12 @@ pub fn discover(service: &Service, model: &ModelRef) -> Result<Downstream> {
     // Reports bound directly to the model. The API is transitive, so a
     // report on a model downstream of this one is listed too, but binds that
     // other model. With no edges at all (schema drift), trust the items.
-    let direct: Option<HashSet<&str>> = (!relations.relations.is_empty()).then(|| {
+    let direct: Option<HashSet<String>> = (!relations.relations.is_empty()).then(|| {
         relations
             .relations
             .iter()
             .filter(|edge| edge.dependent_on_item_id.eq_ignore_ascii_case(&model.id))
-            .map(|edge| edge.item_id.as_str())
+            .map(|edge| edge.item_id.to_ascii_lowercase())
             .collect()
     });
     let mut seen = HashSet::new();
@@ -190,8 +197,12 @@ pub fn discover(service: &Service, model: &ModelRef) -> Result<Downstream> {
         }
         let bound = direct
             .as_ref()
-            .is_none_or(|direct| direct.contains(item.id.as_str()));
-        if item.kind.eq_ignore_ascii_case("PaginatedReport") && direct.is_some() && bound {
+            .is_none_or(|direct| direct.contains(&item.id.to_ascii_lowercase()));
+        if (item.kind.eq_ignore_ascii_case("PaginatedReport") && direct.is_some()
+            || item.kind.eq_ignore_ascii_case("AppBackend")
+            || item.kind.eq_ignore_ascii_case("DataAgent"))
+            && bound
+        {
             reports.push(report_ref(
                 item,
                 name_of(&item.workspace_id),
@@ -208,6 +219,15 @@ pub fn discover(service: &Service, model: &ModelRef) -> Result<Downstream> {
     }
 
     let mut notes = Vec::new();
+    discover_connector_apps(
+        service,
+        model,
+        &relations.relations,
+        &other_items,
+        access,
+        &mut reports,
+        &mut notes,
+    );
     let mut app_copies = Vec::new();
     let mut unlisted: Vec<(&String, Vec<&Item>)> = Vec::new();
     for (workspace_id, items) in &candidates {
@@ -301,8 +321,91 @@ pub fn discover(service: &Service, model: &ModelRef) -> Result<Downstream> {
     })
 }
 
+fn discover_connector_apps(
+    service: &Service,
+    model: &ModelRef,
+    edges: &[Relation],
+    other_items: &[ItemRef],
+    access: impl Fn(&str) -> Access,
+    reports: &mut Vec<ReportRef>,
+    notes: &mut Vec<String>,
+) {
+    // Some deployments expose only a WeakAssociation from a generated
+    // <app>_connector function. Its name is a hint, never a model binding.
+    let weak: HashSet<_> = edges
+        .iter()
+        .filter(|edge| {
+            edge.relation_type.eq_ignore_ascii_case("WeakAssociation")
+                && edge.dependent_on_item_id.eq_ignore_ascii_case(&model.id)
+        })
+        .map(|edge| edge.item_id.to_ascii_lowercase())
+        .collect();
+    let mut workspaces = BTreeMap::<&str, Vec<&ItemRef>>::new();
+    for item in other_items {
+        if item.kind.eq_ignore_ascii_case("UserDataFunction")
+            && item.name.to_ascii_lowercase().ends_with("_connector")
+            && access(&item.workspace_id) != Access::NoAccess
+            && weak.contains(&item.id.to_ascii_lowercase())
+        {
+            workspaces.entry(&item.workspace_id).or_default().push(item);
+        }
+    }
+    for (workspace, functions) in workspaces {
+        let apps = match service.app_backends(workspace) {
+            Ok(apps) => apps,
+            Err(error) => {
+                notes.push(format!(
+                    "could not check Fabric apps for connector functions in workspace {workspace}: {error}"
+                ));
+                continue;
+            }
+        };
+        for function in functions {
+            let mut matching = apps.iter().filter(|app| {
+                app.kind.eq_ignore_ascii_case("AppBackend")
+                    && app.workspace_id.eq_ignore_ascii_case(workspace)
+                    && !app.id.is_empty()
+                    && connector_name(&app.display_name).eq_ignore_ascii_case(&function.name)
+            });
+            let Some(app) = matching.next() else {
+                notes.push(format!(
+                    "no matching Fabric app found for connector function '{}'",
+                    function.name
+                ));
+                continue;
+            };
+            if matching.next().is_some() {
+                notes.push(format!(
+                    "multiple Fabric apps match connector function '{}'. Check their definitions manually",
+                    function.name
+                ));
+                continue;
+            }
+            if reports.iter().any(|r| r.id.eq_ignore_ascii_case(&app.id)) {
+                continue;
+            }
+            let mut candidate = report_ref(app, function.workspace_name.clone(), access(workspace));
+            candidate.via_connector = true;
+            notes.push(format!(
+                "Fabric app '{}' matched a connector function. Fetch checks its model and workspace IDs before including it",
+                app.display_name
+            ));
+            reports.push(candidate);
+        }
+    }
+}
+
+fn connector_name(name: &str) -> String {
+    let mut name = name.replace(['-', ' '], "_");
+    name.push_str("_connector");
+    name
+}
+
 fn report_ref(item: &Item, workspace_name: String, access: Access) -> ReportRef {
     ReportRef {
+        data_agent: item.kind.eq_ignore_ascii_case("DataAgent"),
+        fabric_app: item.kind.eq_ignore_ascii_case("AppBackend"),
+        via_connector: false,
         paginated: item.kind.eq_ignore_ascii_case("PaginatedReport"),
         id: item.id.clone(),
         name: item.display_name.clone(),
@@ -406,7 +509,11 @@ pub fn verify(service: &Service, found: &Downstream) -> Result<Verification> {
             listed.insert(id);
         }
     }
-    for report in found.reports.iter().filter(|r| !r.paginated) {
+    for report in found
+        .reports
+        .iter()
+        .filter(|r| !r.paginated && !r.fabric_app && !r.data_agent)
+    {
         let id = report.id.to_ascii_lowercase();
         if member.contains(&report.workspace_id.to_ascii_lowercase()) && !listed.contains(&id) {
             verification.only_in_downstream.push(ItemRef {

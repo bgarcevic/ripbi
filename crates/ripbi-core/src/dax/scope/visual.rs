@@ -1,8 +1,8 @@
 //! DAX column parameters whose namespace is the projected visual matrix.
 use super::{K, RowContexts, Token, direct_argument};
+use crate::NameKey;
 use crate::dax::{refs, tokenize, unescape_name};
 use crate::report::{VisualCalculations, VisualFieldRole};
-use crate::{DaxExpressionKind, NameKey};
 
 pub(crate) fn visual_only(name: &str) -> bool {
     matches!(
@@ -42,7 +42,7 @@ pub(crate) fn visual_errors(expression: &str, shape: &VisualCalculations) -> Vec
     if super::super::tokens_structural_error(&tokens).is_some() {
         return Vec::new();
     }
-    let syntax = RowContexts::new(&tokens, DaxExpressionKind::ReportMeasure);
+    let syntax = RowContexts::new(&tokens, false);
     let mut errors = Vec::new();
     for call in syntax.calls.values().filter(|c| visual_only(&c.name)) {
         let arity = call.args.len();
