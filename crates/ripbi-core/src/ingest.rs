@@ -259,8 +259,8 @@ pub fn source_locations(path: &Path) -> Result<Vec<SourceLocation>> {
 /// unreadable report directory, fails. A missing or anchor-less
 /// phone layout is the common case and is silent.
 ///
-/// A Fabric app folder — one with a `fabric.yaml` at its root — is read as a
-/// code-first consumer: its JavaScript/TypeScript string literals become
+/// A Fabric app folder — one with a Fabric or Rayfin manifest — is read as a
+/// code-first consumer: its JS/TS literals and imported DAX become
 /// [`ReportModel::code`], which the graph resolves against the model.
 ///
 /// An Excel workbook (`.xlsx`, `.xlsm`) is read as an OLAP consumer: its
@@ -280,7 +280,7 @@ pub fn report(path: &Path) -> Result<Ingested<ReportModel>> {
         return archive::report(path);
     }
     if app::is_app(path) {
-        return app::load(path);
+        return app::load(path, &[], None, true);
     }
     if let Some(layout) = legacy_report_layout(path)? {
         let mut skips = Vec::new();
@@ -301,6 +301,26 @@ pub fn report(path: &Path) -> Result<Ingested<ReportModel>> {
     Ok(Ingested { value, skips })
 }
 
+/// Read a Fabric app for a selected model. Rayfin query roots are attributed
+/// by connector item ID or model name.
+pub fn fabric_app_report(
+    path: &Path,
+    names: &[&str],
+    service_id: Option<&str>,
+) -> Result<Ingested<ReportModel>> {
+    app::load(path, names, service_id, false)
+}
+
+/// Read an app that the caller explicitly assigned to this one model. Only
+/// a sole connector without a second snapshot route may inherit that assignment.
+pub fn explicitly_paired_app_report(
+    path: &Path,
+    names: &[&str],
+    service_id: Option<&str>,
+) -> Result<Ingested<ReportModel>> {
+    app::load(path, names, service_id, true)
+}
+
 /// Whether `path` names an Excel workbook [`report`] reads (`.xlsx`, `.xlsm`,
 /// `.xltx`, `.xltm`), by extension.
 #[must_use]
@@ -309,16 +329,15 @@ pub fn is_workbook(path: &Path) -> bool {
 }
 
 /// Whether `path` is a Fabric app folder: a directory with a `fabric.yaml`
-/// (or `fabric.yml`) at its root, which [`report`] reads as a code-first
-/// consumer.
+/// (or `fabric.yml`) at its root, or `rayfin/rayfin.yml`, which [`report`] reads as a code-first
+/// consumer. Python projects with traced snapshot requests also qualify.
 #[must_use]
 pub fn is_fabric_app(path: &Path) -> bool {
     app::is_app(path)
 }
 
-/// The semantic models a Fabric app's `fabric.yaml` names, across every
-/// profile: the app's own keys for them and their real item GUIDs. Never
-/// fails; an app with no readable `semanticModels` reads empty.
+/// The semantic models declared by the Fabric profiles and Rayfin connectors: the app's own keys for them and their real item GUIDs. Never
+/// fails; an app with no readable model declarations reads empty.
 #[must_use]
 pub fn fabric_app_models(path: &Path) -> AppModels {
     app::models(path)

@@ -597,7 +597,7 @@ pub fn query_references(
     query: &LoggedQuery,
 ) -> Vec<ObjectId> {
     let mut targets = match query.language {
-        QueryLanguage::Dax => dax_references(db, index, &query.text),
+        QueryLanguage::Dax => dax_targets(db, index, dax::bind_query(db, index, &query.text)),
         QueryLanguage::Mdx => mdx_references(db, index, &query.text),
     };
     targets.sort();
@@ -612,19 +612,30 @@ pub(crate) fn dax_references(
     index: &ModelIndex,
     text: &str,
 ) -> Vec<ObjectId> {
+    let bindings = dax::references(text)
+        .into_iter()
+        .map(|raw| dax::bind(db, index, None, raw));
+    dax_targets(db, index, bindings)
+}
+
+pub(crate) fn dax_targets<'a>(
+    db: &TabularDatabase,
+    index: &ModelIndex,
+    bindings: impl IntoIterator<Item = dax::Binding<'a>>,
+) -> Vec<ObjectId> {
     let mut targets = Vec::new();
-    for raw in dax::references(text) {
+    for binding in bindings {
         // A qualified name can also address a hierarchy: `ISINSCOPE('Date'[Calendar])`.
         if let RawRef::Field {
             table: Some(table),
             name,
             ..
-        } = raw
+        } = binding.raw()
             && let Some(id) = hierarchy_id(db, index, &dax::unescape_name(table), name)
         {
             targets.push(id);
         }
-        targets.extend(dax::bind(db, index, None, raw).targets().iter().cloned());
+        targets.extend(binding.targets().iter().cloned());
     }
     targets
 }
@@ -939,6 +950,12 @@ mod tests {
                 "table 'Sales'",
             ]
         );
+    }
+
+    #[test]
+    fn logged_dax_resolves_unqualified_columns_in_iterator_scope() {
+        let found = ids("EVALUATE FILTER('Date', [Year] > 2020)", QueryLanguage::Dax);
+        assert!(found.contains(&"'Date'[Year]".to_owned()), "{found:?}");
     }
 
     #[test]

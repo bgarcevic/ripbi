@@ -61,7 +61,8 @@ model in the same way. Passing a `.pbip` to `--report` adds its project's report
 **Starting from a model.** `--model` accepts a semantic model folder, its
 `definition/` folder, a folder containing `model.tmdl`, the project's `.pbip`,
 or a supported model file. With no `--report` or configured reports, it searches
-the model's parent directory. When walking directories, ripbi checks a report's
+the enclosing app or snapshot project if it packages the model, otherwise the
+model's parent directory. When walking directories, ripbi checks a report's
 written model path first, then the sibling naming convention, then the dataset
 name in its connection. A positional path naming the semantic model also accepts
 search directories, but keeps its conventionally paired reports and adds no
@@ -126,13 +127,13 @@ Sales.SemanticModel · 3 reports
   must stay scannable. Report items whose reference resolves to nothing become
   `unresolved_dataset_reference` skip notices instead, and a `*.Report` folder with no
   `report.json` anchor becomes a `malformed_report_item` notice; both *do* fail `--strict`.
-- Fabric apps under a search folder pair by what `fabric.yaml` and `ripbi.toml` say, never
+- Fabric apps under a search folder pair by their Fabric or Rayfin manifests and `ripbi.toml`, never
   by being there: an `[apps]` entry in `ripbi.toml` first, then an `itemId` equal to the
   model's service ID (recorded only for a model `ripbi fetch` wrote), then a
-  `semanticModels` key equal to the model's stem or display name, ignoring case, spaces,
+  Fabric `semanticModels` key or Rayfin `fabric-semanticmodel` connector name equal to the model's stem or display name, ignoring case, spaces,
   and punctuation (`sales_model` matches `Sales Model`). Placeholder IDs (the nil GUID,
   `${…}` substitutions) name nothing; every profile counts. A paired app is named in the
-  `· included … Fabric app(s)` line with how it paired. An app whose `fabric.yaml` names
+  `· included … Fabric app(s)` line with how it paired. An app whose manifests name
   only other models is listed in a `· ignored … Fabric app(s)` line and, like a report
   bound elsewhere, never fails `--strict`. An app that names no models — or names models
   an unnamed model cannot be matched against — is not checked and becomes an
@@ -145,7 +146,9 @@ Sales.SemanticModel · 3 reports
   ```
 - Reports passed explicitly with `--report` are taken at face value: they are never
   binding-checked and produce none of these notices. Under a model-naming PATH the
-  convention siblings count as explicit in the same sense.
+  convention siblings count as explicit in the same sense. For Rayfin apps,
+  even an explicit report supplies only queries traced to the selected model's
+  connector. A dynamic connector or incomplete query can produce a skip notice.
 
 ## Exit codes
 

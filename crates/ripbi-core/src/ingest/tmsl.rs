@@ -264,6 +264,16 @@ fn table(
         let kind = source.get("type").and_then(Value::as_str).unwrap_or("");
         let text = expression(source, "expression").unwrap_or_default();
         let source = match kind {
+            "entity"
+                if let Some(name) = source
+                    .get("expressionSource")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty()) =>
+            {
+                PartitionSource::Entity {
+                    expression_source: name.to_owned(),
+                }
+            }
             "m" => PartitionSource::M { expression: text },
             "calculated" => PartitionSource::Calculated { expression: text },
             "query" => PartitionSource::Query {

@@ -97,15 +97,18 @@ users see it, and its roots carry the `mobile` marker so an audit can tell the t
 layouts apart.
 
 **Fabric-app literals.** A Fabric app's `ReportModel::code` literals are roots too,
-with a `BindingSite::Code { file, line }` site. A literal carrying `[` or `EVALUATE`
-resolves as a DAX query (the query-log binder); a whole literal also resolves as a bare
+with a `BindingSite::Code` site carrying the source file and line. Rayfin sites also
+carry the connector whose query argument supplied the text. A literal carrying `[` or `EVALUATE`
+uses the DAX binder, including row scopes inside iterators. Imported raw queries
+use the same binder. A DAX `MPARAMETER` assignment keeps the named shared M
+expression alive, including in an interpolated template. For apps with only a Fabric manifest, a whole literal also resolves as a bare
 name — a table, a measure, or a column. Bare column names are scoped: they bind the
 same-named columns of the tables the app names anywhere (as a literal or inside its
 DAX), falling back to every same-named column in the model when no named table has
 one, because an app composing `'${table}'[${column}]` writes the column name with no
 table beside it. A literal that matches nothing is text — a label, a route, a CSS
 selector like `[data-id]` — and never a `BrokenBinding`: the app's literals
-over-approximate what it reads, never the other way round.
+can also match names in labels and examples.
 
 Breakage is claimed only inside an *anchored* DAX literal: one carrying `[` or
 `EVALUATE` in which at least one field reference resolves against the model — the

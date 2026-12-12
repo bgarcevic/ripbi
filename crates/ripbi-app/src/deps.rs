@@ -210,6 +210,7 @@ pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explor
             cwd,
             resolved.anchor.model().map(|p| (p, &model.value)),
             extras.contains(path),
+            config.as_ref().map_or(&[], |c| c.apps.as_slice()),
         )
         .map_err(|error| {
             ScanError::new(format!("cannot ingest report {}: {error}", path.display()))

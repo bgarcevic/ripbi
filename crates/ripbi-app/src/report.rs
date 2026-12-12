@@ -198,6 +198,7 @@ pub fn run(
             cwd,
             model_item.as_deref().zip(model.as_ref().map(|m| &m.value)),
             extras.contains(path),
+            config.as_ref().map_or(&[], |c| c.apps.as_slice()),
         )
         .map_err(|error| {
             ScanError::new(format!("cannot ingest report {}: {error}", path.display()))
@@ -717,7 +718,7 @@ fn site_of(site: &BindingSite) -> String {
         BindingSite::Drillthrough => "drillthrough".to_string(),
         BindingSite::ConditionalFormatting => "conditional_formatting".to_string(),
         BindingSite::AltText => "alt_text".to_string(),
-        BindingSite::Code { file, line } => format!("app_code:{file}:{line}"),
+        BindingSite::Code { file, line, .. } => format!("app_code:{file}:{line}"),
         BindingSite::Paginated { owner, property } => format!("{owner}/{property}"),
         BindingSite::Query { connection } => format!("query:{connection}"),
     }

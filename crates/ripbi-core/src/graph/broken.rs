@@ -236,9 +236,13 @@ fn model_visual_call(raw: &RawRef<'_>, index: &ModelIndex) -> Option<String> {
 }
 
 /// Whether a Fabric-app literal reads as DAX: it carries a field reference
-/// (`[`) or an `EVALUATE`.
+/// (`[`), an `EVALUATE`, or an `MPARAMETER` assignment.
 pub(super) fn looks_like_dax(text: &str) -> bool {
-    text.contains('[') || text.to_ascii_uppercase().contains("EVALUATE")
+    if text.contains('[') {
+        return true;
+    }
+    let upper = text.to_ascii_uppercase();
+    upper.contains("EVALUATE") || upper.contains("MPARAMETER")
 }
 
 /// One field reference in a Fabric app's DAX literal that names nothing, or
@@ -282,19 +286,16 @@ pub(super) fn code_breakage(
         if !looks_like_dax(&literal.text) {
             continue;
         }
-        let fields: Vec<RawRef<'_>> = dax::references(&literal.text)
-            .into_iter()
-            .filter(|raw| matches!(raw, RawRef::Field { .. }))
-            .collect();
-        let bindings: Vec<_> = fields
+        let bindings = dax::bind_query(db, index, &literal.text);
+        if !bindings
             .iter()
-            .map(|raw| dax::bind(db, index, None, raw.clone()))
-            .collect();
-        if bindings.iter().all(dax::Binding::is_unresolved) {
+            .any(|b| matches!(b.raw(), RawRef::Field { .. }) && !b.targets().is_empty())
+        {
             continue;
         }
         let mut seen = HashSet::new();
-        for (raw, binding) in fields.iter().zip(&bindings) {
+        for binding in &bindings {
+            let raw = binding.raw();
             let RawRef::Field { table, name, .. } = raw else {
                 continue;
             };
@@ -311,7 +312,9 @@ pub(super) fn code_breakage(
                 },
             };
             let mut reasons = Vec::new();
-            if !field_resolves(db, index, None, raw, &HashSet::new(), &query_time) {
+            if binding.is_unresolved()
+                && !extra_field_resolves(db, index, raw, &HashSet::new(), &query_time)
+            {
                 reasons.push(match &table {
                     None => BrokenReason::MeasureNotFound,
                     Some(table) if index.resolve_table(table.as_str()).is_none() => {
@@ -650,7 +653,7 @@ fn calculated_table_candidates(
             RawRef::Table { name, .. } => {
                 extend_table_columns(db, index, &unescape_name(name), &mut candidates);
             }
-            RawRef::Function { .. } => {}
+            RawRef::Function { .. } | RawRef::MParameter { .. } => {}
         }
     }
     Some(candidates)

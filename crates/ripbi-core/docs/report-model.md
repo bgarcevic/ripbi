@@ -10,7 +10,7 @@ resolve the name and explain the result.
 | Input | What the reader records |
 |---|---|
 | PBIR or legacy Layout | Report identity, model connection, desktop and phone pages, visuals, field wells, filters, sorts, drillthrough, conditional formatting, tooltip references, bookmarks, and report-level measures. |
-| Fabric app | JS/TS string literals in `code`, with their source files and line numbers. |
+| Fabric app | Rayfin query text in `code` carries the receiving connector, source file, and line. Fabric-only apps record source literals and imported raw DAX. |
 | Excel workbook | Sheets as pages. PivotTables, slicers, timelines, and CUBE formula cells as visuals. Fields retain their `FieldTarget::Mdx` unique names. A query on an OLAP connection can also contribute a `ReportQuery`. |
 | Paginated report | Report-scoped datasets, fields, parameters, connections, and expression sites in the `paginated` member. |
 

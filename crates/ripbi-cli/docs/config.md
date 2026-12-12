@@ -64,9 +64,9 @@ It changes no finding and no exit code. `none` is the only value.
 
 `[apps]` pairs Fabric app folders found under a search folder with the models they
 read: each key is an app folder, each value a model path or a list of them, both
-resolved against the file's directory. `fabric.yaml` names its models by service ID,
-which a local model folder does not record, so without an entry an app pairs only by
-a `semanticModels` key matching the model's name (see
+resolved against the file's directory. Without a mapping, ripbi looks for a manifest item ID
+matching the fetched model or a Fabric model key or Rayfin semantic-model connector
+name matching the local model name (see
 [inputs and pairing](scan/overview.md#inputs-and-pairing)). An entry is final: the app
 is included in scans of the listed models and ignored in every other.
 

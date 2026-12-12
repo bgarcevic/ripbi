@@ -194,6 +194,13 @@ fn resolve_dir(path: &Path) -> Result<Resolution, ScanError> {
         (None, _) => {
             let candidates = discover(path);
             match candidates.len() {
+                0 if ingest::is_fabric_app(path) => Err(ScanError::no_model(format!(
+                    "Fabric app {} has no paired local semantic model",
+                    path.display()
+                ))
+                .with_hint(
+                    "pass --model with --report <app>, or use ripbi report --allow-no-model <app>",
+                )),
                 0 => Ok(Resolution::Unrecognized(path.to_path_buf())),
                 1 => match resolve_path(&candidates[0].path)? {
                     Resolution::Paired(paired) => Ok(Resolution::Paired(paired)),
@@ -387,11 +394,11 @@ pub struct BoundReports {
     /// The connected reports matched by `byConnection`'s `initial catalog`
     /// rather than by path or stem, each with the catalog that matched.
     pub name_matched: Vec<(PathBuf, String)>,
-    /// The connected Fabric app folders (`fabric.yaml`), each with how it
+    /// The connected Fabric app folders, each with how it
     /// paired. Also listed in `reports`.
     pub apps: Vec<(PathBuf, AppPairing)>,
-    /// Fabric apps whose `fabric.yaml` names models, none of them this one,
-    /// each with the `semanticModels` keys it names. Like
+    /// Fabric apps whose manifests name models, none of them this one,
+    /// each with its declared aliases. Like
     /// `ignored_elsewhere`, never fatal.
     pub apps_elsewhere: Vec<(PathBuf, Vec<String>)>,
     /// Report items bound to a different existing model — informational, and
@@ -414,7 +421,7 @@ pub struct BoundReports {
 
 /// How a Fabric app found under a search folder paired with the model.
 ///
-/// `fabric.yaml` names its models by service workspace and item ID, which a
+/// App manifests name their models by service workspace and item ID, which a
 /// local model folder records only when `ripbi fetch` wrote it. So the
 /// tiers, first to speak wins: an `[apps]` entry in `ripbi.toml`; an `itemId`
 /// equal to the fetched model's ID; a `semanticModels` key equal to the
@@ -425,9 +432,9 @@ pub struct BoundReports {
 pub enum AppPairing {
     /// A `ripbi.toml` `[apps]` entry names this model.
     Mapped,
-    /// An `itemId` in `fabric.yaml` is the fetched model's service ID.
+    /// An `itemId` in an app manifest is the fetched model's service ID.
     ServiceId,
-    /// The `semanticModels` key that matched the model's name.
+    /// The Fabric model key or Rayfin connector name that matched the model's name.
     Name(String),
 }
 
@@ -536,7 +543,8 @@ pub fn discover_bound_reports_with(
     let mut malformed = Vec::new();
     let mut visited = exclude.clone();
     for root in roots {
-        if let Err(error) = walk_report_items(root, &mut visited, &mut items, &mut malformed) {
+        if let Err(error) = walk_report_items(root, false, &mut visited, &mut items, &mut malformed)
+        {
             return BoundReports {
                 walk_error: Some(error),
                 ..BoundReports::default()
@@ -549,7 +557,7 @@ pub fn discover_bound_reports_with(
     let model_root = canonical_key(&model.item_root);
     let model_definition = canonical_key(&model.definition);
 
-    let service_id = fetched_model_id(model);
+    let service_id = fetched_model_id(&model.item_root);
     let mut bound = BoundReports::default();
     for item in items {
         if ingest::is_rdl(&item) {
@@ -691,7 +699,7 @@ fn classify_binding(
     }
 }
 
-/// What one Fabric app's `fabric.yaml` says about its binding to the model.
+/// What the app manifests say about its binding to the model.
 enum AppBinding {
     Connected(AppPairing),
     /// It names models, none of them this one: the names it gives.
@@ -739,23 +747,22 @@ fn classify_app(
     {
         return AppBinding::Connected(AppPairing::ServiceId);
     }
-    if let Some(alias) = named
-        .aliases
-        .iter()
-        .find(|alias| app_name_matches(model, alias))
-    {
+    if let Some(alias) = named.aliases.iter().find(|alias| {
+        app_name_matches(model, alias)
+            && (service_id.is_none() || !named.ids_by_alias.contains_key(*alias))
+    }) {
         return AppBinding::Connected(AppPairing::Name(alias.clone()));
     }
     if named.aliases.is_empty() {
         return AppBinding::Unresolved(
-            "fabric.yaml names no semanticModels to pair the app with — \
+            "the app manifests name no semantic models to pair the app with — \
              map it to its model in ripbi.toml [apps]"
                 .to_string(),
         );
     }
     if model.stem.is_none() && model.display_name.is_none() && service_id.is_none() {
         return AppBinding::Unresolved(format!(
-            "fabric.yaml names model(s) {}, which the unnamed model cannot be matched against — \
+            "the app manifests name model(s) {}, which the unnamed model cannot be matched against — \
              map the app to its model in ripbi.toml [apps]",
             quoted_list(&named.aliases)
         ));
@@ -782,15 +789,15 @@ fn app_name_matches(model: &ModelTarget, alias: &str) -> bool {
 }
 
 /// The service ID `ripbi fetch` recorded for this model, when it fetched it.
-fn fetched_model_id(model: &ModelTarget) -> Option<String> {
-    let folder = model.item_root.file_name()?.to_str()?;
-    let manifest = Manifest::load(model.item_root.parent()?)?;
+pub(crate) fn fetched_model_id(item_root: &Path) -> Option<String> {
+    let folder = item_root.file_name()?.to_str()?;
+    let manifest = Manifest::load(item_root.parent()?)?;
     (manifest.model.path.eq_ignore_ascii_case(folder) && !manifest.model.id.is_empty())
         .then_some(manifest.model.id)
 }
 
 /// The skip-notice kind for an item in [`BoundReports::unresolved`]: a
-/// Fabric app whose `fabric.yaml` gave nothing to pair by is
+/// Fabric app whose manifests gave nothing to pair by is
 /// `unresolved_app_binding`, a report item `unresolved_dataset_reference`.
 #[must_use]
 pub fn unresolved_kind(item: &Path) -> &'static str {
@@ -832,6 +839,7 @@ fn name_matches(model: &ModelTarget, catalog: &str) -> bool {
 /// skipped outright, so a traversal cycle can never trap the walk.
 fn walk_report_items(
     dir: &Path,
+    inside_app: bool,
     visited: &mut HashSet<PathBuf>,
     out: &mut Vec<PathBuf>,
     malformed: &mut Vec<PathBuf>,
@@ -839,10 +847,14 @@ fn walk_report_items(
     if !visited.insert(canonical_key(dir)) {
         return Ok(());
     }
-    if is_report_item(dir) {
+    let app = ingest::is_fabric_app(dir);
+    if app || is_pbir_item(dir) {
         out.push(dir.to_path_buf());
-        return Ok(());
+        if !app {
+            return Ok(());
+        }
     }
+    let inside_app = inside_app || app;
     let entries = fs::read_dir(dir).map_err(|error| {
         ScanError::new(format!(
             "cannot search {} for reports: {error}",
@@ -871,34 +883,35 @@ fn walk_report_items(
         if !file_type.is_dir() {
             continue;
         }
-        if is_report_item(&path) {
-            if visited.insert(canonical_key(&path)) {
-                out.push(path);
-            }
-            continue;
-        }
         let name = entry.file_name().to_string_lossy().to_lowercase();
-        if name.starts_with('.') || name.ends_with(".semanticmodel") {
+        if name.starts_with('.')
+            || name.ends_with(".semanticmodel")
+            || (inside_app
+                && matches!(
+                    name.as_str(),
+                    "node_modules"
+                        | "dist"
+                        | "build"
+                        | "out"
+                        | "coverage"
+                        | "__tests__"
+                        | "__mocks__"
+                ))
+        {
             continue;
         }
-        if name.ends_with(".report") {
+        if name.ends_with(".report") && !is_pbir_item(&path) && !ingest::is_fabric_app(&path) {
             malformed.push(path);
             continue;
         }
-        walk_report_items(&path, visited, out, malformed)?;
+        walk_report_items(&path, inside_app, visited, out, malformed)?;
     }
     Ok(())
 }
 
-/// True when `path` is a folder that makes a report item: one directly
-/// holding `report.json` or `definition/report.json`, or a Fabric app folder
-/// (`fabric.yaml`) — whose `node_modules` and sources the walk then never
-/// descends into.
-fn is_report_item(path: &Path) -> bool {
-    path.is_dir()
-        && (path.join("report.json").is_file()
-            || path.join("definition").join("report.json").is_file()
-            || ingest::is_fabric_app(path))
+/// The two JSON anchors for a standalone report folder.
+fn is_pbir_item(path: &Path) -> bool {
+    path.join("report.json").is_file() || path.join("definition/report.json").is_file()
 }
 
 /// Resolves a report's `byPath` against the report item root.
@@ -1727,6 +1740,7 @@ mod tests {
             temp.write("not-a-directory", "x");
             let error = walk_report_items(
                 &temp.0.join("not-a-directory"),
+                false,
                 &mut HashSet::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
@@ -1747,8 +1761,14 @@ mod tests {
             let mut visited = HashSet::new();
             let mut out = Vec::new();
             let mut malformed = Vec::new();
-            walk_report_items(&temp.0.join("r"), &mut visited, &mut out, &mut malformed)
-                .expect("walk succeeds");
+            walk_report_items(
+                &temp.0.join("r"),
+                false,
+                &mut visited,
+                &mut out,
+                &mut malformed,
+            )
+            .expect("walk succeeds");
 
             assert_eq!(
                 out,
@@ -1775,8 +1795,14 @@ mod tests {
             let mut visited = HashSet::new();
             let mut out = Vec::new();
             let mut malformed = Vec::new();
-            walk_report_items(&temp.0.join("r"), &mut visited, &mut out, &mut malformed)
-                .expect("walk succeeds");
+            walk_report_items(
+                &temp.0.join("r"),
+                false,
+                &mut visited,
+                &mut out,
+                &mut malformed,
+            )
+            .expect("walk succeeds");
 
             assert!(out.is_empty(), "no report item lives under r");
             assert_eq!(
@@ -1801,8 +1827,14 @@ mod tests {
             let mut visited = HashSet::new();
             let mut out = Vec::new();
             let mut malformed = Vec::new();
-            walk_report_items(&temp.0.join("real"), &mut visited, &mut out, &mut malformed)
-                .expect("walk succeeds");
+            walk_report_items(
+                &temp.0.join("real"),
+                false,
+                &mut visited,
+                &mut out,
+                &mut malformed,
+            )
+            .expect("walk succeeds");
 
             assert!(out.is_empty(), "a linked directory is never entered");
         }

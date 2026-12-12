@@ -78,11 +78,8 @@ pub struct ReportModel {
     pub measures: Vec<ReportMeasure>,
     /// Entity and measure indices in the authored PBIR reportExtensions.json.
     pub measure_positions: std::collections::BTreeMap<NameKey, (usize, usize)>,
-    /// The string literals of a code-first consumer — a Fabric app whose
-    /// TypeScript composes DAX at run time. Empty for PBIR and
-    /// Layout reports. The graph resolves them against the model as soft
-    /// roots: what matches stays alive, what does not is ordinary text, never
-    /// a broken binding.
+    /// JS/TS source literals and imported raw DAX queries in a Fabric app.
+    /// The graph resolves matching names as roots and checks anchored DAX for breakage.
     pub code: Vec<CodeLiteral>,
     /// Queries a consumer sends the model as written — an Excel workbook's
     /// DAX query tables (an OLAP connection whose command is a query, not a
@@ -439,8 +436,7 @@ pub struct ReportMeasure {
     pub format_string: Option<String>,
 }
 
-/// One string literal from a code-first consumer's source (a Fabric app's
-/// `.ts`/`.tsx`/`.js`), with where it was written.
+/// A source literal or imported DAX query from a code-first consumer, with its location.
 ///
 /// An app builds its DAX from pieces — `'${table}'[${column}]` over a config
 /// object naming `'P&L Rows'` and `'Year'` — so no single literal need be a
@@ -449,6 +445,8 @@ pub struct ReportMeasure {
 /// the literal is [`whole`](Self::whole), as a bare object name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CodeLiteral {
+    /// Semantic-model connector that receives this DAX argument, when traced.
+    pub connector: Option<String>,
     /// The source file, relative to the app folder, with `/` separators.
     pub file: String,
     /// 1-based line the literal starts on.

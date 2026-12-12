@@ -43,6 +43,13 @@ pub enum RawRef<'a> {
         /// Byte range of the name.
         span: Range<usize>,
     },
+    /// The shared M expression set by a DAX query's `MPARAMETER name = value`.
+    MParameter {
+        /// Parameter name as written, delimiters stripped.
+        name: &'a str,
+        /// Byte range of the name.
+        span: Range<usize>,
+    },
     /// A function call: an identifier followed by `(`. Whether this is a
     /// user-defined function of the model (a real dependency) or a built-in
     /// (`SUM`, `COUNTROWS`, …) is decided by resolution.
@@ -224,6 +231,22 @@ pub(super) fn extract<'a>(tokens: &[Token<'a>]) -> Vec<RawRef<'a>> {
             }
             TokenKind::Identifier => {
                 match tokens.get(index + 1).map(|t| t.kind) {
+                    Some(TokenKind::QuotedTable | TokenKind::Identifier)
+                        if token.text.eq_ignore_ascii_case("MPARAMETER")
+                            && tokens.get(index + 2).is_some_and(|t| t.text == "=") =>
+                    {
+                        let parameter = &tokens[index + 1];
+                        let name = if parameter.kind == TokenKind::QuotedTable {
+                            quoted_inner(parameter.text)
+                        } else {
+                            parameter.text
+                        };
+                        out.push(RawRef::MParameter {
+                            name,
+                            span: parameter.start..parameter.end(),
+                        });
+                        index += 2;
+                    }
                     // Sales[Name] — an unquoted table qualifier. A keyword
                     // never qualifies (`RETURN [Total]`, `ORDER BY [Year]`):
                     // DAX requires a table named like one to be quoted.
@@ -403,6 +426,7 @@ mod tests {
         for found in refs(text) {
             let span = match found {
                 RawRef::Field { span, .. }
+                | RawRef::MParameter { span, .. }
                 | RawRef::Table { span, .. }
                 | RawRef::Function { span, .. } => span,
             };
@@ -639,7 +663,7 @@ mod tests {
         let text = "COUNTROWS(Sales)";
         for found in &refs(text) {
             match found {
-                RawRef::Table { .. } | RawRef::Function { .. } => {
+                RawRef::Table { .. } | RawRef::Function { .. } | RawRef::MParameter { .. } => {
                     assert!(found.to_field_ref().is_none());
                 }
                 RawRef::Field { .. } => assert!(found.to_field_ref().is_some()),

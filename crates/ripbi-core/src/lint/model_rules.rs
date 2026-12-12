@@ -550,7 +550,9 @@ impl<'a> Context<'a> {
                     PartitionSource::Query { query } if !query.is_empty() => {
                         Some(query.contains(source))
                     }
-                    PartitionSource::Other { kind: Some(_) } => Some(false),
+                    PartitionSource::Entity { .. } | PartitionSource::Other { kind: Some(_) } => {
+                        Some(false)
+                    }
                     _ => None,
                 }
             }));

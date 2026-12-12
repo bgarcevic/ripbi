@@ -376,7 +376,12 @@ pub enum PartitionSource {
         /// Native query text, in the data source's own dialect.
         query: String,
     },
-    /// entity (DirectLake), inferred, future kinds — schema drift never panics;
+    /// An entity partition backed by a shared model expression.
+    Entity {
+        /// Shared expression named by the source's `expressionSource`.
+        expression_source: String,
+    },
+    /// Other entity sources, inferred and future kinds — schema drift never panics;
     /// the raw kind string is kept for diagnostics.
     Other {
         /// The source kind as written in the model, when one was present.

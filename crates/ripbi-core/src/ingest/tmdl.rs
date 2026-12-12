@@ -1770,17 +1770,14 @@ fn map_calendar(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Calend
 fn map_partition(node: &Node, table: &str, path: &Path, skips: &mut Vec<SkipNotice>) -> Partition {
     let name = unquote(node.name.as_deref().unwrap_or_default());
     let kind = node.text();
-    let source = node
-        .children
-        .iter()
-        .find(|child| child.key == "source")
-        .and_then(|source| {
-            source.text().or_else(|| {
-                (kind == Some("query"))
-                    .then(|| source.children.iter().find(|c| c.key == "query")?.text())
-                    .flatten()
-            })
-        });
+    let source_node = node.children.iter().find(|child| child.key == "source");
+    let source = source_node.and_then(|source| {
+        source.text().or_else(|| {
+            (kind == Some("query"))
+                .then(|| source.children.iter().find(|c| c.key == "query")?.text())
+                .flatten()
+        })
+    });
 
     let expression = match (kind, source) {
         (Some("m" | "calculated" | "query"), Some(text)) => text.to_string(),
@@ -1796,6 +1793,10 @@ fn map_partition(node: &Node, table: &str, path: &Path, skips: &mut Vec<SkipNoti
         }
         _ => String::new(),
     };
+    let entity_expression = source_node
+        .and_then(|n| n.children.iter().find(|c| c.key == "expressionSource"))
+        .and_then(Node::text)
+        .filter(|text| !text.is_empty());
     let source = match kind {
         Some("m") => {
             if has_native_query_call(&expression) {
@@ -1813,8 +1814,11 @@ fn map_partition(node: &Node, table: &str, path: &Path, skips: &mut Vec<SkipNoti
         }
         Some("calculated") => PartitionSource::Calculated { expression },
         Some("query") => PartitionSource::Query { query: expression },
+        Some("entity") if let Some(name) = entity_expression => PartitionSource::Entity {
+            expression_source: unquote(name),
+        },
         Some(other) => {
-            // entity (DirectLake), calculationGroup, future kinds: the
+            // Other entity sources, calculationGroup, future kinds: the
             // designated drift catch-all, kind string preserved.
             PartitionSource::Other {
                 kind: Some(other.to_string()),

@@ -23,8 +23,8 @@ use crate::dax::{self, RawRef, unescape_name};
 use crate::identity::{BookmarkKey, NameKey, ObjectId, fold_name};
 use crate::model::index::{ModelIndex, Resolved, UnqualifiedMatches};
 use crate::model::{
-    ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, Relationship, RelationshipColumns,
-    Table, TabularDatabase, Variation,
+    ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, PartitionSource, Relationship,
+    RelationshipColumns, Table, TabularDatabase, Variation,
 };
 use crate::report::{BindingKind, Bookmark, FieldTarget, Page, ReportModel};
 
@@ -329,14 +329,25 @@ impl Builder {
             }
             // A used table loads through its partitions.
             for partition in &table.partitions {
-                self.edge(
-                    &table_id,
-                    &ObjectId::Partition {
-                        table: table_name.clone(),
-                        partition: NameKey::new(&partition.name),
-                    },
-                    table_partition(),
-                );
+                let partition_id = ObjectId::Partition {
+                    table: table_name.clone(),
+                    partition: NameKey::new(&partition.name),
+                };
+                self.edge(&table_id, &partition_id, table_partition());
+                if let PartitionSource::Entity { expression_source } = &partition.source {
+                    let source = ObjectId::Expression {
+                        name: NameKey::new(expression_source),
+                    };
+                    if self.nodes.contains_key(&source) {
+                        self.edge(
+                            &partition_id,
+                            &source,
+                            Provenance::Structural {
+                                role: StructuralEdge::PartitionExpressionSource,
+                            },
+                        );
+                    }
+                }
             }
             for hierarchy in &table.hierarchies {
                 let hierarchy_id = ObjectId::Hierarchy {
@@ -826,8 +837,7 @@ impl Builder {
     ///   binds the same-named columns of every table the app names; when none
     ///   of those has it, every same-named column in the model.
     ///
-    /// Everything here over-keeps, never under-keeps — an app's literals are
-    /// the only record of what it reads. Text is not a binding: a literal that
+    /// Literal names can coincide with labels or examples. Text is not a binding: a literal that
     /// resolves to nothing is a UI label, never a broken binding. Breakage is
     /// claimed only inside a DAX literal anchored to the model by a reference
     /// that does resolve ([`broken::code_breakage`]).
@@ -846,6 +856,7 @@ impl Builder {
             let literal = &report.code[position];
             BindingEdge {
                 kind: BindingSite::Code {
+                    connector: literal.connector.clone(),
                     file: literal.file.clone(),
                     line: literal.line,
                 },
@@ -871,7 +882,7 @@ impl Builder {
         for (position, literal) in report.code.iter().enumerate() {
             let text = literal.text.as_str();
             if broken::looks_like_dax(text) {
-                for id in crate::usage::dax_references(db, index, text) {
+                for id in crate::usage::dax_targets(db, index, dax::bind_query(db, index, text)) {
                     found.push((position, id));
                 }
             }
@@ -937,7 +948,7 @@ impl Builder {
         for query in &report.queries {
             let mut targets = match crate::usage::sniff_language(&query.text) {
                 crate::usage::QueryLanguage::Dax => {
-                    crate::usage::dax_references(db, index, &query.text)
+                    crate::usage::dax_targets(db, index, dax::bind_query(db, index, &query.text))
                 }
                 crate::usage::QueryLanguage::Mdx => {
                     crate::usage::mdx_references(db, index, &query.text)

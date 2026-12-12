@@ -287,6 +287,7 @@ impl StructuralEdge {
         match self {
             StructuralEdge::TableMember => "table_member",
             StructuralEdge::TablePartition => "table_partition",
+            StructuralEdge::PartitionExpressionSource => "partition_expression_source",
             StructuralEdge::Relationship => "relationship",
             StructuralEdge::InactiveRelationship => "inactive_relationship",
             StructuralEdge::RelationshipEndpoint => "relationship_endpoint",
@@ -361,6 +362,8 @@ pub enum BindingSite {
     AltText,
     /// A string literal in a Fabric app's source that names the object.
     Code {
+        /// Semantic-model connector that executes the query, when traced.
+        connector: Option<String>,
         /// The source file, relative to the app folder.
         file: String,
         /// 1-based line of the literal.
@@ -392,7 +395,17 @@ fn write_site(f: &mut fmt::Formatter<'_>, site: &BindingSite) -> fmt::Result {
         BindingSite::Drillthrough => f.write_str("drillthrough parameter"),
         BindingSite::ConditionalFormatting => f.write_str("conditional formatting"),
         BindingSite::AltText => f.write_str("alt text"),
-        BindingSite::Code { file, line } => write!(f, "code at {file}:{line}"),
+        BindingSite::Code {
+            file,
+            line,
+            connector,
+        } => {
+            write!(f, "code at {file}:{line}")?;
+            if let Some(alias) = connector {
+                write!(f, " via connector {}", Quoted(alias))?;
+            }
+            Ok(())
+        }
         BindingSite::Paginated { owner, property } => write!(f, "{property} of {owner}"),
         BindingSite::Query { connection } => {
             write!(f, "query of connection {}", Quoted(connection.as_str()))
@@ -417,6 +430,8 @@ pub enum StructuralEdge {
     TableMember,
     /// The table loads its rows through this partition.
     TablePartition,
+    /// An entity partition reads its rows through this shared expression.
+    PartitionExpressionSource,
     /// The relationship hangs off this table; either endpoint keeps it alive.
     Relationship,
     /// An inactive relationship hangs off this table, but the reference is
@@ -461,6 +476,7 @@ impl fmt::Display for StructuralEdge {
         f.write_str(match self {
             StructuralEdge::TableMember => "table member",
             StructuralEdge::TablePartition => "table partition",
+            StructuralEdge::PartitionExpressionSource => "partition expression source",
             StructuralEdge::Relationship => "relationship",
             StructuralEdge::InactiveRelationship => "inactive relationship",
             StructuralEdge::RelationshipEndpoint => "relationship endpoint",
@@ -719,6 +735,7 @@ mod tests {
             let structural = [
                 StructuralEdge::TableMember,
                 StructuralEdge::TablePartition,
+                StructuralEdge::PartitionExpressionSource,
                 StructuralEdge::Relationship,
                 StructuralEdge::InactiveRelationship,
                 StructuralEdge::RelationshipEndpoint,

@@ -39,7 +39,7 @@ pub mod lexer;
 pub mod refs;
 mod scope;
 pub use scope::{ArgumentKind, ExpectedArgument, InvalidColumnArgument, bind_expression};
-pub(crate) use scope::{analyze, visual_errors, visual_only};
+pub(crate) use scope::{analyze, bind_query, visual_errors, visual_only};
 pub(crate) mod variables;
 
 pub use duplicates::{DuplicateGroup, DuplicateMember, duplicate_measures, fingerprint};
@@ -213,6 +213,16 @@ pub fn bind<'a>(
             {
                 targets.push(ObjectId::Table {
                     table: NameKey::new(table.name.as_str()),
+                });
+            }
+        }
+        RawRef::MParameter { name, .. } => {
+            if let Some(parameter) = index
+                .resolve_expression(&unescape_name(name))
+                .and_then(|h| db.shared_expression(h))
+            {
+                targets.push(ObjectId::Expression {
+                    name: NameKey::new(&parameter.name),
                 });
             }
         }

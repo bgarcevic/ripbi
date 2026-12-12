@@ -571,6 +571,7 @@ fn analyze(
             cwd,
             resolved.anchor.model().map(|p| (p, &model.value)),
             extras.contains(path),
+            config.as_ref().map_or(&[], |c| c.apps.as_slice()),
         )
         .map_err(|error| {
             ScanError::new(format!("cannot ingest report {}: {error}", path.display()))
@@ -1562,6 +1563,18 @@ fn pbip_reports(path: &Path) -> Result<Option<Vec<PathBuf>>, ScanError> {
 /// The default search root when `--model` is given with no reports at all:
 /// the model's parent folder.
 fn default_search_root(item_root: &Path) -> PathBuf {
+    // A packaged model can be several folders below the builder that reads it.
+    // Use the nearest enclosing project, staying inside the checkout.
+    if let Ok(model) = item_root.canonicalize() {
+        for parent in model.ancestors().skip(1) {
+            if ingest::is_fabric_app(parent) {
+                return parent.to_path_buf();
+            }
+            if parent.join(".git").exists() {
+                break;
+            }
+        }
+    }
     match item_root.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         // `--model X.SemanticModel` in the working directory: search here.
@@ -1850,7 +1863,43 @@ pub(crate) fn read_report(
     cwd: &Path,
     model: Option<(&Path, &ripbi_core::TabularDatabase)>,
     explicit: bool,
+    mappings: &[crate::config::AppMapping],
 ) -> ripbi_core::Result<ingest::Ingested<ReportModel>> {
+    if ingest::is_fabric_app(path)
+        && let Some((target, db)) = model
+    {
+        let folder = target
+            .is_dir()
+            .then(|| discover::resolve_model(target).ok())
+            .flatten();
+        let root = folder.as_ref().map_or(target, |t| t.item_root.as_path());
+        let names: Vec<_> = [
+            root.file_stem().and_then(|s| s.to_str()),
+            folder.as_ref().and_then(|t| t.display_name.as_deref()),
+            db.name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let id = discover::fetched_model_id(root);
+        let app_key = discover::canonical_key(path);
+        let mut mapped = mappings
+            .iter()
+            .filter(|m| discover::canonical_key(&m.app) == app_key)
+            .flat_map(|m| &m.models);
+        let assigned = match (mapped.next(), mapped.next()) {
+            (Some(one), None) => discover::resolve_model(one).is_ok_and(|m| {
+                discover::canonical_key(&m.item_root) == discover::canonical_key(root)
+            }),
+            (None, _) => explicit,
+            _ => false,
+        };
+        return if assigned {
+            ingest::explicitly_paired_app_report(path, &names, id.as_deref())
+        } else {
+            ingest::fabric_app_report(path, &names, id.as_deref())
+        };
+    }
     let mut input = ingest::report(path)?;
     if let Some(rdl) = &mut input.value.paginated {
         input.value.name = Some(

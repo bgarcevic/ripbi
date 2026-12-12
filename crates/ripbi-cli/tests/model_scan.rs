@@ -113,7 +113,7 @@ mod fabric_app_pairing {
         assert!(stderr.contains("1 report"), "header:\n{stderr}");
         assert!(
             stderr.contains(
-                "ignored 1 Fabric app(s) whose fabric.yaml names other models: billing ('x')"
+                "ignored 1 Fabric app(s) whose manifests name other models: billing ('x')"
             ),
             "the exclusion is announced:\n{stderr}"
         );
@@ -131,8 +131,85 @@ mod fabric_app_pairing {
             "findings:\n{stdout}"
         );
         assert!(
-            stderr.contains("billing (fabric.yaml model name 'x')"),
+            stderr.contains("billing (manifest model name 'x')"),
             "pairing:\n{stderr}"
+        );
+    }
+
+    #[test]
+    fn rayfin_connector_pairs_the_app_alongside_its_packaged_report() {
+        let temp = TempDir::new("rayfin-pair");
+        model_into(&temp.0, "X");
+        let project = temp.0.join("apps/project");
+        fs::create_dir_all(project.join("rayfin")).unwrap();
+        fs::write(
+            project.join("rayfin/rayfin.yml"),
+            "connectors:\n  x:\n    connector: fabric-semanticmodel\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("main.ts"),
+            format!("{APP_QUERY}client.connectors.x.executeQuery({{ query: q }});"),
+        )
+        .unwrap();
+        report_into(
+            &temp.0,
+            "apps/project/fabric/X.Report",
+            Some(&by_path("../../../../X.SemanticModel")),
+        );
+        let args = broken_strict(temp.0.join("X.SemanticModel"), temp.0.join("apps"));
+        let (code, stdout, stderr) = run_scan(&args, &temp.0, "");
+        assert_eq!(code, 1, "{stdout}\n{stderr}");
+        assert!(stderr.contains("2 reports"), "{stderr}");
+        assert!(stderr.contains("manifest model name 'x'"), "{stderr}");
+        assert!(stdout.contains("'Sales'[Region]"), "{stdout}");
+    }
+
+    #[test]
+    fn model_scan_discovers_the_packaged_models_python_snapshot_builder() {
+        let temp = TempDir::new("snapshot-discovery");
+        let project = temp.0.join("dashboard");
+        let nested = project.join("warehouse/models");
+        fs::create_dir_all(&nested).unwrap();
+        let model = model_into(&nested, "Mini");
+        fs::write(
+            project.join("pyproject.toml"),
+            "[project]\nname='dashboard'\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("config.json"),
+            format!(r#"{{"datasetId":"{PROD_ITEM_ID}","datasetName":"Mini"}}"#),
+        )
+        .unwrap();
+        fs::write(
+            project.join("publish.py"),
+            r#"
+import json, httpx
+from pathlib import Path
+cfg = json.loads(Path("config.json").read_text())
+uri = f"https://api.powerbi.com/v1.0/myorg/datasets/{cfg['datasetId']}/executeQueries"
+rows = httpx.post(uri, json={"queries":[{"query":"EVALUATE ROW(\"x\", [Total])"}]}).json()
+Path("built.json").write_text(json.dumps(rows))
+"#,
+        )
+        .unwrap();
+        let args = ScanArgs {
+            json: true,
+            ..model_args(model, vec![])
+        };
+        let (exit, stdout, stderr) = run_scan(&args, &temp.0, "");
+        assert_ne!(exit, 2, "{stderr}");
+        let scan = json_payload(&stdout);
+        assert_eq!(scan["reports"].as_array().unwrap().len(), 1);
+        assert!(scan["summary"]["roots"].as_u64().unwrap() > 0, "{scan}");
+        assert_eq!(scan["summary"]["queried"], 0);
+        assert!(
+            !scan["unused"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["id"] == "'Sales'[Total]")
         );
     }
 
@@ -237,7 +314,7 @@ mod fabric_app_pairing {
         let (code, stdout, stderr) = run_scan(&args, &temp.0, "");
         assert_eq!(code, 1, "{stdout}\n{stderr}");
         assert!(
-            stderr.contains("billing (fabric.yaml itemId)"),
+            stderr.contains("billing (manifest itemId)"),
             "pairing:\n{stderr}"
         );
 
@@ -364,7 +441,7 @@ mod happy_path {
         assert!(
             stderr.contains(
                 "included 1 Fabric app(s) from the search folder: \
-                 ledger-app (fabric.yaml model name 'x')"
+                 ledger-app (manifest model name 'x')"
             ),
             "the paired app is announced:\n{stderr}"
         );

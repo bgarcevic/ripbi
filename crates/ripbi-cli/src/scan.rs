@@ -540,9 +540,9 @@ pub(crate) fn pairing_announce(
             .map(|(path, pairing)| {
                 let how = match pairing {
                     discover::AppPairing::Mapped => "ripbi.toml [apps]".to_string(),
-                    discover::AppPairing::ServiceId => "fabric.yaml itemId".to_string(),
+                    discover::AppPairing::ServiceId => "manifest itemId".to_string(),
                     discover::AppPairing::Name(alias) => {
-                        format!("fabric.yaml model name '{alias}'")
+                        format!("manifest model name '{alias}'")
                     }
                 };
                 format!("{} ({how})", report_name(path))
@@ -571,7 +571,7 @@ pub(crate) fn pairing_announce(
             })
             .collect();
         lines.push(notes.info(&format!(
-            "ignored {} Fabric app(s) whose fabric.yaml names other models: {} — \
+            "ignored {} Fabric app(s) whose manifests name other models: {} — \
              if one reads this model, pair it in ripbi.toml [apps]",
             names.len(),
             if full {

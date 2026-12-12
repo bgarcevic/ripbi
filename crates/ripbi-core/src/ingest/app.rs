@@ -1,27 +1,22 @@
 //! Fabric apps as report consumers.
 //!
-//! A Fabric app (the `@microsoft/fabric-app-data` / Rayfin template) is a
-//! TypeScript project that queries a semantic model with DAX it composes at
-//! run time. It is recognized by the `fabric.yaml` at its root, which names
-//! the models it connects to. Nothing in the project is a declarative binding,
-//! so the app is read as text: every string literal in its JavaScript and
-//! TypeScript source becomes a [`CodeLiteral`], and the graph decides which of
-//! them name model objects.
-//!
-//! The lexer below only separates string literals from comments, regular
-//! expressions, and code — it does not parse JavaScript. Its failure mode is
-//! a missed or spurious literal, never an error: a quote it misreads (an
-//! apostrophe in JSX text) ends at the line break, as unterminated JavaScript
-//! strings do.
+//! Fabric and Rayfin manifests identify the project and its semantic models.
+//! Rayfin traces DAX arguments to their semantic-model connectors. Apps with
+//! only a Fabric manifest use the literal lexer below for possible bindings.
 
+mod rayfin;
+mod snapshot;
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use super::{Ingested, SkipKind, SkipNotice};
 use crate::Result;
 use crate::report::{CodeLiteral, ReportModel};
 
-/// The file that makes a folder a Fabric app.
+/// Project markers relative to the app root.
+const RAYFIN_MANIFEST: &str = "rayfin/rayfin.yml";
 const MANIFESTS: [&str; 2] = ["fabric.yaml", "fabric.yml"];
 
 /// Source extensions read for literals.
@@ -40,32 +35,117 @@ const SKIPPED_DIRS: [&str; 7] = [
     "__mocks__",
 ];
 
-/// Whether `path` is a Fabric app folder: a directory with `fabric.yaml`.
+/// Fabric or Rayfin manifest, or a Python project containing a snapshot consumer.
 pub(super) fn is_app(path: &Path) -> bool {
-    path.is_dir() && MANIFESTS.iter().any(|name| path.join(name).is_file())
+    path.is_dir()
+        && (MANIFESTS.iter().any(|name| path.join(name).is_file())
+            || path.join(RAYFIN_MANIFEST).is_file()
+            || ((path.join("pyproject.toml").is_file() || path.join("package.json").is_file())
+                && project_snapshot(path).detected()))
 }
 
-/// The semantic models an app's `fabric.yaml` names, across every profile.
+/// Models from project manifests and traced snapshot destinations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppModels {
-    /// The keys under `semanticModels:` — the app's own names for the models
-    /// it reads, e.g. `sales` — deduplicated, in first-seen order.
+    /// The distinct Fabric model keys and Rayfin semantic-model connector names.
     pub aliases: Vec<String>,
     /// The `itemId` GUIDs under those keys, lowercased and deduplicated.
     /// Placeholders (the nil GUID, `${…}` substitutions, anything not
     /// GUID-shaped) are left out: they name no model.
     pub item_ids: Vec<String>,
+    /// Real service IDs attached to each model alias, across profiles.
+    pub ids_by_alias: BTreeMap<String, Vec<String>>,
 }
 
-/// Reads the models an app's `fabric.yaml` names. Missing, unreadable, or
+/// Reads the models the app manifests name. Missing, unreadable, or
 /// unexpected YAML yields what could be read — never an error: pairing
 /// treats an empty result as unresolved.
 pub(super) fn models(path: &Path) -> AppModels {
+    let mut models = declared_models(path);
+    project_snapshot(path).catalog(&mut models);
+    models
+}
+
+fn project_snapshot(path: &Path) -> snapshot::Snapshot {
+    let mut python = Vec::new();
+    let mut files = Vec::new();
+    if collect_sources(path, &mut files, &mut HashSet::new(), &mut python).is_ok() {
+        trace_snapshots(path, &python, &files)
+    } else {
+        snapshot::Snapshot::default()
+    }
+}
+
+fn trace_snapshots(root: &Path, python: &[PathBuf], files: &[PathBuf]) -> snapshot::Snapshot {
+    let mut snapshot = snapshot::trace(root, python);
+    rayfin::node_snapshot::trace(root, files, &mut snapshot);
+    snapshot.finish_caches();
+    snapshot
+}
+
+fn declared_models(path: &Path) -> AppModels {
     let text = MANIFESTS
         .iter()
         .find_map(|name| fs::read_to_string(path.join(name)).ok())
         .unwrap_or_default();
-    manifest_models(&text)
+    let mut found = manifest_models(&text);
+    if let Ok(text) = fs::read_to_string(path.join(RAYFIN_MANIFEST)) {
+        add_connectors(&text, &mut found);
+    }
+    found
+}
+
+/// Rayfin uses either a map keyed by connector name or a list of named connectors.
+fn add_connectors(text: &str, found: &mut AppModels) {
+    use serde_json::Value;
+
+    let Ok(manifest) = serde_saphyr::from_str::<Value>(text) else {
+        return;
+    };
+    let mut add = |alias: Option<&str>, connector: &Value| {
+        let kind = connector.get("connector").or_else(|| connector.get("type"));
+        if kind.and_then(Value::as_str) != Some("fabric-semanticmodel") {
+            return;
+        }
+        if let Some(alias) = alias.filter(|name| !name.is_empty())
+            && !found.aliases.iter().any(|existing| existing == alias)
+        {
+            found.aliases.push(alias.to_owned());
+        }
+        if let Some(id) = connector.pointer("/config/itemId").and_then(Value::as_str) {
+            found.add_item_id(alias, id);
+        }
+    };
+    match manifest.get("connectors") {
+        Some(Value::Object(connectors)) => {
+            for (name, connector) in connectors {
+                add(Some(name), connector);
+            }
+        }
+        Some(Value::Array(connectors)) => {
+            for connector in connectors {
+                add(connector.get("name").and_then(Value::as_str), connector);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl AppModels {
+    fn add_item_id(&mut self, alias: Option<&str>, value: &str) {
+        if is_guid(value) {
+            let id = value.to_ascii_lowercase();
+            if let Some(alias) = alias {
+                let ids = self.ids_by_alias.entry(alias.into()).or_default();
+                if !ids.contains(&id) {
+                    ids.push(id.clone());
+                }
+            }
+            if !self.item_ids.contains(&id) {
+                self.item_ids.push(id);
+            }
+        }
+    }
 }
 
 /// The block-mapping walk behind [`models`]. It reads only the YAML
@@ -110,12 +190,8 @@ fn manifest_models(text: &str) -> AppModels {
         }
         if grandparent.is_some_and(|key| key.eq_ignore_ascii_case("semanticModels"))
             && key.eq_ignore_ascii_case("itemId")
-            && is_guid(value)
         {
-            let id = value.to_ascii_lowercase();
-            if !found.item_ids.contains(&id) {
-                found.item_ids.push(id);
-            }
+            found.add_item_id(parent, value);
         }
         if value.is_empty() {
             stack.push((indent, key.to_string()));
@@ -165,37 +241,143 @@ fn is_guid(value: &str) -> bool {
         && value.chars().any(|c| c != '0' && c != '-')
 }
 
-/// Reads a Fabric app folder into a [`ReportModel`] carrying only
-/// [`ReportModel::code`].
-pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
+/// Collects frontend bindings and snapshot queries for the selected model.
+pub(super) fn load(
+    path: &Path,
+    names: &[&str],
+    service_id: Option<&str>,
+    explicit_pair: bool,
+) -> Result<Ingested<ReportModel>> {
     let mut skips = Vec::new();
     let mut files = Vec::new();
-    collect_sources(path, &mut files)?;
+    let mut dax_files = HashSet::new();
+    let mut python = Vec::new();
+    collect_sources(path, &mut files, &mut dax_files, &mut python)?;
+    let snapshot = trace_snapshots(path, &python, &files);
+    let catalog = declared_models(path);
+    let queries = snapshot.for_model(path, names, service_id, &catalog, &mut skips);
+    let rayfin = path.join(RAYFIN_MANIFEST).is_file();
+    let mut sources = Vec::new();
+    let mut imported = BTreeSet::new();
+    if !rayfin && !MANIFESTS.iter().any(|name| path.join(name).is_file()) {
+        files.clear();
+    }
     files.sort();
     let mut code = Vec::new();
     for file in &files {
-        let relative = file
-            .strip_prefix(path)
-            .unwrap_or(file)
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        match fs::read(file) {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => code.extend(literals(&text, &relative)),
-                Err(_) => skips.push(SkipNotice {
+        let relative = relative_name(path, file);
+        let text = match fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(error) => {
+                skips.push(SkipNotice {
                     path: file.clone(),
                     location: None,
                     kind: SkipKind::MalformedValue,
-                    detail: "source file is not UTF-8; its literals were not read".to_string(),
-                }),
-            },
+                    detail: format!("source file could not be read as UTF-8: {error}"),
+                });
+                continue;
+            }
+        };
+        if rayfin {
+            sources.push((relative, text));
+            continue;
+        }
+        if snapshot.node_sources.contains(&relative) {
+            continue;
+        }
+        let mut imports = Vec::new();
+        code.extend(literals(&text, &relative, &mut imports));
+        for (line, specifier) in imports {
+            let query = import_path(&relative, &specifier).map(|p| path.join(p));
+            if let Some(query) = query.filter(|p| dax_files.contains(p)) {
+                imported.insert(query);
+            } else {
+                skips.push(SkipNotice {
+                    path: file.clone(),
+                    location: Some(format!("line {line}")),
+                    kind: SkipKind::NotAnalyzed,
+                    detail: format!(
+                        "DAX import '{specifier}?raw' could not be resolved inside the app"
+                    ),
+                });
+            }
+        }
+    }
+    if rayfin {
+        let routes = rayfin::trace(path, sources, &dax_files, &mut skips);
+        let fold = |s: &str| {
+            s.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        };
+        let names: Vec<_> = names.iter().map(|name| fold(name)).collect();
+        let mut matched = HashSet::new();
+        if let Some(id) = service_id {
+            matched.extend(catalog.ids_by_alias.iter().filter_map(|(alias, ids)| {
+                ids.iter()
+                    .any(|value| value.eq_ignore_ascii_case(id))
+                    .then_some(alias.as_str())
+            }));
+        }
+        if matched.is_empty() {
+            let mut candidates = catalog.aliases.iter().filter(|alias| {
+                (service_id.is_none() || !catalog.ids_by_alias.contains_key(*alias))
+                    && (names.contains(&fold(alias))
+                        || explicit_pair && catalog.aliases.len() == 1 && !snapshot.detected())
+            });
+            if let Some(alias) = candidates.next()
+                && candidates.next().is_none()
+            {
+                matched.insert(alias);
+            }
+        }
+        if routes.is_empty()
+            && !snapshot.detected()
+            && (!catalog.aliases.is_empty() || !dax_files.is_empty())
+            && skips.is_empty()
+        {
+            skips.push(SkipNotice {
+                path: path.to_owned(),
+                location: None,
+                kind: SkipKind::NotAnalyzed,
+                detail: "no semantic-model connector call or supported snapshot query was traced"
+                    .into(),
+            });
+        }
+        for (alias, evidence) in routes {
+            if matched.contains(alias.as_str()) {
+                code.extend(evidence.queries);
+                skips.extend(evidence.skips);
+            } else if !catalog.aliases.contains(&alias)
+                || matched.is_empty()
+                    && !(service_id.is_some() && catalog.ids_by_alias.contains_key(&alias))
+            {
+                skips.push(SkipNotice {
+                    path: path.to_owned(),
+                    location: None,
+                    kind: SkipKind::NotAnalyzed,
+                    detail: format!(
+                        "could not pair semantic-model connector '{alias}' with a local model"
+                    ),
+                });
+            }
+        }
+    }
+    for query in imported {
+        match fs::read_to_string(&query) {
+            Ok(text) => code.push(CodeLiteral {
+                file: relative_name(path, &query),
+                line: 1,
+                text,
+                whole: false,
+                connector: None,
+            }),
             Err(error) => skips.push(SkipNotice {
-                path: file.clone(),
+                path: query,
                 location: None,
                 kind: SkipKind::MalformedValue,
-                detail: format!("source file could not be read: {error}"),
+                detail: format!("DAX query could not be read: {error}"),
             }),
         }
     }
@@ -203,12 +385,45 @@ pub(super) fn load(path: &Path) -> Result<Ingested<ReportModel>> {
         kind: crate::report::ReportKind::FabricApp,
         name: app_name(path),
         code,
+        queries,
         ..Default::default()
     };
     Ok(Ingested { value, skips })
 }
 
-fn collect_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
+fn relative_name(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Resolve relative module specifiers lexically, then look them up only among
+/// files the app walk actually saw (excluding symlinks and skipped folders).
+fn import_path(importer: &str, specifier: &str) -> Option<PathBuf> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let mut path = Path::new(importer).parent()?.to_owned();
+    for component in Path::new(specifier).components() {
+        match component {
+            Component::Normal(name) => path.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if path.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(path)
+}
+
+fn collect_sources(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    dax_files: &mut HashSet<PathBuf>,
+    python: &mut Vec<PathBuf>,
+) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -216,11 +431,23 @@ fn collect_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> 
         let name = name.to_string_lossy();
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name.as_ref()) {
-                collect_sources(&path, out)?;
+            if !name.starts_with('.')
+                && !SKIPPED_DIRS.contains(&name.as_ref())
+                && !matches!(name.as_ref(), "__pycache__" | "site-packages" | "venv")
+                && !path.join("pyvenv.cfg").is_file()
+            {
+                collect_sources(&path, out, dax_files, python)?;
             }
+        } else if kind.is_file()
+            && name.ends_with(".py")
+            && !name.starts_with("test_")
+            && !name.ends_with("_test.py")
+        {
+            python.push(path);
         } else if kind.is_file() && is_source(&name) {
             out.push(path);
+        } else if kind.is_file() && name.ends_with(".dax") {
+            dax_files.insert(path);
         }
     }
     Ok(())
@@ -242,7 +469,7 @@ fn is_source(name: &str) -> bool {
 /// The app's name: Rayfin's `rayfin/rayfin.yml` `name:`, else `package.json`
 /// `name`, else the folder name.
 fn app_name(path: &Path) -> Option<String> {
-    let rayfin = fs::read_to_string(path.join("rayfin").join("rayfin.yml"))
+    let rayfin = fs::read_to_string(path.join(RAYFIN_MANIFEST))
         .ok()
         .and_then(|text| {
             text.lines().find_map(|line| {
@@ -274,7 +501,7 @@ fn app_name(path: &Path) -> Option<String> {
 /// only an interpolation-free template is [`whole`](CodeLiteral::whole).
 /// Comments and regular-expression literals are skipped. Empty runs are
 /// dropped.
-pub(super) fn literals(source: &str, file: &str) -> Vec<CodeLiteral> {
+fn literals(source: &str, file: &str, imports: &mut Vec<(usize, String)>) -> Vec<CodeLiteral> {
     let mut lexer = Lexer {
         bytes: source.as_bytes(),
         source,
@@ -283,7 +510,7 @@ pub(super) fn literals(source: &str, file: &str) -> Vec<CodeLiteral> {
         line: 1,
         out: Vec::new(),
     };
-    lexer.run();
+    lexer.run(imports);
     lexer.out
 }
 
@@ -297,12 +524,19 @@ struct Lexer<'a> {
 }
 
 impl Lexer<'_> {
-    fn run(&mut self) {
+    fn run(&mut self, imports: &mut Vec<(usize, String)>) {
         // Brace depth inside each open `${…}`, innermost last.
         let mut interpolations: Vec<usize> = Vec::new();
         // Whether a `/` here starts a regular expression rather than dividing.
         let mut regex_ok = true;
+        let mut after_from = false;
         while let Some(&byte) = self.bytes.get(self.i) {
+            let trivia = byte.is_ascii_whitespace()
+                || (byte == b'/' && matches!(self.bytes.get(self.i + 1), Some(b'/' | b'*')));
+            let module_specifier = after_from;
+            if !trivia {
+                after_from = false;
+            }
             match byte {
                 b'\n' => {
                     self.line += 1;
@@ -324,7 +558,17 @@ impl Lexer<'_> {
                     regex_ok = false;
                 }
                 b'\'' | b'"' => {
+                    let position = self.out.len();
                     self.quoted(byte);
+                    if module_specifier
+                        && let Some(literal) = self.out.get(position)
+                        && let Some(path) = literal
+                            .text
+                            .strip_suffix("?raw")
+                            .filter(|p| p.ends_with(".dax"))
+                    {
+                        imports.push((literal.line, path.to_owned()));
+                    }
                     regex_ok = false;
                 }
                 b'`' => {
@@ -373,8 +617,10 @@ impl Lexer<'_> {
                     }) {
                         self.i += 1;
                     }
+                    let word = &self.source[start..self.i];
+                    after_from = word == "from";
                     regex_ok = matches!(
-                        &self.source[start..self.i],
+                        word,
                         "return"
                             | "typeof"
                             | "case"
@@ -579,6 +825,7 @@ impl Lexer<'_> {
                 line,
                 text,
                 whole,
+                connector: None,
             });
         }
     }
@@ -610,16 +857,17 @@ profiles:
         workspaceId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
         itemId: ABCDEF01-2345-6789-ABCD-EF0123456789
 ";
+        let models = manifest_models(yaml);
+        assert_eq!(models.aliases, ["sales", "hr"]);
         assert_eq!(
-            manifest_models(yaml),
-            AppModels {
-                aliases: vec!["sales".to_string(), "hr".to_string()],
-                item_ids: vec![
-                    "11111111-2222-3333-4444-555555555555".to_string(),
-                    "abcdef01-2345-6789-abcd-ef0123456789".to_string(),
-                ],
-            }
+            models.ids_by_alias["sales"],
+            ["abcdef01-2345-6789-abcd-ef0123456789"]
         );
+        assert_eq!(
+            models.ids_by_alias["hr"],
+            ["11111111-2222-3333-4444-555555555555"]
+        );
+        assert_eq!(models.item_ids.len(), 2);
     }
 
     #[test]
@@ -631,13 +879,44 @@ profiles:
     }
 
     #[test]
+    fn rayfin_connectors_merge_with_fabric_profiles_and_only_pair_semantic_models() {
+        let mut models = manifest_models("semanticModels:\n  sales: {}");
+        super::add_connectors(
+            r#"
+connectors:
+  sales:
+    connector: fabric-semanticmodel
+    config: {itemId: ABCDEF01-2345-6789-ABCD-EF0123456789}
+  orders:
+    connector: sql
+    config: {itemId: 11111111-2222-3333-4444-555555555555}
+"#,
+            &mut models,
+        );
+        super::add_connectors(
+            r#"
+connectors:
+  - name: transitModel
+    config:
+      itemId: 00000000-0000-0000-0000-000000000000
+    type: fabric-semanticmodel
+  - name: storage
+    type: storage
+"#,
+            &mut models,
+        );
+        assert_eq!(models.aliases, ["sales", "transitModel"]);
+        assert_eq!(models.item_ids, ["abcdef01-2345-6789-abcd-ef0123456789"]);
+    }
+
+    #[test]
     fn manifest_without_models_reads_empty() {
         assert_eq!(manifest_models("name: app\n"), AppModels::default());
         assert_eq!(manifest_models(""), AppModels::default());
     }
 
     fn texts(source: &str) -> Vec<(String, bool)> {
-        literals(source, "a.ts")
+        literals(source, "a.ts", &mut Vec::new())
             .into_iter()
             .map(|literal| (literal.text, literal.whole))
             .collect()
@@ -697,7 +976,7 @@ profiles:
     #[test]
     fn an_unterminated_quote_ends_at_the_line_break() {
         let source = "<p>Don't panic</p>\nconst t = 'Sales';";
-        let found = literals(source, "a.tsx");
+        let found = literals(source, "a.tsx", &mut Vec::new());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].text, "Sales");
         assert_eq!(found[0].line, 2);
@@ -706,7 +985,7 @@ profiles:
     #[test]
     fn lines_count_through_multiline_templates() {
         let source = "const q = `EVALUATE\n  'T'[C]`;\nconst n = 'N';";
-        let found = literals(source, "a.ts");
+        let found = literals(source, "a.ts", &mut Vec::new());
         assert_eq!(found[0].line, 1);
         assert_eq!(found[1].line, 3);
     }
