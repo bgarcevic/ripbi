@@ -149,6 +149,8 @@ including while a new scan is pending.
 | --- | --- |
 | Where is a broken reference? | Open **Broken references** for the report, page, visual and field well or filter. For a broken DAX expression, **Defined in** shows its source file and the declaration line when available. Expand **Report locations** to see affected bindings from this scan. |
 | Which measures share an expression? | Open **Lint → Findings** and look for the **Duplicate measures** rule under the semantic model. Expand **Shared DAX** to read the expression. |
+| Which tables use DirectQuery? | In **Inventory → Model → reports**, search for `DirectQuery`. Select a partition to compare its declared and effective modes. |
+| How does a relationship filter rows? | Expand **Relationships** in **Inventory** and select a relationship. **Settings** shows its active state, cardinality, cross-filter direction, row-level security direction and referential integrity assumption. |
 | Which visuals use this column or measure? | In **Inventory**, choose **Model → reports** and expand the field. For the fields used by a particular visual, choose **Reports → model**. |
 | What would a change to this measure affect? | Choose **Show lineage** on the object. Its dependencies appear on the left and its consumers on the right. Click a node to follow it. Hide **Objects** to give the graph more room. |
 | Where did we use this expression? | In **Search expressions**, enter text from a DAX or Power Query expression. Each match includes its line and column. You can match case, use a regular expression, or restrict the search to one language. Double-click a result to see its lineage. |

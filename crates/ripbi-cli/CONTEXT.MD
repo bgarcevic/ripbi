@@ -18,6 +18,7 @@ mode suppresses both. This crate owns process exit codes and forbids unsafe code
 |---|---|---|
 | [`lint`](docs/lint.md) | 0 when all unsuppressed findings are below the configured severity threshold. | 1 for findings at or above the threshold. 2 for input or configuration errors, or incomplete coverage under `--strict`. |
 | `scan` | 0 when clean, or when `--allow-no-reports` skips a model with no connected reports. A skip prints a stderr notice and leaves stdout empty. | 1 for selected unused objects or auto date/time findings. Broken findings count only with `--broken`. 2 for errors, a required report that cannot be found, or incomplete coverage under `--strict`. |
+| [`inventory`](docs/inventory.md) | 0 for a model inventory, including an empty selection. | 2 for invalid input or read errors. |
 | `report`, `deps`, `search`, `filter-paths` | 0 for a valid result, including an empty one. `report --allow-no-model` can list a report without pairing it to a model. | 2 for errors such as an invalid input or a failed lookup. |
 | `fetch` | 0 for a completed download with accepted coverage. With `--scan` it returns the scan's status. | 2 for a fetch error or an incomplete set whose download was not accepted. |
 | `update` | 0 after a successful update, or when already current. | 1 from `--check` when an update is available, 2 for errors. |

@@ -16,10 +16,73 @@ use eframe::egui::{
     collapsing_header::CollapsingState, vec2,
 };
 use ripbi_app::deps::Explorer;
+use ripbi_app::inventory::Metadata;
 use ripbi_app::output::kind_of;
 use ripbi_core::{BindingEdge, ObjectId};
 
 use crate::lineage::{short_name, tint};
+
+/// Compact rows for the detail panel, also indexed by the model tree.
+pub(crate) fn properties(settings: &Metadata) -> Vec<(&'static str, String)> {
+    match settings {
+        Metadata::Table { storage_modes } => vec![(
+            "Storage mode",
+            if storage_modes.is_empty() {
+                "No partitions".into()
+            } else {
+                storage_modes.join(", ")
+            },
+        )],
+        Metadata::Partition {
+            source,
+            mode,
+            effective_mode,
+        } => vec![
+            ("Source", source.clone()),
+            ("Declared mode", mode.clone()),
+            ("Effective mode", effective_mode.clone()),
+        ],
+        Metadata::Relationship {
+            active,
+            from_cardinality,
+            to_cardinality,
+            cross_filter,
+            security_filter,
+            rely_on_referential_integrity,
+            ..
+        } => {
+            let direction = |value: &str| match value {
+                "single" => "Single direction".to_owned(),
+                "both" => "Both directions".to_owned(),
+                "none" => "None".to_owned(),
+                "automatic" => "Automatic".to_owned(),
+                _ => value.to_owned(),
+            };
+            vec![
+                ("Status", if *active { "Active" } else { "Inactive" }.into()),
+                (
+                    "Cardinality",
+                    format!(
+                        "{} : {}",
+                        from_cardinality.symbol(),
+                        to_cardinality.symbol()
+                    ),
+                ),
+                ("Cross-filter", direction(cross_filter.label())),
+                ("RLS filter", direction(security_filter)),
+                (
+                    "Assume referential integrity",
+                    if *rely_on_referential_integrity {
+                        "Yes"
+                    } else {
+                        "No"
+                    }
+                    .into(),
+                ),
+            ]
+        }
+    }
+}
 
 /// What a click on an object row asks for.
 pub enum Pick {
@@ -38,6 +101,7 @@ enum Mode {
 type Site = (usize, usize, usize);
 
 pub struct Inventory {
+    default_mode: Option<String>,
     tables: Vec<Table>,
     /// Objects outside tables, by group heading.
     others: Vec<(&'static str, Vec<Item>)>,
@@ -63,12 +127,14 @@ struct Item {
     id: ObjectId,
     name: String,
     folded: String,
+    settings: String,
     kind: &'static str,
     unused: bool,
 }
 
 struct Table {
     name: String,
+    modes: String,
     folded: String,
     /// The table object itself; absent only if the graph has members without it.
     item: Option<Item>,
@@ -104,6 +170,7 @@ impl Item {
         let name = short_name(id);
         Self {
             folded: name.to_lowercase(),
+            settings: String::new(),
             kind: kind_of(id),
             unused: unused.contains(&id.to_string()),
             id: id.clone(),
@@ -150,7 +217,14 @@ impl Inventory {
             used.dedup_by(|a, b| a.id == b.id);
             uses.insert(id.clone(), used);
 
-            let item = Item::new(id, unused);
+            let mut item = Item::new(id, unused);
+            // Index settings separately so they never affect name ordering.
+            if let Some(settings) = explorer.metadata.get(id) {
+                for (_, value) in properties(settings) {
+                    item.settings.push(' ');
+                    item.settings.push_str(&value.to_lowercase());
+                }
+            }
             objects += 1;
             unused_count += usize::from(item.unused);
             let group = match id {
@@ -168,11 +242,15 @@ impl Inventory {
                         .entry(table.folded().to_owned())
                         .or_insert_with(|| Table {
                             name: table.as_str().to_owned(),
+                            modes: String::new(),
                             folded: table.folded().to_lowercase(),
                             item: None,
                             members: Vec::new(),
                         });
                     if matches!(id, ObjectId::Table { .. }) {
+                        if let Some(Metadata::Table { storage_modes }) = explorer.metadata.get(id) {
+                            entry.modes = storage_modes.join(", ");
+                        }
                         entry.item = Some(item);
                     } else {
                         entry.members.push(item);
@@ -199,6 +277,7 @@ impl Inventory {
         let (reports, visuals) = reports(explorer, unused);
         let reach = reach(&reports, &uses);
         Self {
+            default_mode: explorer.default_mode.clone(),
             tables,
             others,
             reports,
@@ -251,21 +330,32 @@ impl Inventory {
             ui.add(
                 TextEdit::singleline(&mut self.search)
                     .hint_text(match self.mode {
-                        Mode::Model => "Filter objects…",
+                        Mode::Model => "Name, type or storage mode…",
                         Mode::Reports => "Filter visuals and fields…",
                     })
                     .desired_width(200.0),
             );
             ui.checkbox(&mut self.unused_only, "Unused only");
         });
-        ui.label(
-            RichText::new(format!(
-                "{} objects · {} unused · {} visuals",
-                self.objects, self.unused, self.visuals
-            ))
-            .small()
-            .weak(),
-        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} objects · {} unused · {} visuals",
+                    self.objects, self.unused, self.visuals
+                ))
+                .small()
+                .weak(),
+            );
+            if self.mode == Mode::Model
+                && let Some(mode) = &self.default_mode
+            {
+                ui.label(
+                    RichText::new(format!("· Model default {mode}"))
+                        .small()
+                        .weak(),
+                );
+            }
+        });
         ui.separator();
 
         let needle = self.search.trim().to_lowercase();
@@ -312,6 +402,9 @@ impl Inventory {
             shown = true;
             let unused = table.members.iter().filter(|item| item.unused).count();
             let mut text = format!("{}   {}", table.name, table.members.len());
+            if !table.modes.is_empty() {
+                text.push_str(&format!(" · {}", table.modes));
+            }
             if unused > 0 {
                 text.push_str(&format!(" · {unused} unused"));
             }
@@ -585,7 +678,11 @@ impl Filter<'_> {
 
     fn keeps(&self, item: &Item, named: bool) -> bool {
         (!self.unused_only || item.unused)
-            && (self.needle.is_empty() || named || item.folded.contains(self.needle))
+            && (self.needle.is_empty()
+                || named
+                || item.folded.contains(self.needle)
+                || item.kind.contains(self.needle)
+                || item.settings.contains(self.needle))
     }
 }
 

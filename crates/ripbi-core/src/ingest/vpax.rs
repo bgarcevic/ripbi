@@ -20,7 +20,9 @@ use zip::ZipArchive;
 
 use super::Ingested;
 use super::archive::read_member;
-use crate::model::{Column, Relationship, SizeBasis, StorageStats, Table, TabularDatabase};
+use crate::model::{
+    Column, Relationship, SecurityFilter, SizeBasis, StorageStats, Table, TabularDatabase,
+};
 use crate::{Error, Result};
 
 /// The part every `.vpax` writer includes.
@@ -123,6 +125,14 @@ fn parse(document: &Value) -> TabularDatabase {
                 .get("IsActive")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            security_filter: relationship
+                .get("SecurityFilteringBehavior")
+                .and_then(Value::as_str)
+                .map(SecurityFilter::from_metadata)
+                .unwrap_or_default(),
+            rely_on_referential_integrity: relationship["RelyOnReferentialIntegrity"]
+                .as_bool()
+                .unwrap_or(false),
             filtering: crate::model::RelationshipFiltering::from_metadata(
                 relationship
                     .get("CrossFilteringBehavior")
@@ -249,7 +259,8 @@ mod tests {
                  "Columns": [{"$id": "6", "ColumnName": "Key", "TotalSize": 130}]}
             ],
             "Relationships": [
-                {"FromColumn": {"$ref": "3"}, "ToColumn": {"$ref": "6"}, "UsedSizeFrom": 24},
+                {"FromColumn": {"$ref": "3"}, "ToColumn": {"$ref": "6"}, "UsedSizeFrom": 24,
+                 "SecurityFilteringBehavior": "None", "RelyOnReferentialIntegrity": true},
                 {"FromColumn": {"$ref": "404"}, "ToColumn": {"$ref": "6"}, "UsedSizeFrom": 9}
             ]
         }));
@@ -278,6 +289,8 @@ mod tests {
             ),
             ("Key", "Product")
         );
+        assert_eq!(model.relationships[0].security_filter, SecurityFilter::None);
+        assert!(model.relationships[0].rely_on_referential_integrity);
         assert_eq!(model.relationships[0].storage, stats(24, None, None));
         assert_eq!(model.storage_bytes, Some(1736 + 130));
     }

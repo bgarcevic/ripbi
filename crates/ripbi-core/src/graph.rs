@@ -825,6 +825,7 @@ mod tests {
 
     fn m_partition(name: &str, expression: &str) -> Partition {
         Partition {
+            mode: Default::default(),
             name: name.to_string(),
             source: PartitionSource::M {
                 expression: expression.to_string(),
@@ -1112,8 +1113,7 @@ mod tests {
                     to_table: "DimOld".to_string(),
                     to_column: "Key".to_string(),
                     is_active: true,
-                    filtering: Default::default(),
-                    storage: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             };
@@ -1358,8 +1358,7 @@ mod tests {
                     to_table: "DimOld".to_string(),
                     to_column: "Key".to_string(),
                     is_active: false,
-                    filtering: Default::default(),
-                    storage: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             };
@@ -1444,8 +1443,7 @@ mod tests {
                     to_table: "DimOld".to_string(),
                     to_column: "Key".to_string(),
                     is_active: false,
-                    filtering: Default::default(),
-                    storage: None,
+                    ..Default::default()
                 }],
                 ..Default::default()
             };
@@ -2764,6 +2762,7 @@ mod tests {
                         ..Default::default()
                     }],
                     partitions: vec![Partition {
+                        mode: Default::default(),
                         name: "Top Products".to_string(),
                         source: PartitionSource::Calculated {
                             expression: "TOPN(10, 'Product')".to_string(),
@@ -3765,6 +3764,7 @@ mod tests {
                 tables: vec![Table {
                     name: "ColAxis (Outlook Bosteder)".to_string(),
                     partitions: vec![Partition {
+                        mode: Default::default(),
                         name: "ColAxisOutlook".to_string(),
                         source: PartitionSource::Calculated {
                             expression: "DATATABLE(\"Ordinal\", INTEGER, \"Group\", STRING, \"MonthNum\", INTEGER, \"StaticLabel\", STRING, {\"Outlook\", \"Jan\", 1, \"Jan\"})"
@@ -3807,6 +3807,7 @@ mod tests {
                 tables: vec![Table {
                     name: "ColAxis".to_string(),
                     partitions: vec![Partition {
+                        mode: Default::default(),
                         name: "ColAxis".to_string(),
                         source: PartitionSource::Calculated {
                             expression: "DATATABLE(\"Gruppe\", STRING, {\"Outlook\"})".to_string(),
@@ -3840,6 +3841,7 @@ mod tests {
                     Table {
                         name: "Top Sales".to_string(),
                         partitions: vec![Partition {
+                            mode: Default::default(),
                             name: "Top Sales".to_string(),
                             source: PartitionSource::Calculated {
                                 expression: "CALCULATETABLE(VALUES('Sales'))".to_string(),
@@ -3871,6 +3873,7 @@ mod tests {
                     Table {
                         name: "Top Sales".to_string(),
                         partitions: vec![Partition {
+                            mode: Default::default(),
                             name: "Top Sales".to_string(),
                             source: PartitionSource::Calculated {
                                 expression: "CALCULATETABLE(VALUES('Sales'))".to_string(),

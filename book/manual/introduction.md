@@ -18,6 +18,7 @@ to select a model, see which reports were checked, and inspect a finding.
 |---|---|
 | Decide whether you can remove a field | [Review a model for cleanup](cleanup.md) and [see what counts as unused](unused.md) |
 | See which visuals use a field or which measures depend on it | [Inspect a report](report.md) or [trace an object's dependencies](deps.md) |
+| Check storage modes or relationship settings | [Inspect model objects](inventory.md) |
 | Understand how a filter travels between tables | [Trace filter paths](filter-paths.md) |
 | Find a calculation in DAX or Power Query | [Search expressions](search.md) |
 | Include reports from a workspace | [Fetch a model and its downstream reports](fetch.md) |

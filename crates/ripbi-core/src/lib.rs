@@ -82,8 +82,8 @@ pub use model::{
     CalculationGroup, CalculationItem, Calendar, Column, ColumnKind, ColumnPermission,
     DaxExpressionKind, DaxExpressionRef, ExpressionOwner, Function, Hierarchy, HierarchyLevel,
     HierarchyRef, KEEP_ANNOTATION, Kpi, MExpressionRef, Measure, MetadataPermission, Partition,
-    PartitionSource, Relationship, Role, SharedExpression, SizeBasis, StorageCoverage,
-    StorageStats, Table, TablePermission, TabularDatabase, Variation,
+    PartitionMode, PartitionSource, Relationship, Role, SecurityFilter, SharedExpression,
+    SizeBasis, StorageCoverage, StorageStats, Table, TablePermission, TabularDatabase, Variation,
 };
 pub use report::{
     BindingKind, BindingRef, Bookmark, BookmarkSection, BookmarkVisual, CodeLiteral,

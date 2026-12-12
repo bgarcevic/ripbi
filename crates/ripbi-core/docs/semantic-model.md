@@ -53,6 +53,10 @@ for bidirectional and one-to-one relationships. Inactive relationships join a
 potential path when requested. The scan tracks their liveness through
 `USERELATIONSHIP` references.
 
+The relationship also records `security_filter` (single direction by default,
+both directions, or blocked) and `rely_on_referential_integrity` (false by
+default). These settings leave ordinary filter paths and reachability unchanged.
+
 **Column designations belong to the owning table.** A live table retains its model key
 (`isKey`) and its default row label (`isDefaultLabel`).
 
@@ -71,6 +75,12 @@ unused by reports / dead) that scan renders in its own section. That verdict is
 deliberately *not* reachability: the engine's own relationship keeps the machinery alive
 for as long as the user's date column is used, so "alive" says nothing about whether a
 report binds it.
+
+**Partition storage.** `Partition::mode` retains the declared mode. An omitted
+mode or explicit `Default` inherits `TabularDatabase::default_mode`, which
+defaults to Import when absent. Use `partition.effective_mode(&model)` to
+resolve it. Import, DirectQuery, Dual, Push and DirectLake are distinct.
+Unknown mode and security filter names or catalog codes survive as `Other`.
 
 **Partition sources.** Readers distinguish M (Power Query), DAX (calculated
 tables), native queries in the source system's language, and `Other`. The last

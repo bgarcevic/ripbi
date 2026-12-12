@@ -62,6 +62,8 @@ The query entry points share this observer:
   or selector from memory, and whose `uses` and `bindings` list the raw
   edges and report bindings (the desktop Lineage and Inventory tabs).
 
+- `inventory::run` lists semantic model declarations without a graph or reports. It shares model input resolution with `filter_paths` and projects the same settings as `deps::Explorer` for desktop.
+
 - `filter_paths::load` resolves a model without ingesting reports. `FilterGraph::query` streams paths for two tables. `FilterGraph::long_paths` enumerates model-wide routes by descending hop count. The CLI uses `filter_paths::long_path_page` for offset-based paging. The desktop keeps its iterator between page requests.
 
 - `search::run(&SearchRequest, …) -> SearchOutcome` — the matching expression

@@ -24,8 +24,8 @@ use crate::m::refs::has_native_query_call;
 use crate::model::{
     CalculationGroup, CalculationItem, Calendar, Column, ColumnKind, ColumnPermission, Function,
     Hierarchy, HierarchyLevel, HierarchyRef, Kpi, Measure, MetadataPermission,
-    ParameterValuesColumn, Partition, PartitionSource, RefreshPolicy, Relationship, Role,
-    SharedExpression, Table, TablePermission, TabularDatabase, Variation,
+    ParameterValuesColumn, Partition, PartitionMode, PartitionSource, RefreshPolicy, Relationship,
+    Role, SecurityFilter, SharedExpression, Table, TablePermission, TabularDatabase, Variation,
 };
 use crate::{Error, Result};
 
@@ -97,14 +97,11 @@ const IGNORED_KEYS: &[&str] = &[
     "contentType",
     // Calculation groups
     "precedence",
-    // Partitions
-    "mode",
     // Roles
     "modelPermission",
     // Relationships
     "joinOnDateBehavior",
     "hideArrows",
-    "securityFilteringBehavior",
     "reliability",
     // Hierarchies and levels
     "ordinal",
@@ -422,6 +419,11 @@ impl Loader {
             match root.key.as_str() {
                 "model" => {
                     for child in &root.children {
+                        if child.key == "defaultMode" {
+                            self.database.default_mode =
+                                PartitionMode::from_metadata(child.text().unwrap_or_default());
+                            continue;
+                        }
                         if is_ignored(child) {
                             continue;
                         }
@@ -1853,7 +1855,12 @@ fn map_partition(node: &Node, table: &str, path: &Path, skips: &mut Vec<SkipNoti
             PartitionSource::Other { kind: None }
         }
     };
+    let mut mode = PartitionMode::Default;
     for child in &node.children {
+        if child.key == "mode" {
+            mode = PartitionMode::from_metadata(child.text().unwrap_or_default());
+            continue;
+        }
         if is_ignored(child) || child.key == "source" {
             continue;
         }
@@ -1868,7 +1875,7 @@ fn map_partition(node: &Node, table: &str, path: &Path, skips: &mut Vec<SkipNoti
             ),
         );
     }
-    Partition { name, source }
+    Partition { name, source, mode }
 }
 
 /// A table's incremental refresh policy (TMDL refreshPolicy / TOM
@@ -2018,6 +2025,21 @@ fn map_relationship(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Op
             "crossFilteringBehavior" => cross_filtering = Some(child.text().unwrap_or_default()),
             "fromCardinality" => from_cardinality = Some(child.text().unwrap_or_default()),
             "toCardinality" => to_cardinality = Some(child.text().unwrap_or_default()),
+            "securityFilteringBehavior" => {
+                relationship.security_filter =
+                    SecurityFilter::from_metadata(child.text().unwrap_or_default())
+            }
+            "relyOnReferentialIntegrity" => match child.text() {
+                None | Some("true") => relationship.rely_on_referential_integrity = true,
+                Some("false") => relationship.rely_on_referential_integrity = false,
+                Some(value) => notice(
+                    skips,
+                    path,
+                    Some(child.line),
+                    SkipKind::MalformedValue,
+                    format!("cannot parse relyOnReferentialIntegrity '{value}'"),
+                ),
+            },
             "isActive" => match parse_bool(child.text()) {
                 Some(value) => relationship.is_active = value,
                 None => notice(

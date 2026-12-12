@@ -130,6 +130,14 @@ findings, or `-q` for the exit code alone. [Scan reference](https://bgarcevic.gi
 
 ## Seeing what ripbi sees
 
+To inspect model objects, storage modes and relationship settings, run
+[`ripbi inventory`](https://bgarcevic.github.io/ripbi/inventory.html).
+It works with a model alone, including objects no report uses.
+
+```sh
+ripbi inventory "samples/AdventureWorks Sales.pbip" --type partition,relationship
+```
+
 To see which fields a visual uses, run `ripbi report`. Start at a page,
 find the visual, and read the fields it uses for values, sorting, filters,
 or formatting. The inventory also identifies references the model cannot

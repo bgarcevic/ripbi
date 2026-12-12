@@ -1093,6 +1093,7 @@ mod tests {
                     Table {
                         name: "ColAxis".to_string(),
                         partitions: vec![crate::model::Partition {
+                            mode: Default::default(),
                             name: "ColAxis".to_string(),
                             source: crate::model::PartitionSource::Calculated {
                                 expression: format!(

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ripbi inventory` lists model objects, storage modes and relationship
+  settings without requiring a report. Filter by table or type and export
+  with `--json` or `--plain`. Desktop **Inventory** shows storage modes beside
+  tables and settings for the selected table, partition or relationship.
+- `ripbi-core` exposes partition storage modes and the model default, plus
+  relationship security filtering and referential integrity (#17, #18).
+  DirectQuery lint checks now use the same inherited modes as model readers.
+
 ## [0.17.0] - 2026-12-10
 
 ### Added

@@ -337,31 +337,6 @@ fn optional_text<'a>(object: &'a BpaObject, key: &str, default: &'a str) -> Opti
     }
 }
 
-fn direct_query(db: &TabularDatabase) -> Option<bool> {
-    let model = db.bpa_objects.values().find(|o| o.kind == "Model");
-    let mut result = Some(false);
-    for table in &db.tables {
-        for p in &table.partitions {
-            let mode = db
-                .bpa_object("Partition", Some(&table.name), &p.name)
-                .and_then(|o| optional_text(o, "mode", "default"))
-                .and_then(|mode| {
-                    if mode.eq_ignore_ascii_case("default") {
-                        optional_text(model?, "defaultMode", "import")
-                    } else {
-                        Some(mode)
-                    }
-                });
-            match mode {
-                Some(s) if s.eq_ignore_ascii_case("directQuery") => return Some(true),
-                None => result = None,
-                _ => {}
-            }
-        }
-    }
-    result
-}
-
 pub(super) fn has_unreadable_expression(db: &TabularDatabase) -> bool {
     db.bpa_objects.values().any(|o| {
         [
@@ -477,7 +452,9 @@ impl<'a> Context<'a> {
             MissingExpression => text()?.trim().is_empty(),
             TimeIntelligenceDirectQuery => {
                 syntax::calls(text()?, syntax::TIME_FUNCTIONS)
-                    && (*self.direct_query.get_or_init(|| direct_query(self.db)))?
+                    && (*self
+                        .direct_query
+                        .get_or_init(|| super::model_rules::direct_query(self.db)))?
             }
             IferrorCall => syntax::calls(text()?, &["IFERROR"]),
             IntersectCall => syntax::calls(text()?, &["INTERSECT"]),

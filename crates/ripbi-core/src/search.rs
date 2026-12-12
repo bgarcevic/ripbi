@@ -215,6 +215,7 @@ mod tests {
                     ..Default::default()
                 }],
                 partitions: vec![Partition {
+                    mode: Default::default(),
                     name: "p".to_string(),
                     source: PartitionSource::M {
                         expression: "let\n    Source = Sql.Database(\"srv\", \"db\")\nin Source"

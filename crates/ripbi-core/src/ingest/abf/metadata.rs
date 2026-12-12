@@ -36,8 +36,9 @@ use crate::ingest::{SkipKind, SkipNotice};
 use crate::model::{
     CalculationGroup, CalculationItem, Calendar, Column, ColumnKind, ColumnPermission, Function,
     Hierarchy, HierarchyLevel, HierarchyRef, Kpi, Measure, MetadataPermission,
-    ParameterValuesColumn, Partition, PartitionSource, RefreshPolicy, Relationship, Role,
-    SharedExpression, StorageStats, Table, TablePermission, TabularDatabase, Variation,
+    ParameterValuesColumn, Partition, PartitionMode, PartitionSource, RefreshPolicy, Relationship,
+    Role, SecurityFilter, SharedExpression, StorageStats, Table, TablePermission, TabularDatabase,
+    Variation,
 };
 
 /// `ObjectType` codes of the objects `Annotation` rows can hang off
@@ -120,6 +121,29 @@ impl Row {
     fn unknown_flag(&self, name: &str) -> bool {
         self.value(name).is_some_and(|v| *v != Value::Null)
             && !matches!(self.int(name), Some(0 | 1))
+    }
+
+    fn mode_name(&self, field: &str) -> Option<&'static str> {
+        match self.int(field)? {
+            0 => Some("import"),
+            1 => Some("directQuery"),
+            2 => Some("default"),
+            3 => Some("push"),
+            4 => Some("dual"),
+            5 => Some("directLake"),
+            _ => None,
+        }
+    }
+
+    fn mode(&self, field: &str) -> Option<PartitionMode> {
+        match self.value(field)? {
+            Value::Null => None,
+            _ => Some(
+                self.mode_name(field)
+                    .map(PartitionMode::from_metadata)
+                    .unwrap_or_else(|| PartitionMode::Other(self.text(field).unwrap_or_default())),
+            ),
+        }
     }
 
     fn flag(&self, name: &str) -> bool {
@@ -338,6 +362,11 @@ impl Catalog {
             bpa_ignored_rules: self.model_id.map_or_else(Vec::new, |id| {
                 bpa_ignores(OBJECT_TYPE_MODEL, id, "model", &mut notes)
             }),
+            default_mode: self
+                .models
+                .first()
+                .and_then(|row| row.mode("DefaultMode"))
+                .unwrap_or(PartitionMode::Import),
             storage_bytes: storage.bytes,
             compatibility_level: self.compatibility_level,
             ..TabularDatabase::default()
@@ -523,6 +552,16 @@ impl Catalog {
                 to_table: names[*to_table].clone(),
                 to_column: to_column.clone(),
                 is_active: row.int("IsActive").is_none_or(|value| value != 0),
+                security_filter: match row.int("SecurityFilteringBehavior") {
+                    Some(1) => SecurityFilter::Single,
+                    Some(2) => SecurityFilter::Both,
+                    Some(3) => SecurityFilter::None,
+                    _ => row
+                        .text("SecurityFilteringBehavior")
+                        .map(SecurityFilter::Other)
+                        .unwrap_or_default(),
+                },
+                rely_on_referential_integrity: row.flag("RelyOnReferentialIntegrity"),
                 filtering: {
                     use crate::model::{Cardinality, CrossFilter, RelationshipFiltering};
                     let cardinality = |field, default| match row.int(field) {
@@ -690,9 +729,11 @@ impl Catalog {
                     }
                 }
             };
-            result.tables[table]
-                .partitions
-                .push(Partition { name, source });
+            result.tables[table].partitions.push(Partition {
+                name,
+                source,
+                mode: row.mode("Mode").unwrap_or_default(),
+            });
         }
 
         // Calculation groups.

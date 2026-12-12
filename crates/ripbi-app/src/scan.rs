@@ -1633,7 +1633,7 @@ fn names_semantic_model(path: &Path) -> bool {
 }
 
 /// Resolves an explicit PATH (argument or config `target`).
-fn resolve_explicit(path: &Path) -> Result<discover::Paired, ScanError> {
+pub(crate) fn resolve_explicit(path: &Path) -> Result<discover::Paired, ScanError> {
     if !path.exists() {
         return Err(ScanError::new(format!("no such path: {}", path.display()))
             .with_hint("pass a .pbip file, a project folder, a .SemanticModel, or a .Report"));
@@ -1653,7 +1653,7 @@ fn resolve_explicit(path: &Path) -> Result<discover::Paired, ScanError> {
 /// Finds the scan target in `cwd` when no PATH or config target names one.
 /// Several candidates go to the observer's picker unless `no_input` or
 /// `quiet` rules a prompt out.
-fn discover_target(
+pub(crate) fn discover_target(
     no_input: bool,
     quiet: bool,
     cwd: &Path,

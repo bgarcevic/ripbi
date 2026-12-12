@@ -35,16 +35,7 @@ pub(super) fn supplement(obj: &mut BpaObject, row: &Row, catalog: &Catalog) {
             };
         }
         "Partition" => {
-            obj.properties["mode"] = match row.int("Mode") {
-                Some(0) => Some("import"),
-                Some(1) => Some("directQuery"),
-                Some(2) => Some("default"),
-                Some(3) => Some("push"),
-                Some(4) => Some("dual"),
-                Some(5) => Some("directLake"),
-                _ => None,
-            }
-            .into();
+            obj.properties["mode"] = row.mode_name("Mode").into();
             if let Some(id) = row.int("DataSourceID").filter(|id| *id != 0) {
                 obj.properties["dataSource"] = catalog
                     .data_sources
@@ -80,14 +71,7 @@ pub(super) fn supplement(obj: &mut BpaObject, row: &Row, catalog: &Catalog) {
                     _ => None,
                 }
                 .into();
-            obj.properties["defaultMode"] = match row.int("DefaultMode") {
-                Some(0) => Some("import"),
-                Some(1) => Some("directQuery"),
-                Some(4) => Some("dual"),
-                Some(5) => Some("directLake"),
-                _ => None,
-            }
-            .into();
+            obj.properties["defaultMode"] = row.mode_name("DefaultMode").into();
         }
         _ => {}
     }

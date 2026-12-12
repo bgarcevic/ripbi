@@ -108,6 +108,10 @@ pub fn run(request: &DepsRequest, observer: &mut dyn Observer) -> Result<DepsOut
 #[derive(Debug)]
 pub struct Explorer {
     graph: DependencyGraph,
+    /// Storage default for a semantic model. Standalone reports have no model.
+    pub default_mode: Option<String>,
+    /// Storage and filtering settings for the desktop inventory, keyed like the graph.
+    pub metadata: std::collections::HashMap<ObjectId, crate::inventory::Metadata>,
     /// Skip notices from ingestion and the bound-report walk.
     pub skips: Vec<SkipNoticeOut>,
     /// Whether a query log was read.
@@ -261,8 +265,17 @@ pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explor
     observer.stage(Stage::Graph);
     let report_refs: Vec<&ReportModel> = reports.iter().collect();
     let graph = DependencyGraph::build_with_queries(&model.value, &report_refs, &query_log);
+    let mut metadata = std::collections::HashMap::new();
+    crate::inventory::metadata(&model.value, |id, settings| {
+        metadata.insert(id, settings);
+    });
     Ok(Explorer {
         graph,
+        default_mode: resolved
+            .anchor
+            .model()
+            .map(|_| crate::inventory::mode_name(&model.value.default_mode).to_owned()),
+        metadata,
         skips,
         query_logged,
         workbooks,

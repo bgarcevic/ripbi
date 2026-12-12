@@ -498,9 +498,14 @@ Model/database: `culture`, `sourceQueryCulture`,
 Cultures (folder never read; keys listed for stray uses): `cultureInfo`,
 `linguisticMetadata`, `contentType`.
 
-Partitions: `mode`. Roles: `modelPermission`. KPIs: `statusGraphic`.
+Roles: `modelPermission`. KPIs: `statusGraphic`.
 Hierarchies/levels: `ordinal`. Relationships: `joinOnDateBehavior`, `hideArrows`,
-`securityFilteringBehavior`, `reliability`. The reader retains `crossFilteringBehavior`, `fromCardinality`, and
+`reliability`.
+
+The reader retains model `defaultMode`, partition `mode`, and relationship
+`securityFilteringBehavior` and `relyOnReferentialIntegrity`. See
+[Semantic model](semantic-model.md) for defaults. Ordinary filtering uses
+`crossFilteringBehavior`, `fromCardinality`, and
 `toCardinality`. These properties determine which way a filter can travel
 and help the scan recognize bridge tables. See [Graph and liveness rules](graph.md).
 

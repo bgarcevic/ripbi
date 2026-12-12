@@ -37,7 +37,7 @@ external_consumers = "none"
 
 | Key | Flag it stands in for | Read by |
 |---|---|---|
-| `target` | Project path or `--model` | `scan`, `deps`, `report`, `search`, `filter-paths`, `lint` |
+| `target` | Project path or `--model` | `scan`, `deps`, `report`, `search`, `inventory`, `filter-paths`, `lint` |
 | `reports` | `--report` | `scan`, `deps`, `report`, `search`, `lint` |
 | `queries_from` | `--queries-from` | `scan`, `deps` |
 | `queries_item` | `--queries-item` | `scan`, `deps` |

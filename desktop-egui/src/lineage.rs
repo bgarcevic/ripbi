@@ -330,7 +330,7 @@ impl Lineage {
                     None => {
                         ui.label(
                             RichText::new(
-                                "Select an object to see what it uses and what uses it. \
+                                "Select an object to see its settings, dependencies and consumers. \
                                  Double-click one for its lineage.",
                             )
                             .weak(),
@@ -370,7 +370,7 @@ impl Lineage {
         };
         match explorer.view(&request) {
             Ok(DepsOutput::Focused(focused)) => {
-                self.picked = Some(Detail::new(&focused, &self.unused));
+                self.picked = Some(Detail::new(&focused, &self.unused, explorer));
             }
             Ok(DepsOutput::Overview(_)) => {}
             Err(error) => self.error = Some(error.to_string()),
@@ -427,6 +427,7 @@ impl Lineage {
 /// One object's direct links, for the Inventory tab's detail panel.
 struct Detail {
     id: ObjectId,
+    settings: Vec<(&'static str, String)>,
     unused: bool,
     kept: Option<String>,
     queried: Option<usize>,
@@ -438,7 +439,7 @@ struct Detail {
 }
 
 impl Detail {
-    fn new(focused: &FocusedOut, unused: &HashSet<String>) -> Self {
+    fn new(focused: &FocusedOut, unused: &HashSet<String>, explorer: &Explorer) -> Self {
         let id = focused.roots[0].clone();
         let edges = |slices: &Option<Vec<DepSlice>>| {
             slices
@@ -472,6 +473,11 @@ impl Detail {
         visuals.sort();
         visuals.dedup();
         Self {
+            settings: explorer
+                .metadata
+                .get(&id)
+                .map(crate::inventory::properties)
+                .unwrap_or_default(),
             unused: unused.contains(&id.to_string()),
             kept: focused
                 .kept
@@ -520,6 +526,17 @@ impl Detail {
         ui.add_space(6.0);
         if ui.button("Show lineage  →").clicked() {
             pick = Some(Pick::Open(self.id.clone()));
+        }
+
+        if !self.settings.is_empty() {
+            ui.add_space(10.0);
+            ui.strong("Settings");
+            for (label, value) in &self.settings {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak(*label);
+                    ui.label(value);
+                });
+            }
         }
 
         for (title, links) in [("Uses", &self.uses), ("Used by", &self.used_by)] {
@@ -1181,6 +1198,55 @@ pub(crate) mod tests {
             .unwrap();
         let model = root.join("AdventureWorks Sales.SemanticModel");
         load(&crate::analysis::deps_request(&model, &[root]).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn inventory_selection_shows_storage_and_relationship_settings() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let explorer = sample();
+        let find = |kind| {
+            explorer
+                .object_ids()
+                .find(|id| kind_of(id) == kind)
+                .unwrap()
+                .clone()
+        };
+        let partition = find("partition");
+        let relationship = find("relationship");
+        let table = find("table");
+        let mut lineage = Lineage::new(DepsRequest::default(), HashSet::new());
+        lineage.inventory = Some(Inventory::build(&explorer, &lineage.unused));
+        lineage.explorer = Some(explorer);
+        lineage.pick(table);
+        let mut harness = Harness::builder()
+            .with_size(vec2(920.0, 640.0))
+            .with_context_setup(|ctx| {
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .build_ui_state(
+                |ui, state: &mut Lineage| {
+                    state.inventory_ui(ui);
+                },
+                lineage,
+            );
+        harness.get_by_label("Storage mode");
+        harness.state_mut().pick(partition);
+        harness.run_ok();
+        harness.get_by_label("Declared mode");
+        harness.get_by_label("Effective mode");
+        harness.state_mut().pick(relationship);
+        harness.run_ok();
+        for label in [
+            "Cardinality",
+            "Cross-filter",
+            "RLS filter",
+            "Assume referential integrity",
+        ] {
+            harness.get_by_label(label);
+        }
+        assert!(harness.query_by_label("Effective mode").is_none());
     }
 
     #[test]
