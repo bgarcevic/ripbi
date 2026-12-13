@@ -73,6 +73,28 @@ Scan will be incomplete: 17 reports can't be read.
 
 - Reports in workspaces you cannot open are still listed — the relations API does not
   hide them — so the forecast names exactly what a scan would miss.
+- **Fabric code apps** listed as direct `AppBackend` consumers use the
+  [item definition endpoint](https://learn.microsoft.com/en-us/rest/api/fabric/core/items/get-item-definition).
+  The fetch stores their definitions under `reports/<workspace>/<name>.FabricApp`
+  and marks the corresponding manifest report with `"fabric_app": true`.
+  Some deployments expose only a generated `<app>_connector` function with
+  a weak association to the model. In that case ripbi lists apps in the
+  function's workspace. It requests a definition only for a unique matching
+  name, treating spaces and hyphens as underscores. Before saving the app,
+  ripbi checks that a semantic model connector in `rayfin.yml` names both the
+  model and its workspace by ID. A failed check marks the fetch incomplete.
+  Missing or ambiguous candidates produce a note. Renamed items can escape
+  discovery.
+  Access failures follow the same incomplete-download rules as other reports.
+  A completed download says nothing about dynamic code or apps absent from
+  downstream relations. The workspace report listing used by `--verify`
+  cannot verify app coverage. Supply missing local projects with `--report`.
+- **Fabric Data Agents** listed as direct `DataAgent` consumers use the
+  [Data Agent definition endpoint](https://learn.microsoft.com/en-us/rest/api/fabric/dataagent/items/get-data-agent-definition).
+  The fetched project stores each definition under
+  `reports/<workspace>/<name>.DataAgent` with `"data_agent": true` in the
+  manifest. A report listing cannot establish complete agent coverage.
+  Supply local definitions with `--report` for agents missing from lineage.
 - **Org-app copies** are skipped: every report published in an app comes back twice,
   and the app copy can never be exported. Copies are told apart by the workspace's
   report listing, or, in a workspace you cannot list, by the org-app listings you can

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ripbi fetch` discovers deployed Fabric apps and Data Agents. Scans trace
+  app queries, snapshot builders and selected agent tables to their semantic
+  models. The CLI, JSON and desktop show objects with only possible usage
+  separately and exclude them from removal suggestions.
 - `ripbi inventory` lists model objects, storage modes and relationship
   settings without requiring a report. Filter by table or type and export
   with `--json` or `--plain`. Desktop **Inventory** shows storage modes and

@@ -174,6 +174,7 @@ impl PaginatedReport {
                 continue;
             }
             queries.push(ReportQuery {
+                explicit_projection: false,
                 dataset: Some(query.dataset.clone()),
                 connection: source.name.clone(),
                 text: query.text.clone(),

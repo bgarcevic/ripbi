@@ -19,6 +19,11 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
         schema_version: 1,
         target: report.target.clone(),
         reports: report.reports.clone(),
+        possibly_used: report
+            .possibly_used
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         summary: JsonSummary {
             findings: report.reported(),
             objects: report.objects,
@@ -136,6 +141,8 @@ struct JsonReport {
     target: String,
     reports: Vec<String>,
     summary: JsonSummary,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    possibly_used: Vec<String>,
     unused: Vec<JsonFinding>,
     /// Broken visual bindings (issue #60) that survived `[scan].ignore` and
     /// type selection. Empty — but present — when the scan found none.

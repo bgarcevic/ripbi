@@ -92,7 +92,7 @@ fn an_app_root_says_where_the_literal_is() {
         .into_iter()
         .filter_map(|provenance| match provenance {
             Provenance::Binding(edge) => match &edge.kind {
-                BindingSite::Code { file, line } => Some(format!("{file}:{line}")),
+                BindingSite::Code { file, line, .. } => Some(format!("{file}:{line}")),
                 _ => None,
             },
             _ => None,
@@ -107,7 +107,10 @@ fn an_app_root_says_where_the_literal_is() {
             _ => None,
         })
         .expect("bound");
-    assert_eq!(edge, "code at src/config.ts:5 in report 'Ledger App'");
+    assert_eq!(
+        edge,
+        "possible code at src/config.ts:5 in report 'Ledger App'"
+    );
 }
 
 #[test]
@@ -118,6 +121,189 @@ fn an_unmatched_literal_is_never_a_broken_binding() {
     let app = report(&fixture("app")).expect("reads the app").value;
     let graph = DependencyGraph::build(&model, &[&app]);
     assert!(graph.broken_bindings().is_empty());
+}
+
+#[test]
+fn raw_query_imports_keep_fields_and_preserve_the_query_file_as_evidence() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("fabric.yaml"), "semanticModels: {}").unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/factory.ts"),
+        r#"
+        import q from /* raw query */ "../group.dax?raw";
+        export { default as groups } from "../group.dax?raw";
+        // import stale from "../old.dax?raw";
+        const help = "../old.dax?raw";
+        import missing from "./missing.dax?raw";
+    "#,
+    )
+    .unwrap();
+    fs::write(root.join("group.dax"),
+        "EVALUATE VAR g = SUMMARIZECOLUMNS(Ledger[Quarter]) RETURN FILTER(g, [Quarter] > 0 && [Revenue] > 0)").unwrap();
+    fs::write(root.join("old.dax"), "EVALUATE ROW(\"old\", [Kit Example])").unwrap();
+
+    let app = report(root).unwrap();
+    assert_eq!(app.skips.len(), 1);
+    assert_eq!(app.skips[0].kind, ripbi_core::ingest::SkipKind::NotAnalyzed);
+    assert_eq!(app.skips[0].location.as_deref(), Some("line 6"));
+    assert_eq!(
+        app.value
+            .code
+            .iter()
+            .filter(|lit| lit.file.ends_with(".dax"))
+            .count(),
+        1
+    );
+    let model = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&model, &[&app.value]);
+    for id in [column("Ledger", "Quarter"), measure("Metrics", "Revenue")] {
+        assert!(graph.roots_of(&id).iter().any(|site| matches!(site,
+            Provenance::Binding(edge) if matches!(&edge.kind, BindingSite::Code { file, line: 1, .. } if file == "group.dax")
+        )));
+    }
+    assert!(
+        graph
+            .unused_objects()
+            .iter()
+            .any(|u| u.id == measure("Metrics", "Kit Example"))
+    );
+    assert!(
+        graph.broken_bindings().is_empty(),
+        "{:?}",
+        graph.broken_bindings()
+    );
+}
+
+#[test]
+fn an_interpolated_dax_query_keeps_its_shared_m_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("fabric.yaml"), "").unwrap();
+    std::fs::write(
+        dir.path().join("factory.ts"),
+        r#"
+        const query = `DEFINE MPARAMETER 'Selected Vehicle' = "${id}" EVALUATE ROW("x", 1)`;
+    "#,
+    )
+    .unwrap();
+    let mut model = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    model.expressions.push(ripbi_core::SharedExpression {
+        name: "Selected Vehicle".into(),
+        ..Default::default()
+    });
+    let app = report(dir.path()).unwrap().value;
+    let graph = DependencyGraph::build(&model, &[&app]);
+    let parameter = ObjectId::Expression {
+        name: NameKey::new("Selected Vehicle"),
+    };
+    assert!(graph.roots_of(&parameter).iter().any(|site| matches!(site,
+        Provenance::Binding(edge) if matches!(&edge.kind, BindingSite::Code { file, line: 2, .. } if file == "factory.ts")
+    )));
+}
+
+#[test]
+fn shared_rayfin_hook_keeps_query_and_connector_from_the_same_caller() {
+    use ripbi_core::ingest::fabric_app_report;
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("rayfin")).unwrap();
+    fs::write(
+        root.join("rayfin/rayfin.yml"),
+        r#"
+connectors:
+  books:
+    connector: fabric-semanticmodel
+    config: {itemId: 11111111-2222-3333-4444-555555555555}
+  payroll:
+    connector: fabric-semanticmodel
+    config: {itemId: 22222222-2222-3333-4444-555555555555}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("run.ts"),
+        r#"
+        const connectors = getRayfinClient().connectors;
+        export function send({connection, query}: Options) {
+            return execute(connectors[connection], query);
+        }
+        function execute(handle, query) {
+            return handle.executeQuery({query});
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(root.join("main.ts"), r#"
+        import {send as run} from "./run";
+        import statement from "./statement.dax?raw";
+        const ui = "Example: [Revenue] / [Oops]";
+        run({connection: "books", query: statement});
+        run({connection: "payroll", query: "EVALUATE ROW(\"value\", [Kit Example])"});
+        let mutable = "[Initial UI text]";
+        mutable = externalQuery();
+        run({connection: "payroll", query: mutable});
+        useSemanticModelQuery({connection: "books", query: "EVALUATE ROW(\"value\", [Unused Example])"});
+    "#).unwrap();
+    let query = "EVALUATE ROW(\"value\", [Revenue])";
+    fs::write(root.join("statement.dax"), query).unwrap();
+    let read = |names: &[&str], id| fabric_app_report(root, names, id).unwrap();
+    let books = read(&["payroll"], Some("11111111-2222-3333-4444-555555555555"));
+    assert!(books.skips.is_empty(), "{:?}", books.skips);
+    assert_eq!(books.value.code.len(), 1);
+    let literal = &books.value.code[0];
+    assert_eq!(literal.text, query);
+    assert_eq!(literal.file, "statement.dax");
+    assert_eq!(literal.connector.as_deref(), Some("books"));
+    let payroll = read(&["payroll"], None);
+    assert!(
+        payroll
+            .skips
+            .iter()
+            .any(|s| s.detail.contains("partly dynamic"))
+    );
+    assert_eq!(payroll.value.code.len(), 1);
+    assert!(payroll.value.code[0].text.contains("[Kit Example]"));
+    assert_eq!(payroll.value.code[0].connector.as_deref(), Some("payroll"));
+    let ambiguous = read(&["books", "payroll"], None);
+    assert_eq!(ambiguous.value.code.len(), 2);
+    assert!(ambiguous.value.code.iter().all(|q| q.uncertain));
+    assert!(!ambiguous.skips.is_empty());
+    let unknown = read(&["unrelated"], None);
+    assert!(unknown.value.code.is_empty());
+    assert!(!unknown.skips.is_empty());
+}
+
+#[test]
+fn snapshot_hooks_and_ui_examples_do_not_bind_a_rayfin_model() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("rayfin")).unwrap();
+    fs::write(root.join("rayfin/rayfin.yml"), "name: Offline app").unwrap();
+    fs::write(root.join("query.dax"), "EVALUATE ROW(\"x\", [Revenue])").unwrap();
+    fs::write(
+        root.join("main.ts"),
+        r#"
+        import query from "./query.dax?raw";
+        const help = "[Gross Profit] / [Revenue]";
+        function useSemanticModelQuery({ query }) { return snapshot[query]; }
+        useSemanticModelQuery({ connection: "finance", query });
+        // client.connectors.finance.executeQuery({query});
+    "#,
+    )
+    .unwrap();
+    let app = report(root).unwrap();
+    assert!(app.value.code.is_empty());
+    assert_eq!(app.skips.len(), 1);
+    assert_eq!(app.skips[0].kind, ripbi_core::SkipKind::NotAnalyzed);
 }
 
 /// Inside a DAX literal anchored to the model by a reference that resolves,
@@ -136,7 +322,7 @@ fn an_anchored_query_literal_reports_what_no_longer_resolves() {
         .broken_bindings()
         .iter()
         .map(|binding| {
-            let BindingSite::Code { file, line } = &binding.edge.kind else {
+            let BindingSite::Code { file, line, .. } = &binding.edge.kind else {
                 panic!("an app binding sits in code: {binding:?}");
             };
             let reason = match &binding.reason {
@@ -158,4 +344,479 @@ fn an_anchored_query_literal_reports_what_no_longer_resolves() {
             "src/queries.ts:9 [Stale Margin] bound artifact 'Metrics'[Stale Margin]",
         ]
     );
+}
+
+#[test]
+fn interpolated_query_preserves_scope_across_scalar_holes_and_skips_dynamic_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("rayfin")).unwrap();
+    std::fs::write(
+        root.join("rayfin/rayfin.yml"),
+        "connectors:\n  books:\n    connector: fabric-semanticmodel\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("run.ts"),r#"
+        const sales = client.connectors.books;
+        const id = readSelectedId();
+        sales.executeQuery({query:`EVALUATE FILTER('Ledger', 'Ledger'[Account] = "${id}" && 'Ledger'[Quarter] <> "${id}")`});
+        sales.executeQuery({query:'EVALUATE FILTER(Ledger, Ledger[Year] = "' + id + '" && Ledger[Value] > 0)'});
+        sales.executeQuery({query:`EVALUATE VALUES('${id}'[Month])`});
+    "#).unwrap();
+    let app = ripbi_core::ingest::fabric_app_report(root, &["books"], None).unwrap();
+    let model = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&model, &[&app.value]);
+    for name in ["Account", "Quarter", "Year", "Value"] {
+        assert!(
+            !graph.roots_of(&column("Ledger", name)).is_empty(),
+            "{name}"
+        );
+    }
+    assert!(graph.roots_of(&column("Date", "Month")).is_empty());
+    assert!(graph.broken_bindings().is_empty());
+    assert!(
+        app.skips
+            .iter()
+            .any(|s| s.detail.contains("partly dynamic"))
+    );
+}
+
+fn script_app(source: &str) -> ripbi_core::ReportModel {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("fabric.yaml"), "").unwrap();
+    std::fs::write(dir.path().join("main.ts"), source).unwrap();
+    report(dir.path()).unwrap().value
+}
+
+#[test]
+fn direct_table_results_protect_the_schema_but_table_arguments_do_not() {
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    for (query, returned) in [
+        ("EVALUATE 'Ledger'", true),
+        ("EVALUATE /*result*/ Ledger ORDER BY Ledger[Year]", true),
+        ("EVALUATE ROW(\"x\",COUNTROWS('Ledger'))", false),
+        ("EVALUATE SELECTCOLUMNS(Ledger,\"x\",Ledger[Year])", false),
+        ("DEFINE VAR Ledger = ROW(\"x\",1) EVALUATE Ledger", false),
+    ] {
+        let app = script_app(&format!("const q = `{query}`;"));
+        let graph = DependencyGraph::build(&db, &[&app]);
+        assert_eq!(
+            !graph.roots_of(&column("Ledger", "Quarter")).is_empty(),
+            returned,
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn uncertain_dependencies_are_protected_until_another_consumer_confirms_them() {
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let label = script_app("const label = 'Revenue';");
+    let strong = script_app(r#"const q = 'EVALUATE ROW("x",[Rev' + 'enue])';"#);
+    let graph = DependencyGraph::build(&db, &[&label]);
+    for target in [measure("Metrics", "Revenue"), column("Ledger", "Value")] {
+        assert!(graph.possibly_used().contains(&target));
+        assert!(!graph.unused_objects().iter().any(|u| u.id == target));
+    }
+    let both = DependencyGraph::build(&db, &[&label, &strong]);
+    assert!(both.possibly_used().is_empty());
+    assert!(
+        !both
+            .unused_objects()
+            .iter()
+            .any(|u| u.id == column("Ledger", "Value"))
+    );
+}
+
+#[test]
+fn imported_replacements_and_alternative_queries_are_traced() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("rayfin.yml"),
+        "connectors:\n  books:\n    type: fabric-semanticmodel\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("q.ts"),r#"export const build = (col) => "EVALUATE VALUES('Ledger'[FIELD])".replaceAll("FIELD",col);"#).unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        r#"
+        import {build} from './q';
+        client.semanticModel("books").query(flag ? build("Quarter") : build("Year"));
+        client.semanticModel(dynamic).query('EVALUATE ROW("x", [Revenue])');
+    "#,
+    )
+    .unwrap();
+    let app = report(root).unwrap();
+    assert_eq!(app.skips.len(), 1, "{:?}", app.skips);
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&db, &[&app.value]);
+    for name in ["Quarter", "Year"] {
+        assert!(!graph.roots_of(&column("Ledger", name)).is_empty());
+    }
+    assert!(
+        graph
+            .possibly_used()
+            .contains(&measure("Metrics", "Revenue"))
+    );
+}
+
+#[test]
+fn deployed_archives_read_both_sides_and_report_bad_or_empty_inputs() {
+    use std::{fs, io::Write};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("rayfin.yml"),
+        "connectors:\n  books:\n    type: fabric-semanticmodel\n",
+    )
+    .unwrap();
+    assert!(!report(root).unwrap().skips.is_empty());
+    for (file, field) in [
+        ("frontend/static-app.zip", "Year"),
+        ("functions/functions-app.zip", "Quarter"),
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        zip.start_file("bundle.js", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(
+            zip,
+            "client.semanticModel('books').query('EVALUATE VALUES(Ledger[{field}])')"
+        )
+        .unwrap();
+        zip.finish().unwrap();
+    }
+    let app = report(root).unwrap();
+    assert!(app.skips.is_empty(), "{:?}", app.skips);
+    assert_eq!(app.value.code.len(), 2);
+    fs::write(root.join("frontend/static.zip"), "invalid").unwrap();
+    let partial = report(root).unwrap();
+    assert_eq!(partial.value.code.len(), 2);
+    assert_eq!(partial.skips.len(), 1);
+}
+
+#[test]
+fn inline_profiles_keep_model_ids_attached_to_their_connectors() {
+    use ripbi_core::ingest::fabric_app_report;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("fabric.yaml"),
+        r#"
+profiles:
+  dev:
+    semanticModels:
+      books: {itemId: 11111111-2222-3333-4444-555555555555}
+      payroll: {itemId: 22222222-2222-3333-4444-555555555555}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        r#"
+        const field = flag ? "Quarter" : "Year";
+        client.semanticModel("books").query(`EVALUATE VALUES(Ledger[${field}])`);
+        client.semanticModel("payroll").query('EVALUATE ROW("x",[Revenue])');
+    "#,
+    )
+    .unwrap();
+    let app = fabric_app_report(
+        root,
+        &["payroll"],
+        Some("11111111-2222-3333-4444-555555555555"),
+    )
+    .unwrap();
+    assert!(app.skips.is_empty(), "{:?}", app.skips);
+    assert_eq!(app.value.code.len(), 2);
+    assert!(
+        app.value
+            .code
+            .iter()
+            .all(|q| q.connector.as_deref() == Some("books"))
+    );
+    let unrelated = fabric_app_report(
+        root,
+        &["books"],
+        Some("33333333-2222-3333-4444-555555555555"),
+    )
+    .unwrap();
+    assert!(unrelated.value.code.is_empty());
+}
+
+#[test]
+fn callback_candidates_stay_paired_with_their_own_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("rayfin.yml"),
+        "connectors:\n  books:\n    type: fabric-semanticmodel\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("dispatch.ts"),
+        r#"
+        export function dispatch(send, tasks) {
+            Object.entries(tasks).filter(allowed).forEach(([key, value]) => send(value));
+        }
+    "#,
+    )
+    .unwrap();
+    std::fs::write(root.join("main.ts"),r#"
+        import {dispatch} from './dispatch';
+        const submit = text => client.semanticModel("books").query(text);
+        export function dashboard({deliver = submit}) {
+            dispatch(deliver, {a: 'EVALUATE ROW("a", [Revenue])', b:'EVALUATE VALUES(Ledger[Quarter])'});
+            dispatch(logOnly, {c: 'EVALUATE ROW("c", [Kit Example])'});
+        }
+    "#).unwrap();
+    let input = report(root).unwrap();
+    assert!(!input.skips.is_empty());
+    let model = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&model, &[&input.value]);
+    let possible = graph.possibly_used();
+    assert!(possible.contains(&measure("Metrics", "Revenue")));
+    assert!(possible.contains(&column("Ledger", "Value")));
+    assert!(possible.contains(&column("Ledger", "Quarter")));
+    assert!(
+        graph
+            .unused_objects()
+            .iter()
+            .any(|u| u.id == measure("Metrics", "Kit Example"))
+    );
+}
+
+fn production_app() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("rayfin.yml"),
+        "connectors:\n  books:\n    type: fabric-semanticmodel\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn minified_factory_getters_and_bracket_calls_resolve_per_bundle() {
+    let dir = production_app();
+    for field in ["Quarter", "Year"] {
+        let js = r#"var n={0:(e,t,r)=>{r.d(t,{q:()=>q});const q='EVALUATE VALUES(Ledger[FIELD])'},1:(e,t,r)=>{let a=r(0);c["semanticModel"]("books")["query"](a.q)}}"#;
+        std::fs::write(
+            dir.path().join(format!("{field}.js")),
+            js.replace("FIELD", field),
+        )
+        .unwrap();
+    }
+    let app = report(dir.path()).unwrap();
+    assert!(app.skips.is_empty(), "{:?}", app.skips);
+    for field in ["Quarter", "Year"] {
+        assert!(
+            app.value
+                .code
+                .iter()
+                .any(|q| q.text.contains(field) && q.file.starts_with(field) && !q.uncertain),
+            "{:?}",
+            app.value.code
+        );
+    }
+}
+
+#[test]
+fn commonjs_helpers_keep_caller_specific_catalog_selections() {
+    let dir = production_app();
+    std::fs::write(dir.path().join("part.cjs"),r#"const fields={one:"Quarter",two:"Year"};exports.build = k => `EVALUATE VALUES(Ledger[${fields[k]}])`;"#).unwrap();
+    std::fs::write(dir.path().join("main.js"),r#"const q=require('./part.cjs'); const run = k => q.build(k); client.semanticModel("books").query(run("one"));"#).unwrap();
+    let app = report(dir.path()).unwrap();
+    assert!(app.skips.is_empty(), "{:?}", app.skips);
+    assert_eq!(app.value.code.len(), 1);
+    assert_eq!(app.value.code[0].text, "EVALUATE VALUES(Ledger[Quarter])");
+}
+
+#[test]
+fn dynamic_array_catalog_protects_only_possible_fields() {
+    let dir = production_app();
+    std::fs::write(dir.path().join("main.js"),r#"const catalog=[{name:"Quarter"},{name:"Year"}];client.semanticModel("books").query(`EVALUATE VALUES(Ledger[${catalog[key].name}])`);"#).unwrap();
+    let app = report(dir.path()).unwrap();
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&db, &[&app.value]);
+    for field in ["Quarter", "Year"] {
+        assert!(
+            graph.possibly_used().contains(&column("Ledger", field)),
+            "{:?}",
+            app.value.code
+        );
+    }
+    assert!(graph.roots_of(&column("Ledger", "Account")).is_empty());
+}
+
+#[test]
+fn embedded_sources_resolve_imports_in_inline_and_zipped_maps() {
+    use base64::Engine as _;
+    use std::{fs, io::Write};
+    let map=serde_json::json!({"version":3,"sources":["webpack:///../src/q.ts","webpack:///../src/index.ts"],"sourcesContent":["export const q='EVALUATE VALUES(Ledger[Quarter])';","import {q} from './q'; client.semanticModel('books').query(q);"]}).to_string();
+    for zipped in [true, false] {
+        let dir = production_app();
+        if zipped {
+            fs::create_dir(dir.path().join("frontend")).unwrap();
+            let mut zip = zip::ZipWriter::new(
+                fs::File::create(dir.path().join("frontend/static-app.zip")).unwrap(),
+            );
+            for (file, content) in [
+                ("assets/x.js", "x();\n//# sourceMappingURL=x.js.map"),
+                ("assets/x.js.map", map.as_str()),
+            ] {
+                zip.start_file(file, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(content.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        } else {
+            fs::write(
+                dir.path().join("x.js"),
+                format!(
+                    "x();\n//# sourceMappingURL=data:application/json;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(&map)
+                ),
+            )
+            .unwrap();
+        }
+        let app = report(dir.path()).unwrap();
+        assert!(app.skips.is_empty(), "{:?}", app.skips);
+        assert_eq!(app.value.code.len(), 1);
+        assert!(app.value.code[0].text.contains("[Quarter]"));
+        assert!(!app.value.code[0].file.contains(".."));
+    }
+}
+
+#[test]
+fn data_agent_selection_and_instructions_are_scoped_by_stage_and_model() {
+    use ripbi_core::ingest::{fabric_app_report, is_data_agent};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("Assistant.DataAgent");
+    for (stage, model, query) in [
+        ("draft", "Ledger", "[Revenue]"),
+        ("published", "Other", "[Kit Example]"),
+    ] {
+        let p = root.join("Files/Config").join(stage);
+        let source = p.join("semantic-model-demo");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            p.join("stage_config.json"),
+            serde_json::json!({"aiInstructions":query}).to_string(),
+        )
+        .unwrap();
+        fs::write(source.join("datasource.json"),serde_json::json!({"type":"semantic_model","displayName":model,"elements":[{"type":"semantic_model.table","name":"Date","is_selected":true,"children":[{"name":"Year","is_selected":false}]},{"type":"semantic_model.table","name":"Metrics","is_selected":false}],"dataSourceInstructions":"Ledger[Quarter]"}).to_string()).unwrap();
+        fs::write(
+            source.join("fewshots.json"),
+            r#"[{"query":"EVALUATE VALUES(Ledger[Year])"},{"query":"SELECT [Kit Example]"}]"#,
+        )
+        .unwrap();
+    }
+    assert!(is_data_agent(&root));
+    let input = fabric_app_report(&root, &["Ledger"], None).unwrap();
+    assert!(input.skips.is_empty(), "{:?}", input.skips);
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&db, &[&input.value]);
+    let possible = graph.possibly_used();
+    for id in [
+        column("Date", "Year"),
+        column("Date", "Month"),
+        column("Ledger", "Quarter"),
+        column("Ledger", "Year"),
+        measure("Metrics", "Revenue"),
+        column("Ledger", "Value"),
+    ] {
+        assert!(possible.contains(&id), "{id:?} missing in {possible:?}");
+    }
+    assert!(!possible.contains(&measure("Metrics", "Kit Example")));
+}
+
+#[test]
+fn build_only_sidecar_maps_keep_valid_sections_after_an_invalid_one() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("fabric.yaml"), "").unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(root.join("dist/vendor.min.js"), "x();").unwrap();
+    let map = serde_json::json!({"version":3,"sections":[{"url":"external.map"},{"map":{"version":3,"sources":["../../q.ts","node_modules/demo.js"],"sourcesContent":["const q='EVALUATE VALUES(Ledger[Quarter])';","const q='EVALUATE VALUES(Ledger[Year])';"]}}]});
+    fs::write(root.join("dist/vendor.min.js.map"), map.to_string()).unwrap();
+    let input = report(root).unwrap();
+    assert!(input.skips.iter().any(|n| n.detail.contains("source map")));
+    assert!(
+        input
+            .value
+            .code
+            .iter()
+            .any(|q| q.text.contains("[Quarter]") && q.uncertain)
+    );
+    assert!(!input.value.code.iter().any(|q| q.text.contains("[Year]")));
+}
+
+#[test]
+fn agent_definition_honors_ids_and_warns_about_missing_selections() {
+    use ripbi_core::ingest::fabric_app_report;
+    let dir = tempfile::tempdir().unwrap();
+    let id = "11111111-2222-3333-4444-555555555555";
+    let source = serde_json::json!({"dataSources":[{"type":"SemanticModel","artifactId":id,"displayName":"Ledger","elements":{},"exampleQueries":[{"query":"EVALUATE VALUES(Ledger[Quarter])"}]},{"type":"warehouse","displayName":"Ledger","dataSourceInstructions":"[Kit Example]"}]});
+    std::fs::write(dir.path().join("DataAgentV1.json"), source.to_string()).unwrap();
+    let input = fabric_app_report(dir.path(), &["Other"], Some(id)).unwrap();
+    assert!(input.skips.iter().any(|n| n.detail.contains("selection")));
+    assert_eq!(input.value.code.len(), 1);
+    assert!(input.value.code[0].uncertain);
+    let conflict = fabric_app_report(
+        dir.path(),
+        &["Ledger"],
+        Some("22222222-2222-3333-4444-555555555555"),
+    )
+    .unwrap();
+    assert!(conflict.value.code.is_empty());
+    assert!(!conflict.skips.is_empty());
+}
+
+#[test]
+fn direct_and_callback_paths_preserve_independent_arguments_and_confidence() {
+    let dir = production_app();
+    std::fs::write(
+        dir.path().join("entry.js"),
+        r#"
+        const submit = text => client.semanticModel("books").query(text);
+        const relay = text => submit(text);
+        const dispatch = (send, query) => send(query);
+        relay('EVALUATE VALUES(Ledger[Quarter])');
+        dispatch(relay, 'EVALUATE VALUES(Ledger[Year])');
+        dispatch(print, 'EVALUATE VALUES(Ledger[Account])');
+    "#,
+    )
+    .unwrap();
+    let app = report(dir.path()).unwrap();
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&db, &[&app.value]);
+    let possible = graph.possibly_used();
+    assert!(
+        possible.contains(&column("Ledger", "Year")),
+        "{:?}",
+        app.value.code
+    );
+    assert!(!graph.roots_of(&column("Ledger", "Quarter")).is_empty());
+    assert!(!possible.contains(&column("Ledger", "Quarter")));
+    assert!(graph.roots_of(&column("Ledger", "Account")).is_empty());
 }

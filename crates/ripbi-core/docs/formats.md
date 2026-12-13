@@ -9,7 +9,7 @@ The analysis can then follow a field reference the same way across file formats.
 | A PBIX, PBIT, ABF backup, or `model.bim` | [How inputs are detected](#detection), [ABF metadata](#abf-backups-pbix-datamodel-and-abf), and [how TMSL and archives map to model objects](#tmsl-and-archive-mapping) |
 | A semantic model folder | [TMDL grammar](#tmdl-grammar-subset) |
 | A report folder | [PBIR files and the fields they contribute](#pbir-reports) |
-| Another kind of consumer | [Fabric apps](#fabric-apps), [Excel workbooks](#excel-workbooks), or [paginated reports](#paginated-reports) |
+| Another kind of consumer | [Fabric apps](#fabric-apps), [Data Agents](#fabric-data-agents), [Excel workbooks](#excel-workbooks), or [paginated reports](#paginated-reports) |
 | A file that parses with warnings | [How the reader handles unrecognized content](#drift-policy-two-tiers-of-skipping) |
 
 ## Detection
@@ -31,8 +31,8 @@ schema, `DataModel`, report definition, and (when present) `DataMashup`
 members needed for analysis. A PBIX without either model member is a thin
 report: model ingestion fails with a "no embedded semantic model" error, and
 its report pairs with a separate model. TMSL and legacy Layout JSON may be
-UTF-8 or UTF-16, with or without a byte order mark. A folder with a `fabric.yaml` (or
-`fabric.yml`) at its root is a Fabric app and reads as a code-first report — see
+UTF-8 or UTF-16, with or without a byte order mark. A folder containing `fabric.yaml`, `fabric.yml`, or
+`rayfin/rayfin.yml` is a Fabric app and reads as a code-first report — see
 [Fabric apps](#fabric-apps). A file named `.xlsx`, `.xlsm`, `.xltx`, or `.xltm`
 is an Excel workbook and reads as an OLAP consumer — see
 [Excel workbooks](#excel-workbooks); a binary `.xls`, `.xlsb`, or `.xlt` is
@@ -335,42 +335,89 @@ field, or an unknown property produces a notice.
 
 ## Fabric apps
 
-A Fabric app (the `@microsoft/fabric-app-data` / Rayfin template) is a
-TypeScript project that queries a semantic model with DAX it composes at run
-time; `fabric.yaml` at its root names the models it connects to. There is no
-declarative binding to parse, so `src/ingest/app.rs` reads the app as text: a
-`ReportModel` with no pages and one `CodeLiteral` per string literal in its
-`.ts`/`.tsx`/`.mts`/`.cts`/`.js`/`.jsx`/`.mjs`/`.cjs` sources. The graph decides
-which literals name model objects (see `graph.md`).
+Fabric and Rayfin apps can query semantic models from JavaScript or TypeScript.
+The app reader records source literals and imported DAX as `ReportModel::code`.
+The graph resolves these sites against the selected model.
 
-- **What is read.** Every source under the app folder except dot-folders
-  (`.git`, and `.agents/` skill kits whose example queries name objects the app
-  never reads), `node_modules`, `dist`, `build`, `out`, `coverage`,
-  `__tests__`, `__mocks__`, `*.d.ts`, and `*.test.*` / `*.spec.*` files.
-  Comments and regular-expression literals are skipped. A template literal
-  yields one literal per text run between `${…}` interpolations; only an
-  interpolation-free template is `whole`.
+- **Rayfin apps.** With `rayfin/rayfin.yml`, tracing starts at
+  `client.connectors.<name>.executeQuery({query})` or
+  `client.semanticModel(name).query(dax)`. It follows JavaScript and
+  TypeScript bindings, local imports, query factories, and shared hooks.
+  A shared hook's connector and query are resolved for the same caller.
+  The reader checks positional callback arguments and destructured
+  defaults even when the same helper is also called directly. Queries found
+  that way or through an `Object.entries` batch are possible usage. Runtime
+  overrides and filtering can change the set of executed queries.
+  A traced `.dax?raw` import points back to line 1 of the DAX file.
+  UI strings, unused imports, and queries sent to a different model contribute
+  no usage. Dynamic arguments can leave a `NotAnalyzed` notice. Apps that
+  serve snapshots can also contribute build-time query bindings. Query templates
+  with dynamic values inside DAX string literals retain their static field
+  references and query scope. Dynamic identifiers leave a coverage notice.
+- **Snapshot builds.** Node and Python entry points writing local JSON can submit DAX
+  through a shared HTTP client. The reader pairs each request by its dataset ID
+  or a model name from its config (sibling `...Id` / `...Name` or
+  `..._id` / `..._name` fields). With an absent config file it can read names
+  from its sibling `*.example.json`. Query-keyed JSON outputs are inspected
+  only along paths reached from the builder. A standalone project with a
+  `pyproject.toml` or `package.json` can also supply this evidence. The Node
+  reader follows Fetch POST bodies, local helpers, filesystem reads, JSON
+  writes and temporary-file renames without executing the program.
+- **Deployed code apps.** A root `rayfin.yml` identifies an exported app.
+  The reader opens `frontend/static-app.zip`, `frontend/static.zip` and
+  `functions/functions-app.zip` in memory. It limits each archive to 64 MiB
+  compressed and 8,192 entries, each script to 8 MiB and all archived scripts
+  to 32 MiB. Corrupt archives and exceeded limits produce coverage notices.
+  If SDK calls cannot be traced, complete DAX literals can still provide
+  candidate usage. No scripts run.
+- **Production bundles.** When no source scripts are available the reader
+  also checks `dist`, `build` and `out`. It can trace bracket calls, relative
+  CommonJS imports, module factories with static export getters and finite
+  object or array catalogs. An unknown index leaves possible references.
+  Adjacent and inline base64 v3 source maps contribute embedded
+  `sourcesContent`, including indexed sections. Source names are virtual.
+  The reader never downloads a map or opens a source path from one. It
+  limits maps to 8 MiB each and 32 MiB total including recovered source.
+  Missing or incomplete maps can leave a notice alongside generated code.
+- **Fabric-only apps.** Without traced calls, the reader scans source literals,
+  statically composed queries and relative raw DAX imports as possible usage. It skips
+  comments, regular expressions, tests and dependencies.
 - **Name.** `rayfin/rayfin.yml`'s top-level `name:`, else `package.json`
   `name`, else the folder name.
-- **Model pairing.** The app's `dataset` is `Unresolved`: `fabric.yaml` names
-  models by workspace and item GUID under app-chosen keys
-  (`profiles.<P>.semanticModels.<key>.itemId`). `ingest::fabric_app_models`
-  reads every profile's keys and real item GUIDs (placeholders dropped), and
-  the app layer pairs a search-folder app from them — or from `ripbi.toml`
-  `[apps]` — and never otherwise (CLI `docs/scan/overview.md`). Passed with
-  `--model` (or a model PATH), an app binds as given.
-- **Drift.** The lexer separates literals from code without parsing
-  JavaScript. A quote it misreads — an apostrophe in JSX text — ends at the
-  line break, as an unterminated JavaScript string does. A source that is not
-  UTF-8 is a `MalformedValue` notice.
+- **Model pairing.** The app's `dataset` is `Unresolved`. The app layer reads
+  `profiles.<P>.semanticModels.<key>.itemId` from Fabric manifests and
+  `fabric-semanticmodel` connectors from `rayfin/rayfin.yml`. It accepts both
+  a mapping with `connector` and a list with `name` and `type`. For both
+  shapes the service ID comes from `config.itemId`. Placeholder IDs are
+  ignored. Pass the app with an explicit model or configure `[apps]` when
+  connector names and IDs cannot identify the local model.
+  In a multi-connector app, the selected model's service ID or model name
+  must identify the applicable connector. A direct app/model assignment can
+  identify a sole connector when there are no separate snapshot destinations.
 - **Breakage.** A DAX literal with at least one reference that resolves is
   checked for references that do not, and `scan --broken` reports them at the
   literal's file and line (see `graph.md`). A literal in which nothing
   resolves any more — every name it reads was renamed — is not reported.
-- **Known gap.** Names that never appear as a literal — read from an
-  environment variable, a fetched config, or concatenated from fragments
-  (`'Sa' + 'les'`) — are invisible. Query logs (`--queries-from`) cover what
-  the app actually ran.
+- **Composition limits.** The static evaluator follows string concatenation,
+  templates, alternative branches, and literal `replace` and `replaceAll`
+  calls. It bounds evaluation depth, work and expansion. Names supplied by
+  external services or environment variables can remain unknown. Query logs
+  (`--queries-from`) add positive evidence for the captured time window.
+
+## Fabric Data Agents
+
+The reader recognizes [Fabric Data Agent source control folders](https://learn.microsoft.com/en-us/fabric/data-science/data-agent-source-control)
+and embedded semantic sources in `DataAgentV1.json`. It matches each
+`datasource.json` by model ID or name and scopes `stage_config.json` instructions
+to the corresponding draft or published stage. For each selected table it
+protects the table, columns, measures, hierarchies and their dependencies.
+Column flags cannot narrow table selection. Missing or malformed selections
+produce a coverage notice.
+
+DAX references in instructions and any supplied DAX example queries are
+possible usage. Standard semantic model exports currently omit example queries.
+The scanner skips SQL and KQL sources. Configuration alone cannot establish
+which queries ran or which fields a user requested.
 
 ## Excel workbooks
 

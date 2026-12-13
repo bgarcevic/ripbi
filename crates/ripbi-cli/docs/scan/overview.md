@@ -61,7 +61,8 @@ model in the same way. Passing a `.pbip` to `--report` adds its project's report
 **Starting from a model.** `--model` accepts a semantic model folder, its
 `definition/` folder, a folder containing `model.tmdl`, the project's `.pbip`,
 or a supported model file. With no `--report` or configured reports, it searches
-the model's parent directory. When walking directories, ripbi checks a report's
+the enclosing app or snapshot project if it packages the model, otherwise the
+model's parent directory. When walking directories, ripbi checks a report's
 written model path first, then the sibling naming convention, then the dataset
 name in its connection. A positional path naming the semantic model also accepts
 search directories, but keeps its conventionally paired reports and adds no
@@ -126,18 +127,29 @@ Sales.SemanticModel · 3 reports
   must stay scannable. Report items whose reference resolves to nothing become
   `unresolved_dataset_reference` skip notices instead, and a `*.Report` folder with no
   `report.json` anchor becomes a `malformed_report_item` notice; both *do* fail `--strict`.
-- Fabric apps under a search folder pair by what `fabric.yaml` and `ripbi.toml` say, never
-  by being there: an `[apps]` entry in `ripbi.toml` first, then an `itemId` equal to the
-  model's service ID (recorded only for a model `ripbi fetch` wrote), then a
-  `semanticModels` key equal to the model's stem or display name, ignoring case, spaces,
-  and punctuation (`sales_model` matches `Sales Model`). Placeholder IDs (the nil GUID,
-  `${…}` substitutions) name nothing; every profile counts. A paired app is named in the
-  `· included … Fabric app(s)` line with how it paired. An app whose `fabric.yaml` names
-  only other models is listed in a `· ignored … Fabric app(s)` line and, like a report
-  bound elsewhere, never fails `--strict`. An app that names no models — or names models
-  an unnamed model cannot be matched against — is not checked and becomes an
-  `unresolved_app_binding` notice, which *does* fail `--strict`. Either way its queries
-  are never checked against a model it may not read. Pair it in `ripbi.toml`:
+- **Possibly used by app code** lists objects kept only by ambiguous evidence,
+  such as a label matching a measure, together with the dependencies they protect.
+  The terminal shows them on stderr (`--summary` gives the count). The desktop
+  Coverage tab and JSON expose the same set. A confirmed reference from another
+  report or query log removes an object from this review list. Incomplete app
+  analysis is reported separately through parser notices. Check these before
+  removing anything, especially when apps compose query text at runtime.
+- For Fabric apps and Data Agents in search folders, ripbi first checks
+  `[apps]` in `ripbi.toml`, then the fetched model's item ID, then its name.
+  Name matching ignores case, spaces and punctuation. A conflicting service ID
+  takes precedence over a name. The scan lists consumers paired with this model
+  and those assigned elsewhere.
+- If an app declares no models, ripbi can infer a pairing when a query's fields
+  fit exactly one local sibling `.SemanticModel` folder. This produces a review
+  notice and fails `--strict`. When several configured models share a measure,
+  an additional qualified field can disambiguate a complete query. Partial or
+  ambiguous matches within the configured set stay possible. Inference never
+  upgrades a reference to confirmed usage. If discovery cannot determine a
+  pairing, check `unresolved_app_binding` or `unresolved_agent_binding`.
+- Data Agent selections protect the selected tables and their fields. Both
+  draft and published configurations count. Instructions and DAX examples
+  can also supply possible references. To specify a known pairing, add an
+  entry like this to `ripbi.toml`.
 
   ```toml
   [apps]
@@ -145,7 +157,9 @@ Sales.SemanticModel · 3 reports
   ```
 - Reports passed explicitly with `--report` are taken at face value: they are never
   binding-checked and produce none of these notices. Under a model-naming PATH the
-  convention siblings count as explicit in the same sense.
+  convention siblings count as explicit in the same sense. For Rayfin apps,
+  a configured model ID takes priority over a similar name. A dynamic connector
+  can leave candidate references and a skip notice.
 
 ## Exit codes
 

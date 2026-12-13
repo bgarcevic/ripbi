@@ -48,7 +48,9 @@ build. Native orchestration belongs in `ripbi-app`.
     `ingest::storage_source` and `TabularDatabase::attach_storage` attach
     statistics by identity to another model. `ingest/vpax.rs` also reads VPAX
     statistics. Native XPress9 decoding lives in the separate FFI crate.
-  - Fabric app readers extract JS/TS string literals into `ReportModel::code`.
+  - Rayfin apps trace query arguments to the selected model's connector in
+    `ReportModel::code`. Python and Node snapshot producers contribute model-scoped
+    `executeQueries` calls to `ReportModel::queries`. Fabric-only apps use JS/TS literals and raw imports.
     Excel readers turn PivotTables, slicers, timelines, and CUBE formula cells
     into report sites with MDX field names. Workbook queries go into
     `ReportModel::queries`. Binary Excel workbooks are unsupported.

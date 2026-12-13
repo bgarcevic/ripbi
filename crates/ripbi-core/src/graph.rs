@@ -428,6 +428,24 @@ impl DependencyGraph {
         self.m_named.get(id).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Objects retained solely by uncertain app references, including their
+    /// transitive dependencies. A confirmed path from any consumer wins.
+    pub fn possibly_used(&self) -> Vec<ObjectId> {
+        if !self.roots.iter().any(|(_, site)| site.is_possible()) {
+            return Vec::new();
+        }
+        let all = reachability::Reachability::compute(self);
+        let confirmed = reachability::Reachability::from_roots(self, false);
+        let mut ids: Vec<_> = self
+            .nodes
+            .keys()
+            .filter(|id| all.is_live(id) && !confirmed.is_live(id))
+            .cloned()
+            .collect();
+        ids.sort();
+        ids
+    }
+
     /// Every object reachability never reached, sorted by object identity:
     /// the `scan` findings. Each finding names who still references it —
     /// empty for a true orphan, and every referencing object is either
@@ -550,10 +568,11 @@ impl DependencyGraph {
     /// The petgraph indices reachability starts from: every root target,
     /// every role, every kept object — a kept table with its members — and
     /// every queried object, a queried table with its columns.
-    pub(super) fn seed_indices(&self) -> Vec<NodeIndex> {
+    pub(super) fn seed_indices(&self, include_possible: bool) -> Vec<NodeIndex> {
         let mut seeds: Vec<NodeIndex> = self
             .roots
             .iter()
+            .filter(|(_, site)| include_possible || !site.is_possible())
             .filter_map(|(id, _)| self.nodes.get(id).copied())
             .collect();
         let kept = !self.kept.is_empty();
@@ -620,7 +639,7 @@ impl DependencyGraph {
     pub(super) fn reach(
         &self,
         seeds: impl IntoIterator<Item = NodeIndex>,
-        allowed: fn(&Provenance) -> bool,
+        allowed: impl Fn(&Provenance) -> bool,
     ) -> HashSet<NodeIndex> {
         let mut seen: HashSet<NodeIndex> = seeds.into_iter().collect();
         let mut queue: Vec<NodeIndex> = seen.iter().copied().collect();

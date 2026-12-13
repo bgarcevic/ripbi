@@ -572,8 +572,9 @@ fn analyze(
         let ingested = crate::scan::read_report(
             path,
             cwd,
-            resolved.anchor.model().map(|p| (p, &model.value)),
+            resolved.anchor.model().map(|p| (p, &model)),
             extras.contains(path),
+            config.as_ref().map_or(&[], |c| c.apps.as_slice()),
         )
         .map_err(|error| {
             ScanError::new(format!("cannot ingest report {}: {error}", path.display()))
@@ -1128,6 +1129,7 @@ fn analyze(
         ignored,
         kept: graph.kept().len(),
         queried: graph.queried().len(),
+        possibly_used: graph.possibly_used(),
         filtered_out,
         machinery_members,
         broken,
@@ -1561,6 +1563,18 @@ fn pbip_reports(path: &Path) -> Result<Option<Vec<PathBuf>>, ScanError> {
 /// The default search root when `--model` is given with no reports at all:
 /// the model's parent folder.
 fn default_search_root(item_root: &Path) -> PathBuf {
+    // A packaged model can be several folders below the builder that reads it.
+    // Use the nearest enclosing project, staying inside the checkout.
+    if let Ok(model) = item_root.canonicalize() {
+        for parent in model.ancestors().skip(1) {
+            if ingest::is_code_consumer(parent) {
+                return parent.to_path_buf();
+            }
+            if parent.join(".git").exists() {
+                break;
+            }
+        }
+    }
     match item_root.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         // `--model X.SemanticModel` in the working directory: search here.
@@ -1708,11 +1722,31 @@ fn fetch_completeness(model_path: &Path) -> Option<SkipNoticeOut> {
     if !manifest.model.path.eq_ignore_ascii_case(folder) {
         return None;
     }
+    // Older fetches recorded deployed apps as unscanned items. Exclude
+    // transitive apps known to target a different model.
+    let omitted: Vec<_> = manifest
+        .other_items
+        .iter()
+        .filter(|item| {
+            (item.kind.eq_ignore_ascii_case("AppBackend")
+                || item.kind.eq_ignore_ascii_case("DataAgent"))
+                && (manifest.relations.is_empty()
+                    || manifest.relations.iter().any(|edge| {
+                        edge.item_id.eq_ignore_ascii_case(&item.id)
+                            && edge.depends_on.eq_ignore_ascii_case(&manifest.model.id)
+                    }))
+        })
+        .collect();
     let missing: Vec<String> = manifest
         .reports
         .iter()
         .filter(|report| report.status != ReportStatus::Downloaded)
         .map(|report| format!("'{}' ({})", report.name, report.workspace_name))
+        .chain(
+            omitted
+                .iter()
+                .map(|app| format!("{} '{}' ({})", app.kind, app.name, app.workspace_name)),
+        )
         .collect();
     if missing.is_empty() {
         return None;
@@ -1733,7 +1767,7 @@ fn fetch_completeness(model_path: &Path) -> Option<SkipNoticeOut> {
         detail: format!(
             "{} of {} downstream reports could not be fetched, so objects only they use show as unused: {named}",
             missing.len(),
-            manifest.reports.len()
+            manifest.reports.len() + omitted.len()
         ),
     })
 }
@@ -1847,9 +1881,71 @@ pub(crate) fn analysis_inputs(
 pub(crate) fn read_report(
     path: &Path,
     cwd: &Path,
-    model: Option<(&Path, &ripbi_core::TabularDatabase)>,
+    model: Option<(&Path, &ingest::Ingested<ripbi_core::TabularDatabase>)>,
     explicit: bool,
+    mappings: &[crate::config::AppMapping],
 ) -> ripbi_core::Result<ingest::Ingested<ReportModel>> {
+    if ingest::is_code_consumer(path)
+        && let Some((target, input_model)) = model
+    {
+        let db = &input_model.value;
+        let folder = target
+            .is_dir()
+            .then(|| discover::resolve_model(target).ok())
+            .flatten();
+        let root = folder.as_ref().map_or(target, |t| t.item_root.as_path());
+        let names: Vec<_> = [
+            root.file_stem().and_then(|s| s.to_str()),
+            folder.as_ref().and_then(|t| t.display_name.as_deref()),
+            db.name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let id = discover::fetched_model_id(root);
+        let app_key = discover::canonical_key(path);
+        let mapped: Vec<_> = mappings
+            .iter()
+            .filter(|m| discover::canonical_key(&m.app) == app_key)
+            .flat_map(|m| &m.models)
+            .cloned()
+            .collect();
+        let assigned = match mapped.as_slice() {
+            [one] => discover::resolve_model(one).is_ok_and(|m| {
+                discover::canonical_key(&m.item_root) == discover::canonical_key(root)
+            }),
+            [] => explicit,
+            _ => false,
+        };
+        let mut input = if assigned {
+            ingest::explicitly_paired_app_report(path, &names, id.as_deref())
+        } else {
+            ingest::fabric_app_report(path, &names, id.as_deref())
+        }?;
+        if ingest::is_data_agent(path) {
+            let index = ripbi_core::ModelIndex::build(db);
+            for site in &input.value.code {
+                if site.schema_table && index.resolve_table(&site.text).is_none() {
+                    input.skips.push(SkipNotice {
+                        path: path.join(&site.file),
+                        location: None,
+                        kind: SkipKind::NotAnalyzed,
+                        detail: "selected Data Agent table was not found in this model".into(),
+                    });
+                }
+            }
+        } else if mapped.len() != 1 {
+            crate::model_inference::attribute(
+                path,
+                root,
+                input_model,
+                &mapped,
+                assigned,
+                &mut input,
+            );
+        }
+        return Ok(input);
+    }
     let mut input = ingest::report(path)?;
     if let Some(rdl) = &mut input.value.paginated {
         input.value.name = Some(
@@ -1866,7 +1962,10 @@ pub(crate) fn read_report(
                 .and_then(crate::manifest::Manifest::load)
                 .filter(|m| target.ends_with(&m.model.path))
                 .map(|m| m.model.id);
-            let names: Vec<_> = [db.name.as_deref(), stem].into_iter().flatten().collect();
+            let names: Vec<_> = [db.value.name.as_deref(), stem]
+                .into_iter()
+                .flatten()
+                .collect();
             let (queries, unknown) = rdl.model_queries(&names, service_id.as_deref(), explicit);
             input.value.queries = queries;
             let incomplete = !unknown.is_empty();
@@ -1947,7 +2046,7 @@ fn file_name_lower(path: &Path) -> String {
 /// whatever it is named), or a Fabric app folder (`fabric.yaml`), which core
 /// reads as a code-first consumer.
 fn is_report_item(path: &Path) -> bool {
-    if ingest::is_fabric_app(path)
+    if ingest::is_code_consumer(path)
         || path.is_file() && (ingest::is_workbook(path) || ingest::is_rdl(path))
     {
         return true;

@@ -111,6 +111,8 @@ pub fn manifest(
         .iter()
         .map(|report| {
             let mut entry = ManifestReport {
+                fabric_app: report.fabric_app,
+                data_agent: report.data_agent,
                 id: report.id.clone(),
                 name: report.name.clone(),
                 workspace_id: report.workspace_id.clone(),
@@ -244,7 +246,11 @@ pub fn write(
             .any(|r| r.id == entry.id && r.paginated);
         let relative = unique_report_dir(
             entry,
-            if paginated {
+            if entry.data_agent {
+                "DataAgent"
+            } else if entry.fabric_app {
+                "FabricApp"
+            } else if paginated {
                 "PaginatedReport"
             } else {
                 "Report"
@@ -253,6 +259,17 @@ pub fn write(
         );
         let dir = root.join(&relative);
         let written = write_parts(&dir, definition, Some(SKIPPED_REPORT_PREFIX)).and_then(|()| {
+            if entry.data_agent && !ripbi_core::ingest::is_data_agent(&dir) {
+                return Err(ScanError::new("missing Data Agent configuration"));
+            }
+            if entry.fabric_app
+                && !dir.join("rayfin.yml").is_file()
+                && !dir.join("rayfin/rayfin.yml").is_file()
+                && !dir.join("fabric.yaml").is_file()
+                && !dir.join("fabric.yml").is_file()
+            {
+                return Err(ScanError::new("missing deployed Fabric app manifest"));
+            }
             if !paginated {
                 return Ok(relative);
             }

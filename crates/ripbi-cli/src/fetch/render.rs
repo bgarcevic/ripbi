@@ -106,6 +106,14 @@ pub fn forecast(
             ))
         )?;
     }
+    if found.reports.iter().any(|r| r.data_agent) {
+        let note = "Includes Data Agents found through downstream relations. Report verification cannot check agent coverage.";
+        writeln!(err, "{}", palette.info_note(note))?;
+    }
+    if found.reports.iter().any(|r| r.fabric_app) {
+        let note = "Includes deployed Fabric code apps found through downstream relations. Report verification cannot check app coverage.";
+        writeln!(err, "{}", palette.info_note(note))?;
+    }
     for note in &found.notes {
         writeln!(err, "{}", palette.warn_note(note))?;
     }

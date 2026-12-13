@@ -34,6 +34,8 @@ pub struct ScanOutput {
     /// Objects the `--queries-from` query log references directly: roots,
     /// never findings. Counted for the JSON summary only.
     pub queried: usize,
+    /// Retained solely by uncertain app references, never removal candidates.
+    pub possibly_used: Vec<ObjectId>,
     /// Unused objects hidden by type selection.
     /// `[scan].ignore` suppressions are counted in [`ScanOutput::ignored`]
     /// instead.

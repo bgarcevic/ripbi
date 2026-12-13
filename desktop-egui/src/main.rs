@@ -1998,6 +1998,12 @@ fn coverage_tab(
                 ui.add_space(4.0);
             }
             ui.add_space(8.0);
+            if !r.possibly_used.is_empty() {
+                ui.collapsing(format!("Possibly used by app code ({})",r.possibly_used.len()),|ui|{
+                    ui.label("Retained because app references or their dependencies may use these objects.");
+                    for id in &r.possibly_used {ui.monospace(id.to_string());}
+                });
+            }
             coverage_heading(ui, &format!("Parser notices ({})", r.skips.len()));
             if r.skips.is_empty() {
                 ui.label(RichText::new("No parser skips reported.").weak());
