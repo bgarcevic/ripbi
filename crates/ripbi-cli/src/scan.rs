@@ -215,6 +215,11 @@ fn scan(
             }
             .map_err(ScanError::from)?;
         } else if args.emit == Some(EmitFormat::TxRm) {
+            if verdict == Verdict::Incomplete {
+                return Err(ScanError::new(
+                    "skipped removal export because --strict found incomplete coverage",
+                ));
+            }
             let removable: Vec<&ObjectId> = removable.iter().collect();
             tx_rm::write(streams.out, &output.target, &model, &removable)
                 .map_err(ScanError::from)?;

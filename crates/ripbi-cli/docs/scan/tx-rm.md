@@ -5,14 +5,22 @@ use the model, export the removal list. Replace `./Model.SemanticModel` with
 your own semantic model folder.
 
 ```sh
-ripbi scan --model ./Model.SemanticModel --emit tx-rm > removals.jsonl
+ripbi scan --model ./Model.SemanticModel --strict --emit tx-rm > removals.jsonl
+```
+
+With `--strict`, a skip notice such as a missing downstream report makes
+ripbi exit `2` and leave stdout empty. Check stderr or add `--json-file scan.json`
+to inspect the findings and notices. Resolve the skips and rerun the scan.
+Without `--strict`, ripbi still exports findings when there are skip notices.
+
+When ripbi exits `1` with unused objects, preview the list with
+[tomix](https://github.com/bgarcevic/tomix-cli).
+
+```sh
 tx rm --from removals.jsonl ./Model.SemanticModel
 ```
 
-The first command writes a list and exits `1` when it finds unused objects.
-The second command asks [tomix](https://github.com/bgarcevic/tomix-cli) to
-preview that list. Check the preview and any additional changes it identifies.
-To apply the same reviewed list, run:
+Check the preview and any additional changes before applying the reviewed list.
 
 ```sh
 tx rm --from removals.jsonl ./Model.SemanticModel --save
@@ -55,5 +63,3 @@ change. The file contains comments and one JSON object per proposed removal.
   remove`). Gate the pipe on ripbi's exit code (`1` means there is something to remove).
 - **Rescan after saving.** Removing objects can expose new findings — a key column whose
   only relationship is gone — so run the scan again.
-
-The exit code is unchanged: `1` when there are findings, as in every mode.
