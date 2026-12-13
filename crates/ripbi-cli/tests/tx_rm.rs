@@ -48,6 +48,54 @@ fn every_finding_is_one_json_line() {
 }
 
 #[test]
+fn incomplete_strict_scan_keeps_diagnostics_but_emits_no_removals() {
+    let temp = TempDir::new("tx-rm-incomplete");
+    temp.copy_tree(&mini_pbip());
+    fs::create_dir(temp.0.join(".ripbi")).unwrap();
+    fs::write(
+        temp.0.join(".ripbi/source.json"),
+        r#"{
+            "schema_version": 1,
+            "model": {"path": "Mini.SemanticModel"},
+            "reports": [
+                {"name": "Mini", "status": "downloaded"},
+                {"name": "Finance", "status": "no_access"}
+            ]
+        }"#,
+    )
+    .unwrap();
+
+    let (code, stdout, stderr) = run_scan(&tx_rm(None), &temp.0, "");
+    assert_eq!(code, 1, "{stderr}");
+    assert!(targets(&stdout).contains("Legacy Total"), "{stdout}");
+
+    let args = ScanArgs {
+        strict: true,
+        json_file: Some("scan.json".into()),
+        ..tx_rm(None)
+    };
+    let (code, stdout, stderr) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("incomplete_report_set"), "{stderr}");
+    assert!(stderr.contains("skipped removal export"), "{stderr}");
+    let json = fs::read_to_string(temp.0.join("scan.json")).unwrap();
+    assert!(json.contains("incomplete_report_set"), "{json}");
+    assert!(json.contains("Legacy Total"), "{json}");
+}
+
+#[test]
+fn complete_strict_scan_still_exports_removals() {
+    let args = ScanArgs {
+        strict: true,
+        ..tx_rm(None)
+    };
+    let (code, stdout, stderr) = run_scan(&args, &mini_pbip(), "");
+    assert_eq!(code, 1, "{stderr}");
+    assert!(targets(&stdout).contains("Legacy Total"), "{stdout}");
+}
+
+#[test]
 fn quiet_prints_nothing() {
     let temp = TempDir::new("tx-rm-quiet");
     temp.copy_tree(&mini_pbip());

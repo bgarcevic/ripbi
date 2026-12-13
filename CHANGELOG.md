@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop **Unused objects** separates unused tables from used tables with
   unused members. Expand each table to see its matching findings.
 
+### Fixed
+
+- `ripbi scan --strict --emit tx-rm` now leaves stdout empty when skip
+  notices make the scan incomplete. It still exits `2` and reports the
+  notices on stderr and in any requested JSON file.
+
 ## [0.17.0] - 2026-12-10
 
 ### Added
