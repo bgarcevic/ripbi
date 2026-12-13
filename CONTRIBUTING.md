@@ -130,6 +130,21 @@ python scripts/record_demos.py
 The script builds a release binary and replays each demo in a throwaway git
 repository. An unchanged recording produces no diff.
 
+To refresh the interactive AdventureWorks example and measure local scan
+times, run these commands from the repository root.
+
+```sh
+cargo build --locked --release --bin ripbi
+python3 scripts/benchmark_scans.py --refresh-example
+python3 scripts/benchmark_scans.py
+```
+
+The refresh command writes `book/manual/example/scan.js` after confirming
+that the simulated query protects exactly one measure. Check the counts
+in `book/manual/example.md` against the new results. If you publish new
+timings in `book/manual/benchmarks.md`, include the revision, hardware,
+operating system and Rust version with the table.
+
 To refresh the filter-path paging GIF, use Python with Pillow installed.
 The recorder runs both pages against the synthetic six-hop fixture.
 

@@ -1,16 +1,24 @@
 <img src="media/ripbi-mark.svg" alt="ripbi" width="64" height="64">
 
-# Introduction
+# Review Power BI changes with ripbi
 
-Which measures and columns do your Power BI reports still use? ripbi reads a
-semantic model alongside its reports. If a chart uses a measure, ripbi follows
-the measure's DAX to the other measures and columns it needs. It lists objects
-it cannot reach so you can review them before changing the model.
+ripbi is a free, open-source analyzer for Power BI models and reports. Find
+unused objects, catch broken references and check your team's rules in CI.
+If a chart uses a measure, ripbi follows the measure's DAX to the other
+measures and columns it needs.
 
-You can run a scan locally on Windows, macOS, or Linux, without starting Power BI
-Desktop. [Install the CLI and try the AdventureWorks sample](installation.md), or
-[open the desktop app](desktop.md)
-to select a model, see which reports were checked, and inspect a finding.
+## Try your first scan
+
+- **Without installing anything**, [explore a sample scan](example.md).
+  See why a single client query can change which fields look unused.
+- **In a terminal**, [install ripbi](installation.md) and run
+  `ripbi scan "Sales.pbip"` with your own project filename.
+- **In the [desktop app](desktop.md)**, open a model, review **Reports to check**
+  and choose **Analyze model**.
+
+Local analysis works on Windows, macOS and Linux without starting Power BI
+Desktop. Check the report count first. If you expected more reports or a
+finding surprises you, [troubleshoot the scan](troubleshooting.md).
 
 ![A scan of the AdventureWorks sample finds 56 unused objects among 130 model objects.](media/scan.svg)
 
@@ -23,11 +31,16 @@ to select a model, see which reports were checked, and inspect a finding.
 | Find a calculation in DAX or Power Query | [Search expressions](search.md) |
 | Include reports from a workspace | [Fetch a model and its downstream reports](fetch.md) |
 | Catch new findings in pull requests | [Set up a CI check](ci.md) |
+| Apply team rules to a model and its reports | [Configure lint checks](lint.md) |
+| Give a script or AI agent structured evidence | [Read the scan JSON](scan/json.md) or [use Python](python-api.md) |
 
 See [supported inputs](inputs.md) for Power BI projects, standalone model files,
 and other consumers such as Excel workbooks. The [scan reference](scan/overview.md)
 covers flags and output formats. The [graph rules](graph.md) explain how the
 analyzer decides which objects to keep.
+
+To measure local scan times on your machine, [run the benchmarks](benchmarks.md)
+with the sample projects.
 
 This guide follows the [main branch](https://github.com/bgarcevic/ripbi/commits/main).
 Some features may be newer than your installed release.

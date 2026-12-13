@@ -1,8 +1,9 @@
 # Human output (default)
 
-What `ripbi scan` prints when no output flag is passed.
+Read the header first to check which model and how many reports ripbi
+scanned. Then pick a finding and follow the arrow underneath it.
 
-![rib scan --type measure on the AdventureWorks sample: 11 unused measures, each with the reason it is dead](../../../../docs/media/scan-findings.svg)
+![rib scan --type measure on the AdventureWorks sample: 11 unused measures, each with an explanation](../../../../docs/media/scan-findings.svg)
 
 ```text
 AdventureWorks Sales.SemanticModel · 1 report
@@ -20,8 +21,7 @@ Columns (28)
   check thin reports, Excel and XMLA clients before removing; ripbi can't see them
 ```
 
-Start with the model name and report count. If a report you expected is
-missing, rerun with `--verbose` to see the paths and pairing decisions.
+If a report you expected is missing, rerun with `--verbose` to see the paths and pairing decisions.
 To review measures that share a DAX expression, run `ripbi lint` on the same
 project. [Duplicate measures in lint](../lint.md#review-duplicate-measures)
 
@@ -60,146 +60,133 @@ each group is sorted by object name. A type filter narrows the groups.
 
 ## Other findings and annotations
 
-- The `⭘ Power Query also names it (…)` annotation appears, behind `--power-query`,
-  on Data columns named by M expressions. With the flag, the last finding above
-  reads:
+### Why does Power Query still mention an unused column?
 
-  ```text
-    'Customer'[Customer ID]
-      ← nothing references it
-      ⭘ Power Query also names it ('Customer' partition) — safe to stop loading; removing it from the script means editing those steps too
-  ```
+Power Query can prepare a column that no report uses. Add `--power-query`
+to see which partitions or shared expressions mention it. For example,
+the AdventureWorks scan shows this for **Customer ID**.
 
-  It is supply-chain context, not a consumer:
-  unloading the column cannot break refresh, but removing it from the Power Query
-  script *entirely* means editing each named partition or expression too — cleanup-time
-  guidance, so it is hidden by default and shown only on request. Columns without the
-  annotation are also gone from every Power Query step — and engine-computed columns
-  (calculated columns, auto date/time machinery) never carry it, because an M step can
-  only name a column it produces. `--json` always carries the underlying
-  `named_in_power_query` field regardless of the flag.
-- The **Broken artifacts** section follows unused findings (issue #84): one row per
-  DAX owner with a missing field or an invalid column argument, including owners with no bound visual.
-  For example, `MAX([Total Sales])` reports that argument 1 requires a column when
-  `[Total Sales]` is a measure. The scalar overload `MAX([Total Sales], 0)` is valid.
-  Indented lines identify each missing field or invalid argument. Report-level measures
-  include their report path; model objects have no report path. Several broken
-  properties of one object still produce one row. M expressions are not checked.
-  The section is advisory unless `--broken` is selected.
-- The **Broken visual bindings** section follows the artifact section (issue #60): one row per
-  report binding whose written field reference resolves to nothing in the model, or
-  that lands on an artifact whose own DAX no longer resolves — the static form of the
-  error state the service would render. Each row names the written reference, the
-  reason, and the binding's site as Power BI Desktop shows it — the visual's type
-  and literal title, the page's tab name — with the generated IDs in parentheses
-  for finding the PBIR folder. A visual without a literal title (an auto-generated
-  or measure-bound one) is named by its ID:
+```text
+  'Customer'[Customer ID]
+    ← nothing references it
+    ⭘ Power Query also names it ('Customer' partition) — safe to stop loading; removing it from the script means editing those steps too
+```
 
-  ```text
-  Broken visual bindings (2)
-    'Sales'[Color]
-      ← field not found in the model — field well 'Values' — card visual 'Colors sold' (id 'V2') on page 'Overview' (id 'P1')
-    'Sales'[Broken Total]
-      ← bound artifact 'Sales'[Broken Total] has a DAX error — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')
-  ```
+If you stop loading the column into the model, intermediate steps can still
+use it. If you remove it from the query itself, review those steps first.
+This annotation applies to data columns. Calculated columns and generated
+auto date/time fields don't get it. [JSON](json.md) always includes
+`named_in_power_query`, even when you omit the flag.
 
-  The section is a different verdict than reachability's — written references, not
-  graph liveness — so it prints even on an otherwise clean `No unused objects` scan,
-  and it is *advisory*: it never changes the exit code unless `--broken` selects it.
-  Under a lone `--broken`, the findings list is empty by construction — the flag scopes
-  the run to breakage — so the verdict names that scope instead:
-  `✓ No broken reports or artifacts` when nothing flags, `✗ 3 broken bindings` when either
-  breakage section has rows. Every other selection keeps the unused verdict. Hidden bindings (a type
-  flag without `--broken`) and suppressed ones are accounted
-  for in the summary's arithmetic lines: `(2 broken-visual bindings hidden by type
-  filters)` and `(N possible broken-visual bindings suppressed — the model ingest
-  reported skips, listed on stderr; --strict fails on those skips)`. Artifact
-  findings have corresponding hidden and suppressed counts.
+### Where is a broken reference?
 
-  The **precision bar is the mirror image of the unused findings'**: a "broken" claim
-  is itself a breakage claim, so it fires only when nothing in the model ingest could
-  have hidden the name the binding wrote. That is exactly the `unknown_object` skip
-  kind — a table or column the parser skipped never became a node, so a "field not
-  found" verdict would be a guess — and only that kind: an `unknown_property` notice
-  means the object was parsed with its name regardless, so it does not suppress. The
-  suppressed count rides on the summary line, and `--strict` surfaces the skips behind
-  it. Report-side skips do not suppress either way: a half-parsed
-  report can only under-report breakage, never fabricate it. The remaining
-  under-claiming is deliberate:
+Start with **Broken artifacts**. Each row names an object with a DAX
+problem. The indented lines show missing fields or invalid arguments. For
+example, `MAX([Total Sales])` requires a column if you supply just one
+argument. If `[Total Sales]` is a measure, the two-argument form
+`MAX([Total Sales], 0)` is valid and returns the larger value.
 
-  - a KPI visual's synthesized variants (`… Goal`, `… Status`, `… Trend`, `… Value`)
-    resolve, not flag, whenever the base measure exists — the engine materializes them;
-  - an artifact's own DAX resolving through query-time constructs never flags: a
-    report measure referencing a sibling report measure (the graph's ordinary
-    report-measure edge), `@`-prefixed extension columns (`ADDCOLUMNS(…, "@Krav", …)`
-    read back as `[@Krav]`), and the column names query time introduces in the same
-    expression — string-literal extension names (`SELECTCOLUMNS(t, "Ordning", …)`,
-    `GROUPBY`) and the table constructor's fixed `Value`/`Value1…N` defaults.
-    Verifying these needs DAX scope analysis the lexer deliberately does not do, so
-    under-claim applies; the cost is that a typo coinciding with a string in the same
-    measure goes unflagged;
-  - a qualified field miss on a **calculated table** resolves when the partition
-    expression makes the name lexically visible: string literals (`DATATABLE` headers,
-    `ADDCOLUMNS`/`SELECTCOLUMNS` names), the constructor defaults, the columns written
-    in the expression, and every column of the tables it references (the wrapped-table
-    shape `FILTER`/`VALUES` passes through). A calculated table has no declared schema —
-    its columns are what the expression returns — so only names visible *nowhere* in
-    the expression flag; renaming a header out from under a binding still does;
-  - field parameters resolve like any other field (#52), and auto date/time hierarchy
-    references resolve through the variation machinery (#47); a variation-flavored
-    hierarchy the machinery cannot resolve stays silent rather than risk calling
-    serialization drift a breakage;
-  - a measure referenced through a stale or wrong table qualifier still resolves
-    (measure names are model-global), and a same-named hierarchy or calculation item
-    behind a stale column name resolves too;
-  - `Written` references the parser could not structure (legacy layouts, unresolved
-    query aliases) resolve as always but never flag — the written form is too loose
-    for a breakage claim;
-  - a **Fabric app** is checked only inside a DAX string literal with at least one
-    reference that still resolves (a query against this model, not a label or a CSS
-    selector like `[data-id]`), and reports at `code at <file>:<line>`. A name any
-    of the app's DAX strings introduces (`"Total"`, read back as `[Total]`) resolves
-    anywhere in the app, because a query is split across literals at its `${…}`
-    interpolations; a literal in which nothing resolves any more is not reported.
+Several problems in the same object share one row. Report measures include
+their report path. Even a measure that no visual uses can appear here.
+This check doesn't evaluate Power Query expressions.
 
-  Bookmarks on deleted pages never reach this check: their sections are skipped as
-  stale at ingestion. The phone layout binds identically to the desktop tree, so a
-  broken binding there reports with `mobile layout …` provenance. A binding onto a
-  broken artifact still counts as a root (it resolves — that is what it does), so the
-  artifact itself is not reported unused by it; its own broken-artifact finding
-  appears independently, whether or not a visual binds it.
-- The **Auto date/time** section follows the findings: one verdict per
-  `LocalDateTable_*`/`DateTableTemplate_*` table, naming the user's date column the
-  machinery serves. It is a *provenance* verdict, not a reachability one — the engine's
-  own relationship keeps the machinery alive, so "alive" says nothing. The section is
-  table-shaped: it prints (and carries its exit-code weight) only when no type selection is
-  passed or `--type table` is among it; hidden, it is absent from every output mode.
-  - `in use — replace with a real date table` — a report binding lands on the
-    machinery (usually a visual's date hierarchy over the varied column). Informational;
-    it never fails the exit code.
-  - `unused by reports — disable auto date/time` — nothing binds it, yet reachability
-    keeps it alive: pure bloat the findings list cannot express, because the object is
-    not dead.
-  - `dead` — nothing reaches it at all; the table's own finding (with its chain
-    annotations) is filed here instead of the generic `Tables` group.
+Next, look at **Broken visual bindings**. A binding is a place where a
+report uses a field. In the first example, the visual asks for a missing
+column. In the second, the measure exists but its formula has a problem.
 
-  The section is also the only place the machinery appears (issue #47): its unused
-  members — the GUID-named columns, hierarchies, and partitions under those tables —
-  are never generic findings, because they are not separately actionable. Removing the
-  table removes them, and disabling auto date/time on the named column is the fix; the
-  summary line accounts for them (`(41 unused auto date/time members covered by their
-  tables' verdicts)`), and `--json` reports the count as
-  `summary.auto_date_time.member_findings`.
-- Auto date/time is a recommendation, not a law: a legacy model that keeps the feature
-  can silence the section through the ordinary `[scan].ignore` globs —
+```text
+Broken visual bindings (2)
+  'Sales'[Color]
+    ← field not found in the model — field well 'Values' — card visual 'Colors sold' (id 'V2') on page 'Overview' (id 'P1')
+  'Sales'[Broken Total]
+    ← bound artifact 'Sales'[Broken Total] has a DAX error — field well 'Values' — card visual 'V3' on page 'Overview' (id 'P1')
+```
 
-  ```toml
-  [scan]
-  ignore = ["LocalDateTable_*", "DateTableTemplate_*"]
-  ```
+Use the page name and visual title to find the problem in Power BI Desktop.
+For PBIR, the IDs match the folders. A visual with a generated or dynamic
+title appears by ID. Look for `mobile layout` for phone-only references.
+ripbi skips stale bookmark sections that point to deleted pages.
 
-  Suppressed tables count as handled, so they cannot fail the exit code, and a dead
-  table's own finding — suppressed with its row — counts in `summary.ignored`. The
-  trade-off: the recipe also hides the
-  `in use` tables' advice, which is the part worth reading when you plan the migration
-  to a real date table.
+A visual can still use a broken measure. That keeps the measure in use
+and explains how you can see both a DAX error and **No unused objects**.
+By default, broken references are advisory. Run `ripbi scan --broken` to
+check only breakage. With a clean result you'll see **No broken reports or
+artifacts**. [Choose which findings affect the exit code](overview.md#exit-codes).
+
+### Why are some broken references hidden or suppressed?
+
+**Hidden** means a type filter excluded the finding. For example,
+`--type measure` hides broken references unless you also pass `--broken`.
+
+**Suppressed** means ripbi couldn't tell whether the target was missing.
+An `unknown_object` notice means the model parser may have skipped the
+object being referenced. Check the notices before assuming the field was
+deleted. An `unknown_property` notice leaves the object's name available.
+Report-side skips can hide references but don't suppress other findings.
+Use `--strict` to flag skips in CI.
+
+<details>
+<summary>How ripbi handles ambiguous DAX and report references</summary>
+
+Some Power BI names exist only when a query runs. To avoid reporting
+missing fields that might exist, ripbi allows these cases.
+
+- **KPIs.** If the base measure exists, Power BI can generate its Goal,
+  Status, Trend and Value fields.
+- **Query-local names.** A report measure can reference a sibling measure.
+  Extension columns such as `[@Krav]`, names introduced in strings by
+  `SELECTCOLUMNS` or `GROUPBY`, and table constructor defaults such as
+  `Value` and `Value1` can also resolve. A typo that matches a string in
+  the expression can go undetected.
+- **Calculated tables.** ripbi looks for names in the partition expression,
+  including string literals, constructor defaults, explicit columns and the
+  columns of referenced tables. This handles formulas such as `FILTER` and
+  `VALUES` that pass columns through. A renamed header can still break a
+  reference if the old name no longer appears anywhere in the expression.
+- **Field parameters and date hierarchies.** Field parameters follow normal
+  field lookup. For auto date/time, ripbi follows the column's variation.
+  An ambiguous variation alone doesn't establish a broken hierarchy.
+- **Old names.** Measure names are global to a model, so a stale table
+  qualifier can still resolve. A hierarchy or calculation item can also
+  match the name of a missing column.
+- **Legacy layouts.** If ripbi can read only the text of a reference
+  (`Written`), for example because a query alias is unresolved, it can use
+  that text to find dependencies but won't report a broken binding from it.
+- **Fabric apps.** To distinguish DAX from UI text such as `[data-id]`,
+  ripbi reports a broken reference only inside a DAX string with at least
+  one other reference it can resolve. A query may span multiple strings,
+  so a name introduced in any of them can resolve elsewhere in the app.
+  Look for `code at <file>:<line>`. If no reference in the string resolves,
+  the check can miss the whole query.
+
+</details>
+
+### What should I do about auto date/time?
+
+Power BI creates hidden date tables. A relationship can keep a table in
+the model even when no visual uses its hierarchy. Look for the date column
+named beside each `LocalDateTable_*` or `DateTableTemplate_*` entry.
+
+| Verdict | What it means | What to review |
+|---|---|---|
+| In use | A report uses the generated table, often through a date hierarchy. This is informational. | Move those visuals to a dedicated date table before disabling the feature. |
+| Unused by reports | The model still references the table, but the scanned reports don't. | Check whether you can disable auto date/time. |
+| Dead | Nothing in the scan reaches the table. | Review the references listed here. The table won't appear again under **Tables**. |
+
+The last two verdicts count as findings. This section appears when the scan
+includes tables, such as a default scan or `--type table`. ripbi groups
+generated columns, hierarchies and partitions under their table. The summary
+counts those unused members separately, as does
+`summary.auto_date_time.member_findings` in JSON.
+
+If your project intentionally keeps auto date/time, you can hide the section
+in [ripbi.toml](../config.md).
+
+```toml
+[scan]
+ignore = ["LocalDateTable_*", "DateTableTemplate_*"]
+```
+
+Ignored tables don't fail the check. A dead table's finding counts toward
+`summary.ignored`. This setting also hides the list of tables still used by
+reports, so remove it before planning a migration.

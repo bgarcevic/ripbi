@@ -1,7 +1,7 @@
 [book]
 title = "ripbi"
 authors = ["Boris Garcevic"]
-description = "Static analysis, linting, and tree-shaking for Power BI semantic models and DAX."
+description = "Find unused Power BI objects, catch broken references and check model and report changes in pull requests with ripbi."
 src = "src"
 
 [output.html]
@@ -17,6 +17,7 @@ follow-web-links = false
 warning-policy = "error"
 
 [output.html.redirect]
+"/compare/index.html" = "../compare.html"
 # The scan chapter was one page, output.html, until it was split by topic.
 # SARIF logs already uploaded carry output.html#sarif as their helpUri, and
 # READMEs link the old anchors, so every old anchor lands on its new page.

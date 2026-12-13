@@ -1,20 +1,43 @@
 # Lint a Power BI project
 
-Run `ripbi lint` on a PBIP to check both the semantic model and the connected reports. For example, Microsoft's Revenue Opportunities report has a visible drillthrough page named **Detail**. The report rule identifies that page and points to its definition. The same rules, configuration and exports are available through **Lint project** in the desktop app.
+Use `ripbi lint` to check a model and its reports against a set of rules.
+To see one warning you can investigate, run this from the repository root.
+
+```sh
+ripbi lint "samples/Revenue Opportunities.pbip" --profile minimal --verbose
+```
+
+The **Detail** drillthrough page appears in report navigation. The warning
+suggests hiding the page and points to its definition. With the default
+warning threshold the command exits 1. In the desktop app, choose **Lint
+project** and expand **Details** for the same location.
+
+## What changes with the default checks?
 
 ```sh
 ripbi lint "samples/Revenue Opportunities.pbip"
-ripbi lint rules
-ripbi lint --model models/Finance.SemanticModel --report reports/
-ripbi lint reports/Finance.Report --json
-ripbi lint --strict --no-user-config --sarif > lint.sarif
 ```
 
-A model can be checked without reports. A report without a local model can still run its report rules. Project discovery and report pairing follow the existing [input conventions](scan/overview.md). Use `--no-input` to make an ambiguous selection fail in CI.
+With the default **Essential** profile, the sample also flags four DAX
+expressions that use unqualified column names. You'll see an incomplete
+coverage message because some relationship properties are missing.
+The findings still apply. The message tells you which checks couldn't
+run on every object. Use [`--strict`](#automation) to fail on coverage gaps.
 
-Opening an RDL directly with `ripbi lint Invoice.rdl` uses the project's lint settings and scopes the run to that paginated report. Pass `--report` to include additional reports.
+## Choose what to check
 
-Terminal output names the affected object and suggests a fix. Add `--verbose` (or `-v`) to see each finding’s rule ID, source file, and available line number, archive member or JSON pointer. The summary counts the distinct rules run across the selected inputs.
+| Input | Example |
+|---|---|
+| A model and its reports | `ripbi lint --model models/Finance.SemanticModel --report reports/` |
+| Just the model | `ripbi lint models/Finance.SemanticModel` |
+| A report, even without a local model | `ripbi lint reports/Finance.Report --json` |
+| A paginated report with project settings | `ripbi lint Invoice.rdl` |
+
+Repeat `--report` to add reports. The [pairing rules](scan/overview.md#inputs-and-pairing)
+also apply to lint. In CI, use `--no-input` to prevent interactive project
+selection. Add `--verbose` (or `-v`) for rule IDs and locations such as line
+numbers, archive members and JSON pointers. The summary counts distinct
+rules across all inputs.
 
 ## Browse the rules
 
@@ -231,6 +254,14 @@ project's `.gitignore`.
 The semantic model reader also recognizes the Tabular Editor model or object annotation `BestPracticeAnalyzer_IgnoreRules`, including its historical spelling `BestPractizeAnalyzer_IgnoreRules` when the canonical spelling is absent. Its value is JSON, for example `{"RuleIDs":["EVALUATEANDLOG_SHOULD_NOT_BE_USED_IN_PRODUCTION_MODELS"]}`. A model annotation applies to semantic findings throughout that model. An object annotation applies to findings on that owner. The rule ID matches without case. Existing scan ignore patterns and `ripbi_keep` apply to the unused-object analysis.
 
 ## Automation
+
+Run this from a project folder to publish SARIF using only the project's
+settings. The job fails if coverage is incomplete or a finding reaches the
+configured threshold.
+
+```sh
+ripbi lint --no-input --strict --no-user-config --sarif > lint.sarif
+```
 
 Use `--json` for the [version 1 result contract](output.md), `--sarif` for SARIF 2.1.0, or `--plain` for tab-separated findings. JSON includes effective rules, packs, selected artifacts, findings and their locations, suppression counts, parser notices and coverage per rule and artifact. Diagnostics go to stderr. Choose `--fail-on info|warning|error` to change the default threshold of warning.
 

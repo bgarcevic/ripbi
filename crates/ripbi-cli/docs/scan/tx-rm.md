@@ -1,8 +1,8 @@
 # Removing with tomix
 
-Once you have reviewed the findings and checked which reports and workbooks
-use the model, export the removal list. Replace `./Model.SemanticModel` with
-your own semantic model folder.
+After checking which reports and workbooks use the model, export the
+candidates for review. Replace `./Model.SemanticModel` with your own
+model folder. Use the same report and query inputs as your original scan.
 
 ```sh
 ripbi scan --model ./Model.SemanticModel --strict --emit tx-rm > removals.jsonl
@@ -13,14 +13,17 @@ ripbi exit `2` and leave stdout empty. Check stderr or add `--json-file scan.jso
 to inspect the findings and notices. Resolve the skips and rerun the scan.
 Without `--strict`, ripbi still exports findings when there are skip notices.
 
-When ripbi exits `1` with unused objects, preview the list with
-[tomix](https://github.com/bgarcevic/tomix-cli).
+When ripbi [exits 1](overview.md#exit-codes) with unused objects, review
+the list. Check that `tx rm --help` lists `--from`. If the option is missing,
+use a [tomix release with batch support](https://github.com/bgarcevic/tomix/releases/tag/v0.15.1)
+before previewing the list.
 
 ```sh
 tx rm --from removals.jsonl ./Model.SemanticModel
 ```
 
-Check the preview and any additional changes before applying the reviewed list.
+Review any additional changes in the preview. To apply the same reviewed
+list, add `--save`.
 
 ```sh
 tx rm --from removals.jsonl ./Model.SemanticModel --save

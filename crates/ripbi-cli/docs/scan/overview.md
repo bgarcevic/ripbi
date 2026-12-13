@@ -9,8 +9,8 @@ ripbi scan "samples/AdventureWorks Sales.pbip"
 
 Check the model name and report count at the top. Under each finding, an
 arrow explains why the object appears. The final line gives the verdict.
-A finding means the scan found no use in the inputs it checked. Before removing
-an object, account for other consumers such as thin reports and Excel workbooks.
+Before removing a field, check whether a thin report or Excel workbook
+outside the scan might still use it.
 See [What counts as unused](https://bgarcevic.github.io/ripbi/unused.html).
 
 | If you want to… | Use |
@@ -76,27 +76,30 @@ stderr and exits `0`.
 
 ## Streams
 
-| Content | Stream | Notes |
-|---|---|---|
-| Findings, summary, JSON, plain records, SARIF, `##vso` commands, `--emit` lines | stdout | the machine-readable side |
-| `--sarif-file`, `--json-file`, `--markdown-file` | the named file | written whatever stdout shows, `-q` included (see [Several outputs from one scan](ci-formats.md#several-outputs-from-one-scan)) |
-| Discovery/selection announce, header line | stderr | one line each; the header names the model and counts the bound reports (`--verbose` gives the full path and names them) |
-| Pairings made by a walk (`!` by-name matches, `· ignored … bound to other models` exclusions) | stderr | informational, never `--strict`-fatal; both collapse to one capped line each (`--verbose` lists every report) |
-| Storage source notes (partial coverage, staleness, an unreadable `.pbi/cache.abf`) | stderr | only when a storage source applies; informational, never `--strict`-fatal (see [Storage sizes](storage.md)) |
-| Skip notices (parser drift, stale saved state, unresolved dataset references, opaque native-query sources) | stderr | grouped under one header, above the report; suppressed in `--json` mode, where the JSON carries them |
-| Consumer hint | stderr | under a verdict with findings, except `--json`; see [Human output](human-output.md) |
-| Errors + hints | stderr | `error: …` / `hint: …` |
+Redirect stdout to save the results. You'll still see the model name,
+report count and diagnostics in your terminal.
 
-`-q/--quiet` suppresses everything on both streams; the exit code is the only output.
-Files named by `--sarif-file`, `--json-file`, and `--markdown-file` are still written.
+```sh
+ripbi scan "samples/AdventureWorks Sales.pbip" --json > scan.json
+```
 
-## Model-centric scans (`--model`, or a PATH naming a semantic model)
+| Destination | What you'll find |
+|---|---|
+| stdout | The selected output, such as the terminal report, JSON, tab-separated records, SARIF, Azure logging commands or a removal list. |
+| stderr | Project selection, model and report names, matching decisions, storage warnings, reminders about external consumers, errors and hints. |
+| Skip notices | Normally on stderr above the report. With `--json`, read `skips.notices` in the result. |
 
-Whenever reports are discovered by walking search folders — under `--model`, or under a
-PATH that names a semantic model with plain `--report` folders (issue #67) — the
-pairings that would otherwise be invisible are summarized on stderr (all suppressed by
-`-q`). The default reads one line per pairing fact; `--verbose` expands each into the
-per-report audit trail:
+`--quiet` suppresses both streams. Files requested with `--sarif-file`,
+`--json-file` or `--markdown-file` are still written.
+[Save several outputs from one scan](ci-formats.md#several-outputs-from-one-scan).
+
+<a id="model-centric-scans---model-or-a-path-naming-a-semantic-model"></a>
+
+## Which reports did ripbi include?
+
+When you give `--report` a directory to search, check the messages on stderr.
+In this example, ripbi included **Thin.Report** in the three reports it
+scanned. It excluded **HR.Report**.
 
 ```text
 Sales.SemanticModel · 3 reports
@@ -104,29 +107,27 @@ Sales.SemanticModel · 3 reports
   · ignored 1 report(s) bound to other models: HR.Report
 ```
 
-- The header counts the connected reports — direct `--report` items included.
-  `--verbose` shows the model's full path and appends the report folder names, in ingestion order: under `--model`,
-  walked reports by canonical path, then explicitly passed ones; under a model-naming
-  PATH, the convention siblings and explicit items first, then the walked ones.
-- The `!` line flags reports connected by dataset *name* rather than by path or stem,
-  because that pairing is weaker than the written `definition.pbir` path — a wrong
-  pairing means wrong findings, so the fact always shows. One line per `initial catalog`,
-  with the count and up to three names; when a tail is capped, the line points at
-  `--verbose`:
+| Message | What to check | Does `--strict` fail? |
+|---|---|---|
+| Matched by dataset name only | Confirm the connection's initial catalog names the right model. Two workspaces can use the same name. | No |
+| Ignored because it uses another model | Expected when several projects share a directory. The report contributes no findings or usage. | No |
+| `unresolved_dataset_reference` | The saved reference didn't lead to a model. Check the path or connection. | Yes |
+| `malformed_report_item` | A `.Report` folder lacks the expected `report.json`. Check the export. | Yes |
 
-  ```text
-    ! 26 report(s) matched by dataset name only (byConnection 'initial catalog' = 'Sales'): Thin1.Report, Thin2.Report, Thin3.Report, … and 23 more — rerun with --verbose to list them
-  ```
+By default, each matching or exclusion message names up to three reports.
+Name matches are grouped by initial catalog. Add `--verbose` for full paths
+and the complete list. Storage warnings, such as a stale or unreadable cache,
+also appear on stderr and don't trigger `--strict`. See [storage sizes](storage.md).
 
-  `--verbose` lists one line per report instead, with its full path.
-- The `· ignored …` line counts report items under the search folders that resolve to a
-  different existing model, with up to three names — capped the same way, with the same
-  `--verbose` pointer; the flag lists every one. It is informational: those reports are
-  not ingested, they
-  appear in no output mode, and they never fail `--strict` — a healthy multi-model folder
-  must stay scannable. Report items whose reference resolves to nothing become
-  `unresolved_dataset_reference` skip notices instead, and a `*.Report` folder with no
-  `report.json` anchor becomes a `malformed_report_item` notice; both *do* fail `--strict`.
+**If you name an individual report alongside a model**, ripbi trusts the
+pairing. Check it yourself. A model passed as a positional path also includes
+conventionally named sibling reports this way. The header counts all reports
+read. With `--model`, discovered reports appear in canonical path order,
+then the explicitly named reports. With a positional model path, siblings
+and explicit reports come first.
+
+### Fabric apps and Data Agents
+
 - **Possibly used by app code** lists objects kept only by ambiguous evidence,
   such as a label matching a measure, together with the dependencies they protect.
   The terminal shows them on stderr (`--summary` gives the count). The desktop
@@ -155,11 +156,8 @@ Sales.SemanticModel · 3 reports
   [apps]
   "apps/sales-dashboard" = "models/Sales.SemanticModel"
   ```
-- Reports passed explicitly with `--report` are taken at face value: they are never
-  binding-checked and produce none of these notices. Under a model-naming PATH the
-  convention siblings count as explicit in the same sense. For Rayfin apps,
-  a configured model ID takes priority over a similar name. A dynamic connector
-  can leave candidate references and a skip notice.
+- For Rayfin apps, a configured model ID takes priority over a similar
+  name. A dynamic connector can leave possible references and a skip notice.
 
 ## Exit codes
 
@@ -167,13 +165,21 @@ Sales.SemanticModel · 3 reports
 |---|---|
 | `0` | No selected findings require action, or a model with no connected reports was skipped with `--allow-no-reports`. |
 | `1` | The scan found unused objects or unused auto date/time tables. With `--broken`, broken bindings and DAX artifacts can also produce this result. |
-| `2` | The scan could not complete, or `--strict` found a parser skip notice. Check stderr for the cause. |
+| `2` | The scan could not complete, or `--strict` found a parser skip notice. Read stderr or, with `--json`, check `skips.notices`. |
 
-Selection affects the verdict. For example, `--broken` alone checks for breakage,
-while `--type measure` checks for unused measures. A default scan can display a
-broken visual as advice without failing for that visual. Ignored or filtered
-findings do not change the exit code. With [`--compare-root`](compare.md),
-only new findings count.
+Try these checks on the same project. A default scan can display a broken
+visual as advice even when it exits 0.
+
+| Options | What can give exit code 1? |
+|---|---|
+| No selection flags | Unused objects and unused auto date/time tables |
+| `--broken` | Broken report references or DAX expressions |
+| `--type measure` | Unused measures |
+| `--broken --type measure,column` | Broken references, unused measures or unused columns |
+
+Ignored and filtered findings don't affect the exit code. With
+[`--compare-root`](compare.md), only new findings count.
+[Diagnose an unexpected result](https://bgarcevic.github.io/ripbi/troubleshooting.html).
 
 ## Paginated reports
 

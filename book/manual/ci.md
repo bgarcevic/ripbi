@@ -6,9 +6,15 @@ target branch. If the branch already had 20 unused measures and the pull
 request adds one, the check flags the new one. You can adopt this check
 before cleaning up the existing 20.
 
-Choose a setup below for GitHub Actions or Azure Pipelines.
-[Comparing against another checkout](scan/compare.md) explains how the
-comparison works.
+Choose [GitHub Actions](#github-actions), [Azure Pipelines](#azure-pipelines)
+or [another CI system](#other-ci-systems). You can also [try the comparison
+locally](scan/compare.md) before changing your pipeline.
+
+**Decide what should fail the build.** By default, the scan flags new unused
+objects on a pull request. Broken references appear as advice. Add
+`--broken` to check only breakage, or `--broken --type measure,column` to
+include unused measures and columns. Add `--strict` to fail on skip notices.
+[Lint checks](lint.md#automation) run separately.
 
 ## GitHub Actions
 
@@ -38,6 +44,16 @@ If your repository contains several projects, add a `path` input to the
 action step. To post the summary as a pull request comment, set
 `comment: true` and grant `pull-requests: write`. Later runs update the same
 comment. See the [action inputs](https://github.com/bgarcevic/ripbi/tree/main/ci/github-action#inputs).
+
+For example, to check a single project for new broken references and fail
+on skip notices, replace the action step with this one.
+
+```yaml
+- uses: bgarcevic/ripbi-action@v1
+  with:
+    path: "Sales.pbip"
+    args: "--broken --strict"
+```
 
 ## Azure Pipelines
 
@@ -104,7 +120,9 @@ Git Bash. Azure Repos uses the job's access token to fetch the target branch.
 For a private repository on another host, set `persistCredentials: true` on
 the checkout step.
 
-## Anything else
+<a id="anything-else"></a>
+
+## Other CI systems
 
 Other CI systems can run the same comparison directly. Starting in your
 checkout, fetch the target branch and give ripbi the path to its separate
@@ -112,15 +130,15 @@ working tree.
 
 ```sh
 git fetch --depth=1 origin main
-git worktree add ../base FETCH_HEAD
-rib scan --compare-root ../base \
+git worktree add --detach ../base FETCH_HEAD
+ripbi scan --compare-root ../base \
   --sarif-file ripbi.sarif --json-file ripbi.json --markdown-file ripbi.md
 ```
 
-Exit code `1` means the comparison found a new issue. Exit code `2`
-means the scan could not complete. Read `summary.findings` in `ripbi.json`
-for the finding count, use `ripbi.md` for the job summary, and import
-`ripbi.sarif` into a tool that accepts SARIF annotations. See
+Use the exit code to decide whether to fail the job. Exit 1 means a new
+finding matched the selected checks. Exit 2 means the check couldn't
+complete. The `summary.findings` count in `ripbi.json` can include advisory
+findings. Use `ripbi.md` for the job summary and `ripbi.sarif` for annotations. See
 [Several outputs from one scan](scan/ci-formats.md#several-outputs-from-one-scan).
 
 ## When the check fails

@@ -22,11 +22,18 @@ SITE='https://bgarcevic\.github\.io/ripbi/'
 for f in \
   "$MANUAL/SUMMARY.md" \
   "$MANUAL/introduction.md" \
+  book/compare.html \
+  "$MANUAL/benchmarks.md" \
+  "$MANUAL/example.md" \
+  "$MANUAL/example/scan.js" \
+  "$MANUAL/example/report.js" \
+  "$MANUAL/example/report.css" \
   "$MANUAL/python-api.md" \
   "$MANUAL/installation.md" \
   "$MANUAL/ci.md" \
   "$MANUAL/cleanup.md" \
   "$MANUAL/unused.md" \
+  "$MANUAL/troubleshooting.md" \
   "$MANUAL/inputs.md" \
   CHANGELOG.md \
   desktop-egui/README.md \
@@ -70,6 +77,9 @@ rm -rf "$SRC"
 mkdir -p "$SRC/scan"
 
 cp "$MANUAL"/*.md "$SRC"/
+# Publish the comparison as a standalone page outside the guide and its search index.
+cp book/compare.html "$SRC"/
+cp -R "$MANUAL/example" "$SRC"/
 # Terminal recordings (scripts/record_demos.py). The canonical docs reach them
 # at ../../../docs/media/; the book serves them from media/.
 cp -R docs/media "$SRC"/media
