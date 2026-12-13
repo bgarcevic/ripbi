@@ -189,6 +189,18 @@ fn scan(
         // They print above the report, so the verdict stays the last line.
         if !args.json {
             write_skip_notices(streams.err, &output.skips)?;
+            if human && !output.possibly_used.is_empty() {
+                writeln!(
+                    streams.err,
+                    "Possibly used by app code ({} retained)",
+                    output.possibly_used.len()
+                )?;
+                if !args.summary {
+                    for id in &output.possibly_used {
+                        writeln!(streams.err, "  {id}")?;
+                    }
+                }
+            }
         }
         if human {
             writeln!(streams.err).map_err(ScanError::from)?;
@@ -533,24 +545,42 @@ pub(crate) fn pairing_announce(
             verbose.is_some(),
         ));
     }
+    fn consumer_label<'a>(paths: impl Iterator<Item = &'a std::path::Path>) -> &'static str {
+        let mut apps = false;
+        let mut agents = false;
+        for path in paths {
+            if ripbi_core::ingest::is_data_agent(path) {
+                agents = true;
+            } else {
+                apps = true;
+            }
+        }
+        match (apps, agents) {
+            (true, true) => "Fabric app(s) / Data Agent(s)",
+            (false, true) => "Data Agent(s)",
+            _ => "Fabric app(s)",
+        }
+    }
     if !bound.apps.is_empty() {
         let names: Vec<String> = bound
             .apps
             .iter()
             .map(|(path, pairing)| {
                 let how = match pairing {
+                    discover::AppPairing::Metadata => "inferred from metadata".to_string(),
                     discover::AppPairing::Mapped => "ripbi.toml [apps]".to_string(),
-                    discover::AppPairing::ServiceId => "fabric.yaml itemId".to_string(),
+                    discover::AppPairing::ServiceId => "manifest itemId".to_string(),
                     discover::AppPairing::Name(alias) => {
-                        format!("fabric.yaml model name '{alias}'")
+                        format!("manifest model name '{alias}'")
                     }
                 };
                 format!("{} ({how})", report_name(path))
             })
             .collect();
         lines.push(notes.info(&format!(
-            "included {} Fabric app(s) from the search folder: {}",
+            "included {} {} from the search folder: {}",
             names.len(),
+            consumer_label(bound.apps.iter().map(|(p, _)| p.as_path())),
             if full {
                 names.join(", ")
             } else {
@@ -571,9 +601,10 @@ pub(crate) fn pairing_announce(
             })
             .collect();
         lines.push(notes.info(&format!(
-            "ignored {} Fabric app(s) whose fabric.yaml names other models: {} — \
+            "ignored {} {} whose manifests name other models: {} — \
              if one reads this model, pair it in ripbi.toml [apps]",
             names.len(),
+            consumer_label(bound.apps_elsewhere.iter().map(|(p, _)| p.as_path())),
             if full {
                 names.join(", ")
             } else {

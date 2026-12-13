@@ -97,7 +97,10 @@ pub fn evaluate_duplicate_measures(
             if report.stub
                 || matches!(
                     report.kind,
-                    ReportKind::Paginated | ReportKind::Workbook | ReportKind::FabricApp
+                    ReportKind::Paginated
+                        | ReportKind::Workbook
+                        | ReportKind::FabricApp
+                        | ReportKind::DataAgent
                 )
             {
                 return Evaluation::new(CoverageStatus::Inapplicable);

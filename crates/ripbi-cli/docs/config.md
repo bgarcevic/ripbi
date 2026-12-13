@@ -62,13 +62,14 @@ model — no thin reports in other workspaces, Analyze in Excel, or XMLA clients
 drops the check-before-removing hint a scan with findings prints under its verdict.
 It changes no finding and no exit code. `none` is the only value.
 
-`[apps]` pairs Fabric app folders found under a search folder with the models they
-read: each key is an app folder, each value a model path or a list of them, both
-resolved against the file's directory. `fabric.yaml` names its models by service ID,
-which a local model folder does not record, so without an entry an app pairs only by
-a `semanticModels` key matching the model's name (see
-[inputs and pairing](scan/overview.md#inputs-and-pairing)). An entry is final: the app
-is included in scans of the listed models and ignored in every other.
+`[apps]` pairs Fabric apps and Data Agents with models during discovery.
+Each key is a consumer folder and each value is a model path or a list of paths.
+Paths are relative to the config file. Without a mapping, ripbi looks for a manifest item ID
+matching the fetched model or a Fabric model key or Rayfin semantic-model connector
+name matching the local model name (see
+[inputs and pairing](scan/overview.md#inputs-and-pairing)). Apps without a
+declared model can also match by query metadata. An explicit mapping restricts
+discovery to the listed models.
 
 `queries_from` is the config form of `--queries-from`, resolved against the file's
 directory; it sits at the top level because `deps` reads it too. `queries_item` picks

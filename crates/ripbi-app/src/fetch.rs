@@ -302,7 +302,11 @@ fn download(
         format: Some("TMDL".to_string()),
     }];
     requests.extend(readable.iter().map(|report| DefinitionRequest {
-        kind: if report.paginated {
+        kind: if report.data_agent {
+            DefinitionKind::DataAgent
+        } else if report.fabric_app {
+            DefinitionKind::FabricApp
+        } else if report.paginated {
             DefinitionKind::PaginatedReport
         } else {
             DefinitionKind::Report
@@ -326,12 +330,53 @@ fn download(
                 "the model must export as TMDL; check the workspace role and that the model is not a Direct Lake or push dataset",
             )
         })?;
-    let reports = readable
-        .iter()
-        .map(|report| report.id.clone())
-        .zip(results)
-        .collect();
+    let mut reports = HashMap::new();
+    for (report, result) in readable.into_iter().zip(results) {
+        let checked = result.and_then(|definition| {
+            if report.via_connector && !matches_connector(&definition, &found.model) {
+                let detail =
+                    "connector candidate did not confirm the requested model and workspace IDs";
+                return Err(ServiceError::Response {
+                    endpoint: "Fabric app definition".into(),
+                    detail: detail.into(),
+                });
+            }
+            Ok(definition)
+        });
+        reports.insert(report.id.clone(), checked);
+    }
     Ok(Downloads { model, reports })
+}
+
+/// Reject name-only candidates before writing any part of the app to disk.
+fn matches_connector(definition: &Definition, model: &ModelRef) -> bool {
+    let mut manifests = definition
+        .parts
+        .iter()
+        .filter(|part| part.path == "rayfin.yml");
+    let Some(part) = manifests.next() else {
+        return false;
+    };
+    if manifests.next().is_some() {
+        return false;
+    }
+    let Ok(bytes) = part.decode() else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let models = ripbi_core::ingest::AppModels::from_rayfin_manifest(text);
+    models.connections.iter().any(|connection| {
+        connection
+            .workspace_id
+            .as_deref()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&model.workspace_id))
+            && connection
+                .item_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&model.id))
+    })
 }
 
 /// Resolves the model from a link, from the workspace/model names, or from

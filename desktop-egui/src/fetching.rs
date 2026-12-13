@@ -452,6 +452,9 @@ mod tests {
 
     fn preview() -> Preview {
         let report = |id: &str| ReportRef {
+            fabric_app: false,
+            via_connector: false,
+            data_agent: false,
             id: id.into(),
             name: "Sales".into(),
             workspace_id: "west".into(),

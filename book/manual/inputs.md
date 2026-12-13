@@ -45,8 +45,11 @@ for the full lookup order.
 - **Paginated reports.** Scan a local `.rdl` on its own to check report
   declarations. To include its model queries, pass it with `--model` and
   `--report`. See [paginated reports](scan/overview.md#paginated-reports).
-- **Fabric apps.** Pass an app folder containing `fabric.yaml` as a report
-  source. ripbi examines the fields named in its JavaScript and TypeScript.
+- **Fabric apps.** Pass a folder containing `fabric.yaml`, `fabric.yml`, or
+  `rayfin/rayfin.yml` as a report source. For Rayfin, ripbi follows DAX from JS/TS or raw imports to the
+  semantic-model connector receiving the query. A frontend reading snapshots
+  can also supply build-time DAX bindings through its Node or Python snapshot builder.
+  Apps with only a Fabric manifest use source literals and relative raw imports.
   Folder discovery also includes apps that it can match to the selected model.
 
 ## When a file has something ripbi does not know

@@ -184,8 +184,9 @@ pub fn load(request: &SearchRequest, observer: &mut dyn Observer) -> Result<Sear
         let ingested = crate::scan::read_report(
             path,
             cwd,
-            resolved.anchor.model().map(|p| (p, &model.value)),
+            resolved.anchor.model().map(|p| (p, &model)),
             extras.contains(path),
+            config.as_ref().map_or(&[], |c| c.apps.as_slice()),
         )
         .map_err(|error| {
             ScanError::new(format!("cannot ingest report {}: {error}", path.display()))

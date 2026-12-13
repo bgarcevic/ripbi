@@ -732,6 +732,7 @@ impl Workbook {
             let is_mdx = usage::sniff_language(command) == QueryLanguage::Mdx;
             if is_dax || is_mdx {
                 queries.push(ReportQuery {
+                    explicit_projection: false,
                     dataset: None,
                     connection: connection.name.clone(),
                     text: command.to_string(),

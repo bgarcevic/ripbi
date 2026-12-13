@@ -1,8 +1,22 @@
-# Best practice catalogs
+# Third-party notices
+
+## Best practice catalogs
 
 The semantic model checks in `src/lint` implement the Microsoft Analysis Services best practice rules. The pinned Microsoft catalog is included at `src/lint/bpa/BPARules.json`. The Power BI report checks implement the executable rules from Fab Inspector's PBIR base catalog. Both catalogs are distributed under the MIT license. [Microsoft catalog](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/BestPracticeRules/BPARules.json) · [Microsoft license](https://github.com/microsoft/Analysis-Services/blob/50e8ce5028dd7046e73974ec69cb79af225e41b0/LICENSE) · [Fab Inspector catalog](https://github.com/NatVanG/fab-inspector/blob/3bd9eee3bc06f6be9f5f1c0fec60bd2c446572db/Rules/Base-rules.json) · [Fab Inspector license](https://github.com/NatVanG/fab-inspector/blob/3bd9eee3bc06f6be9f5f1c0fec60bd2c446572db/LICENSE)
 
-MIT License
+## Static analysis dependencies
+
+The app readers use the following components under the MIT license.
+
+- [tree-sitter](https://github.com/tree-sitter/tree-sitter/blob/da6fe9beb4f7f67beb75914ca8e0d48ae48d6406/LICENSE) — Copyright (c) 2018-2024 Max Brunsfeld
+- tree-sitter-language — Copyright (c) 2018 Max Brunsfeld
+- [tree-sitter-python](https://github.com/tree-sitter/tree-sitter-python/blob/bffb65a8cfe4e46290331dfef0dbf0ef3679de11/LICENSE) — Copyright (c) 2016 Max Brunsfeld
+- [tree-sitter-typescript](https://github.com/tree-sitter/tree-sitter-typescript/blob/f975a621f4e7f532fe322e13c4f79495e0a7b2e7/LICENSE) — Copyright (c) 2017 Max Brunsfeld
+- streaming-iterator — Copyright (c) 2016 Steven Fackler
+
+## MIT License
+
+The following terms apply to the dependencies above and to the catalogs.
 
 Copyright (c) 2016 Microsoft
 

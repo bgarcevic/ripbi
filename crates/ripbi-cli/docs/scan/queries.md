@@ -104,3 +104,27 @@ With Log Analytics instead, `az monitor log-analytics query --workspace <guid>
 (project `ArtifactId` beside `ArtifactName` to match by id)
 writes row objects ripbi reads the same way. Drop `ExecutingUser` from the projection
 to keep user names out of the file entirely, at the cost of the distinct-user count.
+
+## Snapshot builders
+
+A normal model scan can discover a snapshot producer in an enclosing Fabric,
+Rayfin, Node or Python project. For a separate builder project, pass its root with
+`--report`. The app reader parses JavaScript, TypeScript and Python source offline and follows the dataset
+in a Power BI `executeQueries` URL and the DAX in its POST body through local
+helpers. It recognizes Node Fetch POSTs and Python urllib, requests and HTTPX calls. This evidence
+appears as report query bindings in `deps --impact`.
+
+```bash
+ripbi scan --model ./fabric/Sales.SemanticModel
+ripbi scan --model ./models/Sales.SemanticModel --report ./snapshot-project
+```
+
+A query can come from an inline string, a local DAX file, or a query manifest.
+For generated query text, the reader can recover keys from a shipped JSON
+snapshot when it traces the submitted text to the keys of that output mapping.
+Recovery describes the shipped snapshot and depends on that file being current.
+For builders with deployment config and environment overrides, the scan uses
+checked-in configuration defaults. It does not inspect the deployment environment.
+Dynamic datasets, missing query files and unresolved query text can leave
+coverage notices. Workspace monitoring remains a separate source of runtime
+usage evidence.

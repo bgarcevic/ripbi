@@ -113,7 +113,7 @@ mod fabric_app_pairing {
         assert!(stderr.contains("1 report"), "header:\n{stderr}");
         assert!(
             stderr.contains(
-                "ignored 1 Fabric app(s) whose fabric.yaml names other models: billing ('x')"
+                "ignored 1 Fabric app(s) whose manifests name other models: billing ('x')"
             ),
             "the exclusion is announced:\n{stderr}"
         );
@@ -131,8 +131,85 @@ mod fabric_app_pairing {
             "findings:\n{stdout}"
         );
         assert!(
-            stderr.contains("billing (fabric.yaml model name 'x')"),
+            stderr.contains("billing (manifest model name 'x')"),
             "pairing:\n{stderr}"
+        );
+    }
+
+    #[test]
+    fn rayfin_connector_pairs_the_app_alongside_its_packaged_report() {
+        let temp = TempDir::new("rayfin-pair");
+        model_into(&temp.0, "X");
+        let project = temp.0.join("apps/project");
+        fs::create_dir_all(project.join("rayfin")).unwrap();
+        fs::write(
+            project.join("rayfin/rayfin.yml"),
+            "connectors:\n  x:\n    connector: fabric-semanticmodel\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("main.ts"),
+            format!("{APP_QUERY}client.connectors.x.executeQuery({{ query: q }});"),
+        )
+        .unwrap();
+        report_into(
+            &temp.0,
+            "apps/project/fabric/X.Report",
+            Some(&by_path("../../../../X.SemanticModel")),
+        );
+        let args = broken_strict(temp.0.join("X.SemanticModel"), temp.0.join("apps"));
+        let (code, stdout, stderr) = run_scan(&args, &temp.0, "");
+        assert_eq!(code, 1, "{stdout}\n{stderr}");
+        assert!(stderr.contains("2 reports"), "{stderr}");
+        assert!(stderr.contains("manifest model name 'x'"), "{stderr}");
+        assert!(stdout.contains("'Sales'[Region]"), "{stdout}");
+    }
+
+    #[test]
+    fn model_scan_discovers_the_packaged_models_python_snapshot_builder() {
+        let temp = TempDir::new("snapshot-discovery");
+        let project = temp.0.join("dashboard");
+        let nested = project.join("warehouse/models");
+        fs::create_dir_all(&nested).unwrap();
+        let model = model_into(&nested, "Mini");
+        fs::write(
+            project.join("pyproject.toml"),
+            "[project]\nname='dashboard'\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join("config.json"),
+            format!(r#"{{"datasetId":"{PROD_ITEM_ID}","datasetName":"Mini"}}"#),
+        )
+        .unwrap();
+        fs::write(
+            project.join("publish.py"),
+            r#"
+import json, httpx
+from pathlib import Path
+cfg = json.loads(Path("config.json").read_text())
+uri = f"https://api.powerbi.com/v1.0/myorg/datasets/{cfg['datasetId']}/executeQueries"
+rows = httpx.post(uri, json={"queries":[{"query":"EVALUATE ROW(\"x\", [Total])"}]}).json()
+Path("built.json").write_text(json.dumps(rows))
+"#,
+        )
+        .unwrap();
+        let args = ScanArgs {
+            json: true,
+            ..model_args(model, vec![])
+        };
+        let (exit, stdout, stderr) = run_scan(&args, &temp.0, "");
+        assert_ne!(exit, 2, "{stderr}");
+        let scan = json_payload(&stdout);
+        assert_eq!(scan["reports"].as_array().unwrap().len(), 1);
+        assert!(scan["summary"]["roots"].as_u64().unwrap() > 0, "{scan}");
+        assert_eq!(scan["summary"]["queried"], 0);
+        assert!(
+            !scan["unused"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["id"] == "'Sales'[Total]")
         );
     }
 
@@ -237,7 +314,7 @@ mod fabric_app_pairing {
         let (code, stdout, stderr) = run_scan(&args, &temp.0, "");
         assert_eq!(code, 1, "{stdout}\n{stderr}");
         assert!(
-            stderr.contains("billing (fabric.yaml itemId)"),
+            stderr.contains("billing (manifest itemId)"),
             "pairing:\n{stderr}"
         );
 
@@ -364,7 +441,7 @@ mod happy_path {
         assert!(
             stderr.contains(
                 "included 1 Fabric app(s) from the search folder: \
-                 ledger-app (fabric.yaml model name 'x')"
+                 ledger-app (manifest model name 'x')"
             ),
             "the paired app is announced:\n{stderr}"
         );
@@ -1347,4 +1424,152 @@ mod pbip_anchors {
             "the project's report is a root:\n{stdout}"
         );
     }
+}
+
+#[test]
+fn possible_app_usage_is_visible_in_json_and_excluded_from_removal() {
+    let dir = TempDir::new("app-confidence");
+    let app = fabric_app_into(&dir.0, "labels", "", "const label = 'Revenue';");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ripbi-core/tests/fixtures/fabric-app");
+    let mut args = model_args(fixture.join("Ledger.SemanticModel"), vec![app]);
+    args.json = true;
+    let (code, out, err) = run_scan(&args, &dir.0, "");
+    assert_eq!(code, 1, "{err}");
+    let payload = json_payload(&out);
+    let held = payload["possibly_used"].as_array().unwrap();
+    assert!(held.iter().any(|id| id == "'Metrics'[Revenue]"));
+    assert!(held.iter().any(|id| id == "'Ledger'[Value]"));
+    args.json = false;
+    args.emit = Some(ripbi_cli::cli::EmitFormat::TxRm);
+    let (code, out, err) = run_scan(&args, &dir.0, "");
+    assert_eq!(code, 1, "{err}");
+    assert!(out.contains("Quarter"));
+    assert!(
+        !out.contains("Revenue") && !out.contains("[Value]"),
+        "{out}"
+    );
+}
+
+#[test]
+fn metadata_inference_requires_a_unique_fit_for_discovery() {
+    let dir = TempDir::new("metadata-discovery");
+    let first = model_into(&dir.0, "First");
+    let second = model_into(&dir.0, "Second");
+    let app = fabric_app_into(
+        &dir.0,
+        "reports/app",
+        "",
+        r#"const q='EVALUATE ROW("x",[Legacy Total])';"#,
+    );
+    let scan = |model: &Path| {
+        let args = ScanArgs {
+            json: true,
+            ..model_args(model, vec![dir.0.join("reports")])
+        };
+        let (_, out, _) = run_scan(&args, &dir.0, "");
+        json_payload(&out)
+    };
+    for name in ["First", "Second"] {
+        report_into(
+            &dir.0,
+            &format!("reports/{name}.Report"),
+            Some(&by_path(&format!("../../{name}.SemanticModel"))),
+        );
+    }
+    assert!(
+        scan(&first)["skips"]["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["kind"] == "unresolved_app_binding")
+    );
+    let file = second.join("definition/tables/Sales.tmdl");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace("Legacy Total", "Past Total"),
+    )
+    .unwrap();
+    let result = scan(&first);
+    assert!(
+        result["possibly_used"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == "'Sales'[Legacy Total]")),
+        "{result}"
+    );
+    assert!(
+        result["skips"]["notices"].to_string().contains("inferred"),
+        "{result}"
+    );
+    fs::write(app.join("fabric.yaml"), fabric_yaml("Second")).unwrap();
+    assert!(
+        !scan(&first)["possibly_used"]
+            .to_string()
+            .contains("Legacy Total")
+    );
+}
+
+#[test]
+fn mapped_queries_use_all_fields_to_disambiguate_shared_measures() {
+    let dir = TempDir::new("metadata-mapped");
+    let first = model_into(&dir.0, "First");
+    let second = model_into(&dir.0, "Second");
+    let file = first.join("definition/tables/Sales.tmdl");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace("Amount", "Price"),
+    )
+    .unwrap();
+    fabric_app_into(
+        &dir.0,
+        "reports/app",
+        "",
+        r#"const q='EVALUATE SUMMARIZECOLUMNS(Sales[Price],"t",[Legacy Total])';"#,
+    );
+    fs::write(
+        dir.0.join("ripbi.toml"),
+        "[apps]\n\"reports/app\" = [\"First.SemanticModel\",\"Second.SemanticModel\"]\n",
+    )
+    .unwrap();
+    for (model, expected) in [(&first, true), (&second, false)] {
+        let args = ScanArgs {
+            json: true,
+            ..model_args(model, vec![dir.0.join("reports")])
+        };
+        let (_, out, err) = run_scan(&args, &dir.0, "");
+        let payload = json_payload(&out);
+        assert_eq!(
+            payload["possibly_used"]
+                .to_string()
+                .contains("Legacy Total"),
+            expected,
+            "{err} {payload}"
+        );
+    }
+    // A configured destination whose metadata is unavailable must prevent
+    // negative inference even if the remaining models look unambiguous.
+    fs::create_dir(dir.0.join("Missing.SemanticModel")).unwrap();
+    let config = dir.0.join("ripbi.toml");
+    fs::write(
+        config,
+        r#"[apps]
+"reports/app" = ["First.SemanticModel","Second.SemanticModel","Missing.SemanticModel"]
+"#,
+    )
+    .unwrap();
+    let args = ScanArgs {
+        json: true,
+        ..model_args(second, vec![dir.0.join("reports")])
+    };
+    let (_, out, err) = run_scan(&args, &dir.0, "");
+    assert!(
+        json_payload(&out)["possibly_used"]
+            .to_string()
+            .contains("Legacy Total"),
+        "{err} {out}"
+    );
 }

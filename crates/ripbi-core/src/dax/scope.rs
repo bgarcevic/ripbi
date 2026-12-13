@@ -41,7 +41,34 @@ pub(crate) fn analyze<'s>(
         | Kind::CalculationGroupMultipleOrEmptySelectionFormatString => None,
         _ => expression.home_table,
     };
-    let mut tokens = tokenize(expression.text);
+    analyze_text(
+        db,
+        index,
+        expression.text,
+        default_table,
+        Some(expression.kind),
+        report_measures,
+    )
+}
+
+/// A query has no home table, but its iterators still introduce row scopes.
+pub(crate) fn bind_query<'s>(
+    db: &TabularDatabase,
+    index: &ModelIndex,
+    text: &'s str,
+) -> Vec<Binding<'s>> {
+    analyze_text(db, index, text, None, None, None).0
+}
+
+fn analyze_text<'s>(
+    db: &TabularDatabase,
+    index: &ModelIndex,
+    text: &'s str,
+    default_table: Option<&str>,
+    kind: Option<Kind>,
+    report_measures: Option<&HashSet<String>>,
+) -> (Vec<Binding<'s>>, Vec<InvalidColumnArgument>) {
+    let mut tokens = tokenize(text);
     tokens.retain(|t| t.kind != K::Comment);
     let refs = refs::extract(&tokens);
     if report_measures.is_none()
@@ -56,7 +83,10 @@ pub(crate) fn analyze<'s>(
             Vec::new(),
         );
     }
-    let syntax = RowContexts::new(&tokens, expression.kind);
+    let syntax = RowContexts::new(
+        &tokens,
+        matches!(kind, Some(Kind::CalculatedColumn | Kind::RlsFilter)),
+    );
     let bindings: Vec<_> =
         refs.into_iter()
             .map(|raw| {
@@ -102,11 +132,11 @@ pub(crate) fn analyze<'s>(
             .collect();
     let invalid = report_measures.map_or_else(Vec::new, |measures| {
         syntax.invalid_arguments(
-            expression.text,
+            text,
             index,
             &bindings,
             measures,
-            expression.kind == Kind::Function,
+            kind == Some(Kind::Function),
         )
     });
     (bindings, invalid)
@@ -260,7 +290,7 @@ struct RowContexts<'t, 's> {
 }
 
 impl<'t, 's> RowContexts<'t, 's> {
-    fn new(tokens: &'t [Token<'s>], kind: Kind) -> Self {
+    fn new(tokens: &'t [Token<'s>], has_outer_row: bool) -> Self {
         let mut calls = HashMap::new();
         let mut stack = Vec::new();
         for (i, t) in tokens.iter().enumerate() {
@@ -348,12 +378,7 @@ impl<'t, 's> RowContexts<'t, 's> {
             // EARLIER skips row contexts from the inside out. With no
             // enclosing iterator left, normal binding uses the owner's row.
             let source = match earlier_fields.get(&i) {
-                Some(call)
-                    if call.name == "EARLIEST"
-                        && matches!(kind, Kind::CalculatedColumn | Kind::RlsFilter) =>
-                {
-                    None
-                }
+                Some(call) if call.name == "EARLIEST" && has_outer_row => None,
                 Some(call) if call.name == "EARLIEST" => {
                     active.first().filter(|_| active.len() > 1)
                 }

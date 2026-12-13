@@ -74,6 +74,10 @@ pub enum Direction {
 /// The item types with a definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefinitionKind {
+    /// A deployed Fabric app exported through the generic item endpoint.
+    FabricApp,
+    /// Data Agent definition.
+    DataAgent,
     /// A paginated RDL report.
     PaginatedReport,
     /// A report (`/reports/{id}/getDefinition`).
@@ -334,6 +338,17 @@ impl Service {
         )
     }
 
+    /// The deployed code apps in a workspace with a model connector.
+    pub(crate) fn app_backends(&self, workspace_id: &str) -> Result<Vec<Item>> {
+        self.get_all(
+            Audience::Fabric,
+            &format!(
+                "{}/workspaces/{workspace_id}/items?type=AppBackend",
+                self.endpoints.fabric
+            ),
+        )
+    }
+
     /// The relations of one item (beta API; `?beta=true` is required).
     /// Pages, if the API ever pages, are merged.
     ///
@@ -422,6 +437,8 @@ impl Service {
     /// read (Viewer, no access, or an org-app copy).
     pub fn start_definition(&self, request: &DefinitionRequest) -> Result<Started> {
         let segment = match request.kind {
+            DefinitionKind::DataAgent => "dataAgents",
+            DefinitionKind::FabricApp => "items",
             DefinitionKind::PaginatedReport => "paginatedReports",
             DefinitionKind::Report => "reports",
             DefinitionKind::SemanticModel => "semanticModels",

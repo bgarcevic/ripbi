@@ -186,6 +186,10 @@ impl fmt::Display for BindingEdge {
 }
 
 impl Provenance {
+    pub(super) fn is_possible(&self) -> bool {
+        matches!(self, Self::Binding(edge) if matches!(edge.kind, BindingSite::Code {possible:true,..}))
+    }
+
     /// True when the strong reachability pass may traverse this edge — every
     /// edge except relationship endpoints (which keep a key column alive
     /// without keeping its table alive) and inactive-relationship references
@@ -288,6 +292,7 @@ impl StructuralEdge {
         match self {
             StructuralEdge::TableMember => "table_member",
             StructuralEdge::TablePartition => "table_partition",
+            StructuralEdge::PartitionExpressionSource => "partition_expression_source",
             StructuralEdge::Relationship => "relationship",
             StructuralEdge::InactiveRelationship => "inactive_relationship",
             StructuralEdge::RelationshipEndpoint => "relationship_endpoint",
@@ -366,6 +371,12 @@ pub enum BindingSite {
     AltText,
     /// A string literal in a Fabric app's source that names the object.
     Code {
+        /// The model matched the query by metadata alone.
+        inferred: bool,
+        /// This site only supplies a candidate, such as a matching UI label.
+        possible: bool,
+        /// Semantic-model connector that executes the query, when traced.
+        connector: Option<String>,
         /// The source file, relative to the app folder.
         file: String,
         /// 1-based line of the literal.
@@ -398,7 +409,25 @@ fn write_site(f: &mut fmt::Formatter<'_>, site: &BindingSite) -> fmt::Result {
         BindingSite::ConditionalFormatting => f.write_str("conditional formatting"),
         BindingSite::PageRefreshChangeDetection => f.write_str("page-refresh change detection"),
         BindingSite::AltText => f.write_str("alt text"),
-        BindingSite::Code { file, line } => write!(f, "code at {file}:{line}"),
+        BindingSite::Code {
+            file,
+            line,
+            connector,
+            inferred,
+            possible,
+        } => {
+            if *possible {
+                write!(f, "possible ")?;
+            }
+            write!(f, "code at {file}:{line}")?;
+            if *inferred {
+                write!(f, " (model inferred from metadata)")?;
+            }
+            if let Some(alias) = connector {
+                write!(f, " via connector {}", Quoted(alias))?;
+            }
+            Ok(())
+        }
         BindingSite::Paginated { owner, property } => write!(f, "{property} of {owner}"),
         BindingSite::Query { connection } => {
             write!(f, "query of connection {}", Quoted(connection.as_str()))
@@ -423,6 +452,8 @@ pub enum StructuralEdge {
     TableMember,
     /// The table loads its rows through this partition.
     TablePartition,
+    /// An entity partition reads its rows through this shared expression.
+    PartitionExpressionSource,
     /// The relationship hangs off this table; either endpoint keeps it alive.
     Relationship,
     /// An inactive relationship hangs off this table, but the reference is
@@ -471,6 +502,7 @@ impl fmt::Display for StructuralEdge {
         f.write_str(match self {
             StructuralEdge::TableMember => "table member",
             StructuralEdge::TablePartition => "table partition",
+            StructuralEdge::PartitionExpressionSource => "partition expression source",
             StructuralEdge::Relationship => "relationship",
             StructuralEdge::InactiveRelationship => "inactive relationship",
             StructuralEdge::RelationshipEndpoint => "relationship endpoint",
@@ -731,6 +763,7 @@ mod tests {
             let structural = [
                 StructuralEdge::TableMember,
                 StructuralEdge::TablePartition,
+                StructuralEdge::PartitionExpressionSource,
                 StructuralEdge::Relationship,
                 StructuralEdge::InactiveRelationship,
                 StructuralEdge::RelationshipEndpoint,

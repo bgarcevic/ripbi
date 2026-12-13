@@ -56,11 +56,18 @@ pub(super) struct Reachability {
 impl Reachability {
     /// Runs both passes over the finished graph.
     pub(super) fn compute(graph: &DependencyGraph) -> Self {
+        Self::from_roots(graph, true)
+    }
+
+    pub(super) fn from_roots(graph: &DependencyGraph, include_possible: bool) -> Self {
+        let eligible = |edge: &Provenance| include_possible || !edge.is_possible();
         // Pass 1 reaches everything except relationship-endpoint targets; pass 2
         // extends that set without letting containment fire again, so weakly
         // alive key columns never drag their tables along — and inactive
         // relationships never confer liveness at all.
-        let mut strong = graph.reach(graph.seed_indices(), Provenance::is_strong_pass_edge);
+        let mut strong = graph.reach(graph.seed_indices(include_possible), |edge| {
+            eligible(edge) && edge.is_strong_pass_edge()
+        });
         // A dead table between two live ones carries the filter from one to
         // the other: it is live, and so is everything it keeps — which may
         // bridge further tables, so repeat until nothing changes.
@@ -69,13 +76,14 @@ impl Reachability {
             if bridges.is_empty() {
                 break;
             }
-            strong = graph.reach(
-                strong.into_iter().chain(bridges),
-                Provenance::is_strong_pass_edge,
-            );
+            strong = graph.reach(strong.into_iter().chain(bridges), |edge| {
+                eligible(edge) && edge.is_strong_pass_edge()
+            });
         }
         let weak_seeds = strong.iter().copied().chain(graph.weak_seed_indices());
-        let live = graph.reach(weak_seeds, Provenance::is_weak_pass_edge);
+        let live = graph.reach(weak_seeds, |edge| {
+            eligible(edge) && edge.is_weak_pass_edge()
+        });
         Self {
             live: live
                 .into_iter()
