@@ -1,0 +1,51 @@
+#sample-scan {
+    --line: color-mix(in srgb, var(--fg) 20%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: clamp(12px, 3vw, 24px);
+    font-size: 1.5rem;
+    line-height: 1.5;
+}
+#sample-scan .scan-heading, #sample-scan .scan-counts, #sample-scan .scan-filters {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+#sample-scan .scan-heading strong { font-size: 1.9rem; }
+#sample-scan .scan-meter {
+    margin: 14px 0 6px;
+    background: #e6ac50;
+    border-radius: 5px;
+    overflow: hidden;
+}
+#sample-scan .scan-meter div { background: #2ea043; height: 10px; }
+#sample-scan .query-toggle {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 20px 0 6px;
+    font-weight: bold;
+    cursor: pointer;
+}
+#sample-scan input[type=checkbox] { accent-color: #227935; width: 18px; height: 18px; margin: 0; }
+#sample-scan #query-text { display: block; padding: 8px; overflow-wrap: anywhere; }
+#sample-scan #query-effect { margin: 8px 0 20px; }
+#sample-scan .scan-filters > * {
+    font: inherit;
+    padding: 8px;
+    border-radius: 6px;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--line);
+}
+#sample-scan input[type=search] { flex: 1 1 210px; min-width: 0; }
+#sample-scan select, #sample-scan button { cursor: pointer; }
+#sample-scan #matches { margin: 14px 0 6px; font-size: 1.4rem; }
+#sample-scan #scan-results { max-height: 32rem; overflow: auto; overflow-wrap: anywhere; }
+#sample-scan details { border-top: 1px solid var(--line); padding-bottom: 10px; }
+#sample-scan summary { padding: 10px 0 0; cursor: pointer; font-weight: 600; }
+#sample-scan summary span { font-size: 1.3rem; font-weight: normal; margin-left: 10px; }
+#sample-scan details[open] summary { padding-bottom: 6px; }
+#sample-scan summary:hover, #sample-scan details[open] summary { color: var(--links); }

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ripbi and Measure Killer | Power BI analysis workflows</title>
+  <meta name="description" content="Compare ripbi and Measure Killer for local Power BI analysis, shared models, pull requests and cleanup.">
+  <link rel="icon" href="media/ripbi-mark.svg">
+  <style>
+    body { font: 1rem/1.6 system-ui, sans-serif; color: #202b26; margin: auto; max-width: 58rem; padding: 0 5vw; }
+    a { color: #126039; text-underline-offset: .18em; }
+    nav, nav a:first-child { display: flex; align-items: center; gap: .6rem; }
+    nav { justify-content: space-between; padding: 1.4rem 0; border-bottom: 1px solid #d3ded7; }
+    nav a:first-child { font-size: 1.3rem; font-weight: 700; text-decoration: none; }
+    h1, h2 { line-height: 1.2; letter-spacing: -.025em; }
+    h1 { font-size: clamp(2rem, 5vw, 3rem); margin: 1em 0 .4em; }
+    h2 { font-size: 1.25rem; margin: 0; }
+    main > p { max-width: 70ch; }
+    main > p:first-of-type { font-size: 1.18rem; margin-bottom: 2rem; }
+    section, footer { padding: 1.5rem 0; border-top: 1px solid #d3ded7; }
+    section div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem 2rem; margin-top: .9rem; }
+    section p { margin: 0; }
+    section strong { display: block; margin-bottom: .2rem; }
+    aside { padding: 1.4rem; margin-bottom: 2rem; background: #eff7f0; border-radius: .6rem; }
+    aside p { margin-bottom: 0; }
+    footer { color: #495a50; font-size: .9rem; margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <nav aria-label="ripbi">
+    <a href="index.html"><img src="media/ripbi-mark.svg" width="32" height="32" alt="">ripbi</a>
+    <a href="index.html">User guide</a>
+  </nav>
+  <main>
+    <h1>ripbi and Measure Killer</h1>
+    <p>Both tools find unused measures and columns in Power BI. Which one fits
+      your team depends on where you work and how you review changes.</p>
+    <p>For pull requests, ripbi can check a change against the base branch,
+      flag new findings and publish the locations in code review. The CLI,
+      desktop app and Python package are free and open source.</p>
+    <p>For guided cleanup in Power BI Desktop, Measure Killer Free can export
+      a cleaned model. If you need tenant inventory, permissions analysis or
+      lineage through downstream models, consider Measure Killer Enterprise.</p>
+    <section>
+      <h2>Review a local PBIX or PBIP</h2>
+      <div>
+        <p><strong>ripbi</strong><a href="installation.html">Scan locally</a> on Windows, macOS or Linux, without starting Power BI Desktop.</p>
+        <p><strong>Measure Killer</strong>Free includes local analysis, dependency trees and DAX and Power Query search.</p>
+      </div>
+    </section>
+    <section>
+      <h2>Check a shared model</h2>
+      <div>
+        <p><strong>ripbi</strong><a href="fetch.html">Fetch definitions</a> for a selected model and directly connected reports across workspaces. Review missing reports before cleanup.</p>
+        <p><strong>Measure Killer</strong><a href="https://measurekiller.com/docs/getting-started/first-scan-online">Enterprise online scans</a> include downstream models and reports built on them.</p>
+      </div>
+    </section>
+    <section>
+      <h2>Account for Excel and paginated reports</h2>
+      <div>
+        <p><strong>ripbi</strong>Supply <a href="inputs.html">workbooks and RDL files</a> or <a href="scan/queries.html">logged queries</a>. You choose which evidence to include.</p>
+        <p><strong>Measure Killer</strong>Enterprise supports both. Admin mode can also identify Excel activity.</p>
+      </div>
+    </section>
+    <section>
+      <h2>Enforce team standards</h2>
+      <div>
+        <p><strong>ripbi</strong><a href="lint.html">Lint</a> with built-in checks, YAML or JSON rules and supported Tabular Editor BPA rules. Inspect rule coverage for skipped expressions.</p>
+        <p><strong>Measure Killer</strong>Free includes best-practice checks. The edition matrix lists custom rules on request with Automation.</p>
+      </div>
+    </section>
+    <section>
+      <h2>Review changes in CI</h2>
+      <div>
+        <p><strong>ripbi</strong><a href="scan/compare.html">Compare two checkouts</a> and publish Markdown, SARIF or Azure annotations. <a href="scan/json.html">JSON</a> exposes the evidence to scripts and agents.</p>
+        <p><strong>Measure Killer</strong>Enterprise includes JSON export. <a href="https://measurekiller.com/docs/how-tos/mk-automation">Automation</a> adds scheduled scans and pipeline triggers.</p>
+      </div>
+    </section>
+    <section>
+      <h2>Remove unused objects</h2>
+      <div>
+        <p><strong>ripbi</strong>Review findings, export a <a href="scan/tx-rm.html">removal list for tomix</a>, preview the changes and rescan after applying them.</p>
+        <p><strong>Measure Killer</strong><a href="https://measurekiller.com/docs/how-tos/find-unused-measures-and-columns">Free local cleanup</a> includes clean TMDL export and DAX backup. Enterprise adds online removal.</p>
+      </div>
+    </section>
+    <aside>
+      <h2>What a scan can miss</h2>
+      <p>A field can look unused when only a downstream model or an unexamined
+        workbook uses it. ripbi can record a downstream model during discovery
+        without analyzing its reports. Review the <a href="fetch.html">fetch manifest</a>
+        and <a href="scan/boundaries.html">coverage limits</a> before cleanup.
+        A static check cannot guarantee that a visual renders or a measure
+        returns the intended value.</p>
+    </aside>
+    <h2>Try it on one measure</h2>
+    <p><a href="example.html">Explore the AdventureWorks scan</a> and include a logged query.
+      Watch <strong>Average Sales per Order</strong> leave the unused list.
+      Then <a href="benchmarks.html">run the benchmarks</a> or
+      <a href="ci.html">set up a pull request check</a>.</p>
+  </main>
+  <footer>
+    Based on ripbi's main branch and Measure Killer's
+    <a href="https://measurekiller.com/compare">published editions</a>,
+    reviewed 13 December 2026. We compared documentation and did not run
+    a head-to-head performance or accuracy test.
+  </footer>
+</body>
+</html>

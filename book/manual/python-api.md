@@ -1,21 +1,37 @@
 # Python API
 
 Install with `pip install ripbi`, or `%pip install ripbi` in a notebook.
-The wheel installs both the `ripbi` Python module and the `ripbi` executable.
-The simplest call takes a PBIX or PBIP path and returns a pandas DataFrame of findings.
+The [wheel](installation.md#python-and-fabric-notebooks) includes both the
+Python module and the CLI.
+
+## Inspect your first scan
+
+Run this from a clone of the ripbi repository or substitute your own project
+path. Check the reports and skip notices before using the findings.
 
 ```python
 import ripbi
 
-findings = ripbi.scan("Sales.pbip").findings_df()
+result = ripbi.scan("samples/AdventureWorks Sales.pbip")
+print(result.data["reports"])
+print(result.data["skips"]["notices"])
+
+findings = result.findings_df()
+print(findings["category"].value_counts())
 ```
+
+The sample has one report, no skip notices and 56 unused objects.
+`scan()` returns a result even when the CLI would exit 1. Use
+`findings_df()` to get a pandas DataFrame, or read the [scan JSON](scan/json.md)
+directly from `result.data`. If ripbi can't complete the request, it raises
+[`ripbi.RipbiError`](#results-and-errors).
 
 ## Model and report paths
 
-A PBIX contains its report. A PBIP identifies its report and the model it
-uses. When the model and reports live separately, pass the model folder as
-the first argument and select the reports with the keyword-only `reports=`.
-Paths can be strings or `pathlib.Path` objects.
+A PBIX with an embedded model supplies both the model and the report.
+For a thin report, pass the model folder first and name the report with
+`reports=`. Paths can be strings or `pathlib.Path` objects. For example,
+here's how to read a model and a report from a Fabric lakehouse.
 
 ```python
 from pathlib import Path

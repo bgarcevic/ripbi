@@ -5,22 +5,22 @@
 # Getting started
 
 - [Install ripbi and run your first scan](installation.md)
+- [Explore a sample scan](example.md)
 - [Use the desktop app](desktop.md)
-- [Check pull requests in CI](ci.md)
+- [Choose your input files](inputs.md)
+- [Troubleshoot a scan](troubleshooting.md)
 
 # Guides
 
-- [Cleaning up a model](cleanup.md)
+- [What counts as unused](unused.md)
+- [Review a model for cleanup](cleanup.md)
+- [Check pull requests in CI](ci.md)
 - [Check only new findings](scan/compare.md)
 - [Keeping objects on purpose](scan/keep.md)
 - [Include Excel and other consumers with query logs](scan/queries.md)
 - [Measuring what unused objects cost](scan/storage.md)
 - [Removing findings with tomix](scan/tx-rm.md)
-
-# Concepts
-
-- [What counts as unused](unused.md)
-- [Supported inputs](inputs.md)
+- [Reproduce the scan benchmarks](benchmarks.md)
 
 # Reference
 

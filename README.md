@@ -3,15 +3,21 @@
 [![CI](https://github.com/bgarcevic/ripbi/actions/workflows/ci.yml/badge.svg)](https://github.com/bgarcevic/ripbi/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/ripbi.svg)](https://crates.io/crates/ripbi)
 
-ripbi helps you decide what you can clean up in a Power BI semantic model.
-It reads the model and its reports, then shows which measures, columns, and
-other objects the supplied reports use. You can also find broken visual
-references and trace what would be affected by changing a measure.
+**Find unused Power BI objects, catch broken references and review changes before deployment.**
 
-Run it in a terminal, add it to a pull request, or explore the same results
-in the desktop app. Local analysis works on Windows, macOS, and Linux and reads
-model metadata and report definitions without opening Power BI Desktop.
-[Desktop walkthrough](desktop-egui/README.md) · [User guide](https://bgarcevic.github.io/ripbi/)
+ripbi is a free, open-source Power BI analyzer. Check a shared semantic model
+against its reports, trace a measure to the visuals that use it, and enforce
+your team's rules in pull requests. Local scans run on Windows, macOS and Linux
+without opening Power BI Desktop.
+
+[Explore a sample scan](https://bgarcevic.github.io/ripbi/example.html) · [Desktop walkthrough](desktop-egui/README.md) · [Benchmarks](https://bgarcevic.github.io/ripbi/benchmarks.html) · [User guide](https://bgarcevic.github.io/ripbi/)
+
+| What do you want to check? | Start here |
+|---|---|
+| Can I remove a field? | [Open the desktop app](desktop-egui/README.md) or [run a local scan](#quickstart). Check which reports the scan covered first. |
+| Which other reports and clients use this model? | [Fetch connected reports across workspaces](https://bgarcevic.github.io/ripbi/fetch.html) and [include logged queries](https://bgarcevic.github.io/ripbi/scan/queries.html) from Excel or other clients. |
+| What changed in this pull request? | [Gate new findings](#gate-pull-requests-on-new-findings) in GitHub Actions or Azure Pipelines and [run team lint rules](#check-model-and-report-best-practices). |
+| How can a script or AI agent inspect the findings? | Use [scan JSON](https://bgarcevic.github.io/ripbi/scan/json.html) for references and coverage or the [Python API](https://bgarcevic.github.io/ripbi/python-api.html) in a Fabric notebook. |
 
 ## Install
 
@@ -37,7 +43,9 @@ For the desktop app on Apple silicon or Windows x64, use the
 
 ## Quickstart
 
-Try a scan on the AdventureWorks sample from this repository.
+Already have a Power BI project? Run `ripbi scan "Sales.pbip"` with your
+project's filename. To follow the examples below, use the AdventureWorks
+sample from this repository.
 
 ```sh
 git clone https://github.com/bgarcevic/ripbi.git
@@ -45,8 +53,8 @@ cd ripbi
 ripbi scan "samples/AdventureWorks Sales.pbip"
 ```
 
-Look at the report count first. This sample checks one report. Here are two
-findings from its output.
+**Expect exit code 1.** The scan finished and found 56 objects to review.
+It checked one report. Here are two examples.
 
 ```text
 Measures (11)
@@ -60,8 +68,9 @@ Columns (28)
 
 The scan found no reference to **Average Sales per Order**. **City** does
 have a reference, but it comes from a hierarchy the report never uses.
-Both are candidates for review. Before removing either, include any other
-reports or client queries that might use the same model.
+Before removing either, include any other reports or client queries that
+might use the same model. If the count looks wrong, [check which reports
+were included](https://bgarcevic.github.io/ripbi/troubleshooting.html).
 
 ![AdventureWorks scan summary showing 56 unused objects, grouped by object type and table](docs/media/scan.svg)
 
@@ -93,21 +102,35 @@ broken filters, or pair it with a model to trace DAX and MDX queries.
 
 ## Check model and report best practices
 
-Run `ripbi lint "samples/Revenue Opportunities.pbip"` or choose **Lint project** in the desktop app. **Essential** is the default. Its 22 checks include duplicate measures, mismatched relationship data types and visible drillthrough pages such as **Detail** in this sample. Choose **Minimal** for three checks, or **Full** for the complete Microsoft BPA and Fab Inspector catalogs plus ripbi’s checks for unused DAX variables, model-internal orphans and report page budgets. Add team rules in YAML or JSON, keep project exceptions in `ripbi.toml`, and export findings as JSON or SARIF. [Profiles and rule selection](https://bgarcevic.github.io/ripbi/lint.html)
+Try a small set of checks on the Revenue Opportunities sample.
+
+```sh
+ripbi lint "samples/Revenue Opportunities.pbip" --profile minimal
+```
+
+Look for the warning about **Detail**. It's a drillthrough page that also
+appears in report navigation. Add `--verbose` to find its definition.
+
+Omit `--profile minimal` to run the default **Essential** checks, including
+duplicate measures and mismatched relationship data types. The desktop app
+uses the same rules under **Lint project**. [Choose a profile, add team rules
+or save exceptions](https://bgarcevic.github.io/ripbi/lint.html).
 
 ## Gate pull requests on new findings
 
-Use `--compare-root` to check what changed since a base commit. This lets a
-team start reviewing new findings on a model that already has unused objects.
+Suppose you remove a chart that was the last place a measure appeared.
+A comparison flags the newly unused measure even if the model already has
+hundreds of older findings. From the repository root, compare the sample
+against your local copy of `origin/main`.
 
 ```sh
-git worktree add ../base origin/main
-ripbi scan --compare-root ../base
+git worktree add --detach ../base origin/main
+ripbi scan "samples/AdventureWorks Sales.pbip" --compare-root ../base
 ```
 
-ripbi runs the same scan in both checkouts. Removing a visual can introduce
-a finding if that visual was the last place using a measure. The comparison
-also lists findings the branch fixed.
+If the sample is unchanged, the check passes and lists the existing count.
+Use a relative project path so ripbi reads each checkout's own files.
+[How comparisons work](https://bgarcevic.github.io/ripbi/scan/compare.html)
 
 ![A comparison flags the new Sales Target measure and identifies 56 findings that already existed on the base branch](docs/media/compare-root.svg)
 
@@ -125,8 +148,9 @@ For `ripbi scan`, the status tells a script how the scan went.
 | `1` | The scan finished and found something that fails those checks. The AdventureWorks quickstart returns this code. |
 | `2` | ripbi could not complete the requested check. Read the error or, with `--strict`, the parser notices. |
 
-Use `--broken` to check broken references, `--compare-root` to check new
-findings, or `-q` for the exit code alone. [Scan reference](https://bgarcevic.github.io/ripbi/scan/overview.html#exit-codes)
+By default, broken references appear as advice. Use `--broken` to check
+only breakage or `--broken --type measure` to also fail on unused measures.
+Use `-q` for the exit code alone. [Scan reference](https://bgarcevic.github.io/ripbi/scan/overview.html#exit-codes)
 
 ## Seeing what ripbi sees
 
@@ -222,10 +246,7 @@ Azure DevOps annotations. [Scan reference](https://bgarcevic.github.io/ripbi/sca
 ## Why I built ripbi
 
 I liked Measure Killer and wanted a free tool I could run from a terminal,
-in CI, or from an agent. In my test with a shared model and 14 connected
-reports, the scan took a couple of seconds, compared with almost four minutes
-in Measure Killer. Guided automated cleanup and tenant-wide scanning are goals
-for the project.
+in CI, or from an agent.
 
 ## Contributing
 

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Explore an interactive AdventureWorks scan in the user guide, see how
+  logged queries affect findings, and reproduce local scan benchmarks.
+  The guide also includes troubleshooting steps for unexpected results.
 - `ripbi fetch` discovers deployed Fabric apps and Data Agents. Scans trace
   app queries, snapshot builders and selected agent tables to their semantic
   models. The CLI, JSON and desktop show objects with only possible usage

@@ -24,7 +24,12 @@ can install the CLI with `cargo install ripbi`.
 
 ## Quickstart
 
-Try the AdventureWorks project, which includes both a model and a report.
+If you already have a project, open a terminal in its folder and run
+`ripbi scan "Sales.pbip" --summary` with your own filename. You can also
+scan a PBIX with an embedded model. [See other input options](inputs.md).
+
+To follow the walkthrough, clone the sample repository with Git. The
+AdventureWorks project includes one model and one report.
 
 ```sh
 git clone https://github.com/bgarcevic/ripbi.git
@@ -32,8 +37,9 @@ cd ripbi
 ripbi scan "samples/AdventureWorks Sales.pbip"
 ```
 
-Start with the model name and report count. Here, ripbi checked one report.
-The excerpt shows two of its findings.
+**Exit code 1 is expected.** The scan finished and found objects to review.
+Check the model name and report count at the top. Here are two findings
+from the sample.
 
 ```text
 AdventureWorks Sales.SemanticModel · 1 report
@@ -56,14 +62,10 @@ a hierarchy the report never uses. The 51 *roots* are starting points for
 the scan, including fields used by visuals. See [what counts as unused](unused.md)
 for the rules behind a finding.
 
-To scan your own project, replace the sample path with your `.pbip` or
-project folder. You can also name a `.SemanticModel` or `.Report` folder, or
-run `ripbi scan` in the project directory. For a count by object type, add
-`--summary`.
+## What does the exit code mean?
 
-**Exit code 1 is expected for this sample.** It means the scan ran successfully
-and found something to review. If you are scripting a scan, use `-q` for the
-exit code alone.
+Scripts can use `ripbi scan -q` to get just the exit code. Leave off `-q`
+while troubleshooting so you can read the diagnostic messages.
 
 | Code | How to read it |
 |---|---|
@@ -71,7 +73,8 @@ exit code alone.
 | `1` | The scan found unused objects, unused auto date/time tables, or broken references when checking with `--broken`. |
 | `2` | The scan could not complete, or `--strict` caught a parser notice. Read the message for details. |
 
-Next, [review a finding](cleanup.md) or [set up a pull request check](ci.md).
+Next, [review a finding](cleanup.md), [troubleshoot a scan](troubleshooting.md)
+or [set up a pull request check](ci.md).
 The [scan reference](scan/overview.md) covers every flag and output format.
 
 ## More installation options

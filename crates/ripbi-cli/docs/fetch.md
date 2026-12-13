@@ -1,11 +1,11 @@
-# `ripbi fetch`: download a model and every report built on it
+# `ripbi fetch`: download a shared model and its connected reports
 
 If a semantic model lives in a shared workspace, opening one local report can
 miss other reports that use the same fields. `ripbi fetch` finds reports tied
 to the model across workspaces and tells you which ones you can download.
 
-To preview coverage, sign in with Azure CLI and paste a model or report link
-from the Power BI service:
+If you use Azure CLI, sign in and preview the download first. Replace the
+example URL with a model or report link from the Power BI service.
 
 ```sh
 az login
@@ -16,6 +16,11 @@ Read the list of downloadable and inaccessible reports. To download the
 definitions and scan them together, rerun with `--scan` in place of
 `--dry-run`. To inspect them first, omit both flags. ripbi prints the folder
 it wrote, where you can run `ripbi scan` later.
+
+**Check what the download left out.** A downstream model can have its own
+reports. Those reports aren't included in this scan. Review the other
+downstream items in the forecast and the saved `.ripbi/source.json` before
+using the results for cleanup.
 
 <!-- Maintainers: src/fetch.rs, src/fetch/ and crates/ripbi-service implement this contract. -->
 
@@ -59,9 +64,9 @@ Fabric and Power BI API hosts. The first stderr line names the source and the te
 
 ## The forecast
 
-Before downloading, `fetch` lists every report bound to the model and predicts which
-ones you can read, from your workspace roles. Exporting a definition needs
-**Admin, Member, or Contributor**; a Viewer sees the report but cannot export it.
+The forecast lists the reports ripbi discovered. Your workspace role helps
+predict which definitions you can export. Look for **Admin**, **Member** or
+**Contributor** access. A Viewer can see a report but can't export it.
 
 ```
 Sales · Data · 34 downstream reports (+34 app copies skipped)
@@ -71,8 +76,8 @@ Sales · Data · 34 downstream reports (+34 app copies skipped)
 Scan will be incomplete: 17 reports can't be read.
 ```
 
-- Reports in workspaces you cannot open are still listed — the relations API does not
-  hide them — so the forecast names exactly what a scan would miss.
+- The forecast can include reports in workspaces you cannot open. Check the
+  **not readable** count to see where you may need help from a workspace owner.
 - **Fabric code apps** listed as direct `AppBackend` consumers use the
   [item definition endpoint](https://learn.microsoft.com/en-us/rest/api/fabric/core/items/get-item-definition).
   The fetch stores their definitions under `reports/<workspace>/<name>.FabricApp`

@@ -1,8 +1,8 @@
 # Cleaning up a model
 
-Start with one finding and check what uses it before editing the model.
-The commands below use the AdventureWorks sample and run from the root of
-the ripbi repository.
+Can you remove **Average Sales per Order**? Work through that question
+using the AdventureWorks sample. Run each command from the ripbi repository
+root. The scans return exit code 1 because they find unused objects.
 
 ## 1. Get the overview
 
@@ -33,10 +33,11 @@ points you to related findings to review together. See
 ripbi deps "'Sales'[Average Sales per Order]" --model "samples/AdventureWorks Sales.SemanticModel" --impact
 ```
 
-For this measure, **Impact** says `nothing`. The sample contains no known
-consumer that depends on it. On your own project, check for thin reports in
-other workspaces, Excel workbooks, and XMLA clients. Include their report
-files or add a [workspace-monitoring query log](scan/queries.md) with
+For this measure, **Impact** says `nothing`. Try the [interactive
+example](example.md) to see how one logged query changes the answer.
+
+On your own project, check for thin reports in other workspaces, Excel
+workbooks and XMLA clients. Include their report files or add a [workspace-monitoring query log](scan/queries.md) with
 `--queries-from` to count objects those clients actually queried.
 
 ## 4. Keep what is unused on purpose
@@ -47,24 +48,36 @@ and its dependencies. See [Keeping objects on purpose](scan/keep.md). To hide
 findings that match a naming pattern, use `[scan].ignore` in
 [`ripbi.toml`](config.md).
 
-## 5. Remove the rest
+## 5. Preview the changes
 
-Remove the objects you reviewed in Power BI Desktop, Tabular Editor, or the
-TMDL files. If you use [tomix](https://github.com/bgarcevic/tomix-cli), you
-can preview a batch before saving it. These commands write a list of measure
-findings from the sample and preview the changes.
+You can edit your own model in Power BI Desktop, Tabular Editor or TMDL.
+For a batch preview, use [tomix](https://github.com/bgarcevic/tomix).
+Run `tx rm --help` and check for `--from` first. The example below works
+with [tomix 0.15.1](https://github.com/bgarcevic/tomix/releases/tag/v0.15.1).
+
+Export the sample's unused measures.
 
 ```sh
-ripbi scan "samples/AdventureWorks Sales.pbip" --type measure --emit tx-rm > removals.jsonl
+ripbi scan "samples/AdventureWorks Sales.pbip" --strict --type measure --emit tx-rm > removals.jsonl
+```
+
+Check the exit code **before using the file**. Expect 1 and eleven
+measures for this sample. With `--strict`, a skip notice makes ripbi exit
+2 and leaves the file empty. [Resolve the coverage problem](troubleshooting.md)
+and rerun the scan before continuing.
+
+Review the names in `removals.jsonl`, then preview the changes.
+
+```sh
 tx rm --from removals.jsonl "samples/AdventureWorks Sales.SemanticModel"
 ```
 
-For your own model, review the list and the preview, then add `--save` to
-the same `tx rm` command to apply it. [Removing with tomix](scan/tx-rm.md)
-explains how dependencies affect a batch. Run the scan again after saving.
-For example, removing a relationship may leave its key column unused.
+You should see `Would remove 11 object(s)`. The sample stays unchanged. For your own project,
+[review the dependent changes](scan/tx-rm.md) before saving anything.
 
-## 6. Keep it clean
+## 6. Check the result
 
-A [CI check](ci.md) can compare each pull request with its target branch
-and flag new findings while you work through existing ones.
+Run the original scan again after editing your model. Removing a relationship,
+for example, can leave its key column unused. Run a second check with
+`--broken` to look for references to missing objects. A [CI check](ci.md)
+can flag new findings on future pull requests.
