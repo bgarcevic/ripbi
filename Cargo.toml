@@ -20,7 +20,7 @@ tempfile = "3"
 petgraph = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 regex = "1"
 thiserror = "2"
 toml = "1.1"
@@ -34,7 +34,7 @@ sha2 = "0.11"
 semver = "1"
 tar = "0.4"
 flate2 = "1"
-jsonschema = { version = "0.64", default-features = false }
+jsonschema = { version = "0.65", default-features = false }
 base64 = "0.23"
 # `fetch` pickers: type to filter, arrows to move. No editor/password prompts.
 dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select"] }
