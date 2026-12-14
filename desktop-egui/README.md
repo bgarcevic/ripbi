@@ -290,6 +290,7 @@ dependencies out of the CLI build.
 
 | To work on… | Start here |
 | --- | --- |
+| Typography and colors | `src/theme.rs` sets both themes. The app embeds [IBM Plex](https://github.com/IBM/plex) Sans and Mono from `assets/fonts/` under the [SIL Open Font License](assets/fonts/LICENSE-IBM-Plex.txt). |
 | Scanning and export | `src/analysis.rs` runs the same scan pipeline as the CLI on a worker thread. **Scan coverage** shows its notes. The JSON export contains `{ result, diagnostics }`, with the CLI's schema v1 scan output under `result`. |
 | Tenant downloads | `src/fetching.rs` runs the fetch worker and passes questions about report coverage or model selection back to the UI. |
 | Lineage and inventory | `src/lineage.rs` and `src/inventory.rs` use the dependency explorer to connect model objects, reports, and visuals. |

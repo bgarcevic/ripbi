@@ -25,6 +25,7 @@ mod setup;
 mod startup;
 mod tenant;
 mod tenant_browser;
+mod theme;
 mod update;
 
 use std::collections::{BTreeMap, HashSet};
@@ -42,6 +43,7 @@ use fetching::{Answer, Event, Tone};
 use ripbi_app::fetch::AuthMode;
 use ripbi_app::output::{Finding, format_bytes};
 use ripbi_core::{NameKey, SizeBasis, ingest};
+use theme::styled;
 
 const SETUP_ACTION_SIZE: egui::Vec2 = egui::vec2(128.0, 34.0);
 
@@ -95,24 +97,6 @@ fn main() -> eframe::Result {
     )
 }
 
-fn styled(ctx: &egui::Context) {
-    ctx.style_mut_of(egui::Theme::Light, legible_light);
-    ctx.style_mut_of(egui::Theme::Dark, legible_dark);
-}
-
-/// egui fades weak text to 60% and disabled widgets by a further half, which
-/// washes out hints and not-yet-enabled buttons. Give both themes solid weak
-/// text and a lighter disabled fade so they stay readable.
-fn legible_light(style: &mut egui::Style) {
-    let visuals = &mut style.visuals;
-    visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(40);
-    visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(30);
-    visuals.weak_text_color = Some(Color32::from_gray(100));
-    visuals.selection.bg_fill = Color32::from_rgb(0xe4, 0xf2, 0xe7);
-    visuals.selection.stroke.color = Color32::from_rgb(0x11, 0x65, 0x3b);
-    visuals.disabled_alpha = 0.7;
-}
-
 /// One quiet icon that cycles system → light → dark: a half-filled circle, a
 /// sun, a crescent. Painted rather than taken from a font, so it is the same
 /// thin line weight as the text around it.
@@ -161,16 +145,6 @@ fn theme_toggle(ui: &mut egui::Ui) {
     if response.on_hover_text(tip).clicked() {
         ui.ctx().set_theme(next);
     }
-}
-
-fn legible_dark(style: &mut egui::Style) {
-    let visuals = &mut style.visuals;
-    visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(190);
-    visuals.widgets.inactive.fg_stroke.color = Color32::from_gray(210);
-    visuals.weak_text_color = Some(Color32::from_gray(150));
-    visuals.selection.bg_fill = Color32::from_rgb(0x29, 0x3f, 0x30);
-    visuals.selection.stroke.color = Color32::from_rgb(0xa1, 0xe5, 0xab);
-    visuals.disabled_alpha = 0.7;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -383,11 +357,7 @@ impl eframe::App for App {
 
         let frame = egui::Frame::central_panel(ui.style())
             .inner_margin(egui::Margin::symmetric(18, 14))
-            .fill(if ui.visuals().dark_mode {
-                Color32::from_rgb(27, 30, 29)
-            } else {
-                Color32::from_rgb(250, 251, 250)
-            });
+            .fill(ui.visuals().window_fill);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             if let Some(error) = &self.error
                 && banner(ui, Tone::Bad, error)
@@ -439,7 +409,7 @@ impl App {
             let (logo, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
             brand::paint(ui.painter(), logo);
             response.on_hover_text("Read-only model analysis");
-            ui.label(RichText::new("ripbi").size(18.0).strong());
+            ui.label(theme::emphasis("ripbi").size(18.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme_toggle(ui);
                 if self.tab == Tab::Lint && !self.editing_inputs {
@@ -572,7 +542,7 @@ impl App {
     }
 
     fn landing(&mut self, ui: &mut egui::Ui) {
-        let top = (ui.available_height() * 0.06).min(36.0);
+        let top = ((ui.available_height() - 500.0) * 0.22).clamp(0.0, 40.0);
         ui.add_space(top);
         ui.vertical_centered(|ui| {
             let size = egui::vec2(ui.available_width().min(620.0), ui.available_height());
@@ -596,8 +566,8 @@ impl App {
     }
 
     fn local_landing(&mut self, ui: &mut egui::Ui) {
-        ui.heading(RichText::new("Open a Power BI project").size(30.0).strong());
-        ui.label("Scan a model or paginated report, or lint a Power BI project.");
+        ui.heading(RichText::new("Open a Power BI project").size(26.0).strong());
+        ui.weak("Scan a model or paginated report, or lint a Power BI project.");
         ui.add_space(16.0);
         let hovered = ui.input(|input| !input.raw.hovered_files.is_empty());
         let border = if hovered {
@@ -606,9 +576,13 @@ impl App {
             ui.visuals().widgets.noninteractive.bg_stroke
         };
         egui::Frame::group(ui.style())
-            .fill(ui.visuals().panel_fill)
+            .fill(if hovered {
+                ui.visuals().selection.bg_fill
+            } else {
+                ui.visuals().panel_fill
+            })
             .stroke(border)
-            .corner_radius(10)
+            .corner_radius(crate::theme::RADIUS)
             .inner_margin(22)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -630,6 +604,13 @@ impl App {
 
     fn model_picker(&mut self, ui: &mut egui::Ui, changing: bool) {
         ui.spacing_mut().interact_size.y = if changing { 22.0 } else { 34.0 };
+        let open = |label| {
+            if changing {
+                egui::Button::new(label)
+            } else {
+                theme::primary(label)
+            }
+        };
         let dialog = || {
             rfd::FileDialog::new()
                 .set_title("Select a project, model or report")
@@ -650,7 +631,7 @@ impl App {
             } else {
                 "Open file or folder…"
             };
-            ui.button(label)
+            ui.add(open(label))
                 .clicked()
                 .then(|| dialog().pick_file_or_folder())
                 .flatten()
@@ -662,7 +643,7 @@ impl App {
             } else {
                 ("Open file…", "Open folder…")
             };
-            if ui.button(file).clicked() {
+            if ui.add(open(file)).clicked() {
                 dialog().pick_file()
             } else if ui.button(folder).clicked() {
                 rfd::FileDialog::new()
@@ -1162,7 +1143,7 @@ impl App {
             if let Some(count) = count {
                 egui::Frame::new()
                     .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(10)
+                    .corner_radius(crate::theme::RADIUS)
                     .inner_margin(egui::Margin::symmetric(7, 2))
                     .show(ui, |ui| ui.strong(count.to_string()));
             }
@@ -1601,6 +1582,7 @@ fn unused_tab(
     }
 
     let row_height = ui.text_style_height(&egui::TextStyle::Body) + 12.0;
+    ui.spacing_mut().scroll.floating_allocated_width = 12.0;
     let table_rect = ui.available_rect_before_wrap();
     let table_width = table_rect.width();
     let rule = egui::Stroke::new(
@@ -1646,7 +1628,12 @@ fn unused_tab(
             .chain(has_sizes.then_some("Size"))
             {
                 header.col(|ui| {
-                    ui.label(RichText::new(title).strong().size(12.0));
+                    let label = theme::emphasis(title).size(12.0);
+                    if matches!(title, "Refs" | "Size") {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(label));
+                    } else {
+                        ui.label(label);
+                    }
                 });
             }
             let rect = header.response().rect;
@@ -1671,7 +1658,7 @@ fn unused_tab(
                         ui.set_width(clip.width() - 8.0);
                         ui.vertical(|ui| {
                             ui.add_space(3.0);
-                            ui.strong(format!("{title} · {count}"));
+                            ui.label(theme::emphasis(format!("{title} · {count}")));
                             ui.add(
                                 egui::Label::new(RichText::new(description).small().weak())
                                     .truncate(),
@@ -1703,9 +1690,9 @@ fn unused_tab(
                         finding.map_or(if table_unused { "table" } else { "folder" }, |f| f.kind),
                     );
                     let title = match (finding, entry.group) {
-                        (Some(f), Some(_)) => RichText::new(&f.id).strong(),
+                        (Some(f), Some(_)) => theme::emphasis(&f.id),
                         (Some(f), None) => RichText::new(&f.id),
-                        (None, Some(name)) => RichText::new(name.as_str()).strong(),
+                        (None, Some(name)) => theme::emphasis(name.as_str()),
                         _ => return,
                     };
                     let object = ui.add(
@@ -1789,14 +1776,18 @@ fn unused_tab(
                 });
                 row.col(|ui| {
                     if let Some(f) = finding {
-                        ui.add(egui::Label::new(f.used_by.len().to_string()).selectable(false));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(egui::Label::new(f.used_by.len().to_string()).selectable(false));
+                        });
                     }
                 });
                 if has_sizes {
                     row.col(|ui| {
                         if let Some(f) = finding {
                             let size = finding_size(f).unwrap_or_else(|| "—".into());
-                            ui.add(egui::Label::new(size).selectable(false));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(egui::Label::new(size).selectable(false));
+                            });
                         }
                     });
                 }
@@ -2148,7 +2139,7 @@ fn metric(ui: &mut egui::Ui, title: &str, value: usize, detail: &str, accent: Op
 fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::group(ui.style())
         .inner_margin(10.0)
-        .corner_radius(6.0)
+        .corner_radius(crate::theme::RADIUS)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui);

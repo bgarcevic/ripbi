@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop **Unused objects** separates unused tables from used tables with
   unused members. Expand each table to see its matching findings.
 
+### Changed
+
+- The desktop app uses IBM Plex fonts and updated light and dark themes.
+  **Unused objects** highlights table groups and right-aligns reference
+  counts and sizes to make them easier to compare.
+
 ### Fixed
 
 - `ripbi scan --strict --emit tx-rm` now leaves stdout empty when skip

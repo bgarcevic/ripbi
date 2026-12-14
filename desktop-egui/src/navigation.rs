@@ -1,5 +1,5 @@
 use crate::{App, Tab};
-use eframe::egui::{self, Atom, Button, Color32, RichText, Stroke, vec2};
+use eframe::egui::{self, Atom, Button, RichText, Stroke, vec2};
 
 impl Tab {
     pub(super) fn title(self) -> &'static str {
@@ -36,16 +36,12 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
     if !scanned && app.job.is_some() {
         ui.disable();
     }
-    let muted = if ui.visuals().dark_mode {
-        Color32::from_rgb(0xac, 0xb8, 0xaf)
-    } else {
-        Color32::from_rgb(0x56, 0x62, 0x5a)
-    };
+    let muted = ui.visuals().weak_text_color();
     let visuals = ui.visuals_mut();
     let accent = visuals.selection.stroke.color;
-    visuals.widgets.inactive.fg_stroke.color = muted;
+    visuals.widgets.inactive.fg_stroke.color = visuals.text_color();
     visuals.widgets.hovered.fg_stroke.color = accent;
-    visuals.widgets.hovered.weak_bg_fill = visuals.selection.bg_fill;
+
     ui.spacing_mut().button_padding = vec2(8.0, 4.0);
     ui.spacing_mut().item_spacing.y = 3.0;
 
@@ -61,8 +57,8 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(destinations[0].section())
-                            .small()
+                        crate::theme::emphasis(destinations[0].section())
+                            .size(12.0)
                             .color(muted),
                     );
                 });
@@ -137,13 +133,18 @@ fn destination_row(ui: &mut egui::Ui, tab: Tab, destination: Tab) -> egui::Respo
     let icon_id = egui::IdSalt::new("destination-icon");
     let contents = (
         Atom::custom(icon_id, vec2(16.0, 16.0)),
-        RichText::new(destination.title()).size(13.0),
+        if tab == destination {
+            crate::theme::emphasis(destination.title())
+        } else {
+            RichText::new(destination.title())
+        }
+        .size(13.0),
         Atom::grow(),
     );
     let selected = tab == destination;
     let button = Button::selectable(selected, contents)
         .min_size(vec2(ui.available_width(), ROW_HEIGHT))
-        .corner_radius(7)
+        .corner_radius(crate::theme::RADIUS)
         .gap(7.0)
         .atom_ui(ui);
     let response = &button.response;
@@ -158,7 +159,7 @@ fn destination_row(ui: &mut egui::Ui, tab: Tab, destination: Tab) -> egui::Respo
     if response.has_focus() {
         ui.painter().rect_stroke(
             response.rect,
-            7,
+            crate::theme::RADIUS,
             Stroke::new(1.5, ui.visuals().selection.stroke.color),
             egui::StrokeKind::Inside,
         );
