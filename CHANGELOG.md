@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Strict Fabric app scans now trace DAX from finite `Object.entries` batches
+  and from literal table lists composed with `map().join()`. Unknown queries
+  and dynamic field names still produce coverage notices.
+
 ## [0.18.1] - 2026-12-14
 
 ### Fixed

@@ -893,3 +893,107 @@ fn default_callbacks_keep_unresolved_values_and_overrides_visible() {
         assert!(partial.value.code[0].uncertain);
     }
 }
+
+#[test]
+fn map_join_pairs_repeated_parameters_and_preserves_literal_order() {
+    let dir = production_app();
+    std::fs::write(
+        dir.path().join("app.ts"),
+        r#"
+        const tables = ['Sales', 'Orders',];
+        const fields = tables.map(t => `COUNTROWS('${t}') + MAX('${t}'[Year])`).join(' - ');
+        client.semanticModel("books").query(`EVALUATE ROW("Result", ${fields})`);
+    "#,
+    )
+    .unwrap();
+    let app = report(dir.path()).unwrap();
+    assert!(app.skips.is_empty(), "{:?}", app.skips);
+    assert_eq!(app.value.code.len(), 1);
+    assert_eq!(
+        app.value.code[0].text,
+        r#"EVALUATE ROW("Result", COUNTROWS('Sales') + MAX('Sales'[Year]) - COUNTROWS('Orders') + MAX('Orders'[Year]))"#
+    );
+}
+
+#[test]
+fn opaque_collection_members_and_dynamic_join_inputs_still_leave_notices() {
+    let dir = production_app();
+    for expression in [
+        "['Orders', externalInput()].map(t => `COUNTROWS('${t}')`).join(' + ')",
+        "['Orders'].map(t => `COUNTROWS('${t}')`).join(externalInput())",
+        "['Orders'].map(t => externalInput(t)).join(' + ')",
+        "tables.map(t => `COUNTROWS('${t}')`).join(' + ')",
+    ] {
+        std::fs::write(
+            dir.path().join("app.ts"),
+            format!(
+                "client.semanticModel('books').query(`EVALUATE ROW(\"x\", ${{{expression}}})`);"
+            ),
+        )
+        .unwrap();
+        let app = report(dir.path()).unwrap();
+        assert!(
+            app.skips
+                .iter()
+                .any(|n| n.detail.contains("partly dynamic")),
+            "{expression}"
+        );
+    }
+    for field in ["other: externalInput()", "...externalInput()"] {
+        let source = r#"
+            const queries = {known: `EVALUATE ROW("x", [Revenue], "label", "${label}")`, FIELD};
+            Object.entries(queries).map(([name, text]) => client.semanticModel('books').query(text));
+        "#.replace("FIELD", field);
+        std::fs::write(dir.path().join("app.ts"), source).unwrap();
+        let app = report(dir.path()).unwrap();
+        assert!(
+            app.skips
+                .iter()
+                .any(|n| n.detail.contains("partly dynamic")),
+            "{field}"
+        );
+        assert!(app.value.code.iter().any(|q| q.text.contains("[Revenue]")));
+    }
+}
+
+#[test]
+fn numeric_arguments_and_conditional_filters_preserve_all_static_fields() {
+    let dir = production_app();
+    let source = r#"
+        const limit = 5000;
+        function code(): number { return codes.find(c => c.active).id; }
+        function build(year: number) {
+            let filter = year > 2025 ? `TREATAS({${code()}}, 'Company'[ID])` : "ALL('Company')";
+            if (combined) filter = "ALL('Group')";
+            return `DEFINE VAR f = ${filter} EVALUATE TOPN(${limit + 1}, FILTER(Ledger, Ledger[Date] < DATE(${year},1,1)))`;
+        }
+        client.semanticModel('books').query(build(selectedYear));
+    "#;
+    std::fs::write(dir.path().join("app.ts"), source).unwrap();
+    let app = report(dir.path()).unwrap();
+    assert!(app.skips.is_empty(), "{:?}", app.skips);
+    assert_eq!(app.value.code.len(), 3);
+    for field in ["'Company'[ID]", "ALL('Company')", "ALL('Group')"] {
+        assert!(app.value.code.iter().any(|q| q.text.contains(field)));
+    }
+    assert!(
+        app.value
+            .code
+            .iter()
+            .all(|q| q.text.contains("TOPN(5001,") && !q.uncertain)
+    );
+    for opaque in [
+        source.replace("year: number", "year: unknown"),
+        source.replace("DATE(${year},1,1)", "COUNTROWS(${year})"),
+        source.replace("Ledger[Date]", "Ledger[Date${year}]"),
+        source.replace("\"ALL('Group')\"", "externalInput()"),
+    ] {
+        std::fs::write(dir.path().join("app.ts"), opaque).unwrap();
+        let app = report(dir.path()).unwrap();
+        assert!(
+            app.skips
+                .iter()
+                .any(|n| n.detail.contains("partly dynamic"))
+        );
+    }
+}

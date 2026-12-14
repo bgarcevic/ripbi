@@ -57,10 +57,29 @@ fn function(s: Site<'_>) -> bool {
     )
 }
 
+/// A single direct assignment under an if in the declaring block
+/// leaves just two alternatives. Other mutations stay opaque.
+fn conditional_assignment<'a>(scope: Site<'a>, target: Site<'a>) -> Option<Site<'a>> {
+    let mut parents = target.parents();
+    let assign = parents.next()?;
+    if assign.kind() != "assignment_expression"
+        || assign.field("left")? != target
+        || parents.next()?.kind() != "expression_statement"
+    {
+        return None;
+    }
+    let branch = parents.next()?;
+    if branch.kind() != "if_statement" || parents.next()? != scope {
+        return None;
+    }
+    assign.field("right")
+}
+
 #[derive(Clone)]
 enum Definition<'a> {
     Expr(Site<'a>, Vec<String>),
     Parameter(Site<'a>, usize, Vec<String>),
+    Conditional(Site<'a>, Site<'a>),
     Import(PathBuf, String),
     Opaque,
 }
@@ -289,13 +308,23 @@ impl<'a> Program<'a> {
                 work.extend(s.children());
             }
         }
-        // Mutable values lack a single static definition. In particular a UI
-        // string used to initialize a variable is no evidence after a write.
+        // Retain a local initializer only when we can also trace the one
+        // conditional write. A subsequent write invalidates both alternatives.
         for write in writes {
             let name = p.text(write).to_owned();
             for scope in write.parents() {
                 if let Some(slot) = p.defs.get_mut(&(scope, name.clone())) {
-                    *slot = Definition::Opaque;
+                    *slot = match slot {
+                        Definition::Expr(initial, keys)
+                            if keys.is_empty() && scope.kind() == "statement_block" =>
+                        {
+                            conditional_assignment(scope, write)
+                                .map_or(Definition::Opaque, |other| {
+                                    Definition::Conditional(*initial, other)
+                                })
+                        }
+                        _ => Definition::Opaque,
+                    };
                     if scope.kind() == "program"
                         && p.exports[scope.module].names.contains_key(&name)
                     {
@@ -495,6 +524,7 @@ impl<'a> Program<'a> {
 // bindings and caller frames as its query argument.
 const CONNECTOR_HANDLE: &str = "\0connector";
 const ENTRY_VALUES: &str = "\0entries";
+const ENTRY_FIELDS: &str = "\0entry_fields";
 const OBJECT_VALUES: &str = "\0values";
 
 #[derive(Clone, Copy)]
@@ -504,7 +534,65 @@ struct Sink<'a> {
     query: Site<'a>,
     object_argument: bool,
 }
-type Frames<'a> = Vec<(Site<'a>, Site<'a>)>;
+#[derive(Clone, Copy)]
+enum Arguments<'a> {
+    Call(Site<'a>),
+    MapItem(Site<'a>),
+}
+
+type Frames<'a> = Vec<(Site<'a>, Arguments<'a>)>;
+
+// Keep unresolved numbers distinct from arbitrary template holes until
+// the entire query is available. Even a number can form part of a field name.
+const NUMERIC_SLOT: char = '\u{fffb}';
+
+fn unresolved(text: &str) -> bool {
+    use crate::dax::{TokenKind, tokenize};
+    if !scalar_interpolations(text) {
+        return true;
+    }
+    if !text.contains(NUMERIC_SLOT) {
+        return false;
+    }
+    // A row constructor or DATE takes scalars. Other functions may
+    // require a table argument, even between two commas.
+    let tokens = tokenize(text);
+    let mut scalar_context = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        match token.kind {
+            TokenKind::OpenBrace => scalar_context.push(true),
+            TokenKind::OpenParen => {
+                scalar_context.push(i > 0 && tokens[i - 1].text.eq_ignore_ascii_case("DATE"))
+            }
+            TokenKind::CloseBrace | TokenKind::CloseParen => {
+                scalar_context.pop();
+            }
+            TokenKind::String | TokenKind::Comment | TokenKind::DateTime => continue,
+            _ => {}
+        }
+        if !token.text.contains(NUMERIC_SLOT) {
+            continue;
+        }
+        let Some([before, _, after]) = i.checked_sub(1).and_then(|start| tokens.get(start..=i + 1))
+        else {
+            return true;
+        };
+        if token.kind != TokenKind::Unknown
+            || scalar_context.last() != Some(&true)
+            || !matches!(
+                before.kind,
+                TokenKind::OpenBrace | TokenKind::OpenParen | TokenKind::Comma
+            )
+            || !matches!(
+                after.kind,
+                TokenKind::CloseBrace | TokenKind::CloseParen | TokenKind::Comma
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
 
 enum CallbackBinding {
     Default,
@@ -515,6 +603,7 @@ enum CallbackBinding {
 #[derive(Default)]
 struct Values {
     texts: Vec<CodeLiteral>,
+    /// Missing alternatives, independent of holes in the texts we did trace.
     incomplete: bool,
 }
 impl Values {
@@ -526,7 +615,9 @@ impl Values {
     }
     fn single(&self) -> Option<&str> {
         match self.texts.as_slice() {
-            [literal] if !self.incomplete => Some(&literal.text),
+            [literal] if !self.incomplete && !literal.text.contains([NUMERIC_SLOT, '\u{fffc}']) => {
+                Some(&literal.text)
+            }
             _ => None,
         }
     }
@@ -538,7 +629,9 @@ impl Values {
         if parts.is_empty() {
             parts.push("\u{fffc}");
         }
-        self.incomplete |= suffix.incomplete;
+        // An unknown substitution has an explicit hole above. Check its
+        // DAX context after composition. Missing alternatives stay incomplete.
+        self.incomplete |= suffix.incomplete && !suffix.texts.is_empty();
         let mut result = Vec::new();
         let mut remaining = 1024 * 1024usize;
         for prefix in &self.texts {
@@ -664,13 +757,9 @@ impl<'a> Program<'a> {
             // Only coerce a number to text inside a template. A numeric
             // query argument or the operands of JS addition aren't strings.
             "number" if interpolation && keys.is_empty() => {
-                let text = self.text(s);
-                // Only plain decimal integers that round-trip through JS Number.
-                if (text == "0" || !text.starts_with('0'))
-                    && text.parse::<u64>().is_ok_and(|n| n < (1 << 53))
-                {
+                if let Some(n) = self.integer(s) {
                     return Ok(Values {
-                        texts: vec![self.literal(s, text.into())],
+                        texts: vec![self.literal(s, n.to_string())],
                         incomplete: false,
                     });
                 }
@@ -678,11 +767,20 @@ impl<'a> Program<'a> {
             }
             "identifier" | "shorthand_property_identifier" => match self.symbol(s) {
                 Some(Definition::Expr(value, fields)) => next(value, fields, steps),
+                Some(Definition::Conditional(initial, alternate)) if keys.is_empty() => {
+                    let mut values = ev(initial, keys, steps)?;
+                    values.extend(ev(alternate, keys, steps)?);
+                    Ok(values)
+                }
                 Some(Definition::Parameter(owner, pos, fields)) => {
                     let Some((_, caller)) = frames.iter().rev().find(|(f, _)| *f == owner) else {
                         return Err(owner);
                     };
-                    if let Some(arg) = caller.arg(pos) {
+                    let arg = match *caller {
+                        Arguments::Call(call) => call.arg(pos),
+                        Arguments::MapItem(item) => (pos == 0).then_some(item),
+                    };
+                    if let Some(arg) = arg {
                         next(arg, fields, steps)
                     } else {
                         Ok(Values::unknown())
@@ -748,20 +846,26 @@ impl<'a> Program<'a> {
             }
             "object" if !keys.is_empty() => {
                 let (key, rest) = (&keys[0], &keys[1..]);
-                if key == OBJECT_VALUES {
-                    // A filter or slice may have removed some keys at runtime.
-                    // These are always candidates, even for static strings.
-                    let mut values = Values::unknown();
-                    for field in s.children().take(256) {
-                        if *steps == 0 {
+                if key == ENTRY_FIELDS || key == OBJECT_VALUES {
+                    // Enumeration visits all known values. A dynamic lookup,
+                    // missing member or spread still leaves incomplete coverage.
+                    let mut values = Values::default();
+                    for (i, field) in s.children().filter(|n| n.kind() != "comment").enumerate() {
+                        if *steps == 0 || i >= 256 {
+                            values.incomplete = true;
                             break;
                         }
                         if matches!(field.kind(), "pair" | "shorthand_property_identifier") {
                             values.extend(ev(field.field("value").unwrap_or(field), rest, steps)?);
+                        } else {
+                            values.incomplete = true;
                         }
                     }
-                    for literal in &mut values.texts {
-                        literal.uncertain = true;
+                    if key == OBJECT_VALUES {
+                        values.incomplete = true;
+                        for literal in &mut values.texts {
+                            literal.uncertain = true;
+                        }
                     }
                     return Ok(values);
                 }
@@ -811,7 +915,16 @@ impl<'a> Program<'a> {
                                 }
                                 None => Values::unknown(),
                             };
-                            values.append(&replacement);
+                            if replacement.incomplete
+                                && replacement.texts.is_empty()
+                                && child.child(0).is_some_and(|expr| self.typed_number(expr))
+                            {
+                                for lit in &mut values.texts {
+                                    lit.text.push(NUMERIC_SLOT);
+                                }
+                            } else {
+                                values.append(&replacement);
+                            }
                         }
                         _ => {}
                     }
@@ -832,6 +945,15 @@ impl<'a> Program<'a> {
                 let (Some(left), Some(right)) = (s.field("left"), s.field("right")) else {
                     return Ok(Values::unknown());
                 };
+                if interpolation
+                    && let (Some(a), Some(b)) = (self.integer(left), self.integer(right))
+                    && a + b < (1 << 53)
+                {
+                    return Ok(Values {
+                        texts: vec![self.literal(s, (a + b).to_string())],
+                        incomplete: false,
+                    });
+                }
                 let left = ev(left, keys, steps)?;
                 let right = ev(right, keys, steps)?;
                 let mut values = Values {
@@ -867,7 +989,7 @@ impl<'a> Program<'a> {
                 }
                 if let Some(f) = self.callee(s) {
                     let mut nested = frames.clone();
-                    nested.push((f, s));
+                    nested.push((f, Arguments::Call(s)));
                     return self.result(f, keys, &nested, steps, depth + 1);
                 }
                 let Some(f) = s.field("function") else {
@@ -881,7 +1003,18 @@ impl<'a> Program<'a> {
                 if let (Some(prop), Some(receiver)) = (f.field("property"), f.field("object")) {
                     if keys.first().is_some_and(|k| k == ENTRY_VALUES) {
                         match self.text(prop) {
-                            "filter" | "slice" => return ev(receiver, keys, steps),
+                            "filter" | "slice" => {
+                                let mut values = ev(receiver, keys, steps)?;
+                                // Selection changes which entries run, not their DAX.
+                                // An opaque predicate could also rewrite the entries.
+                                if self.text(prop) == "filter" && !self.simple_filter(s) {
+                                    values.incomplete = true;
+                                }
+                                for literal in &mut values.texts {
+                                    literal.uncertain = true;
+                                }
+                                return Ok(values);
+                            }
                             "entries"
                                 if self.text(receiver) == "Object"
                                     && self.lookup(receiver, "Object").is_none() =>
@@ -890,13 +1023,16 @@ impl<'a> Program<'a> {
                                     return Ok(Values::unknown());
                                 };
                                 let mut projection = keys.to_vec();
-                                projection[0] = OBJECT_VALUES.into();
+                                projection[0] = ENTRY_FIELDS.into();
                                 return ev(object, &projection, steps);
                             }
                             _ => return Ok(Values::unknown()),
                         }
                     }
                     match self.text(prop) {
+                        "join" if keys.is_empty() => {
+                            return self.join_map(s, receiver, frames, steps, depth + 1);
+                        }
                         "find" | "at" => return next(receiver, vec![OBJECT_VALUES.into()], steps),
                         "trim" => return ev(receiver, keys, steps),
                         "replace" | "replaceAll" if keys.is_empty() => {
@@ -949,6 +1085,125 @@ impl<'a> Program<'a> {
             }
             _ => Ok(Values::unknown()),
         }
+    }
+
+    // Only plain decimal integers that round-trip through JS Number.
+    fn integer(&self, expr: Site<'a>) -> Option<u64> {
+        let n = self.unwrap(expr);
+        let text = self.text(n);
+        if n.kind() != "number" || (text != "0" && text.starts_with('0')) {
+            return None;
+        }
+        text.parse().ok().filter(|&n| n < (1 << 53))
+    }
+
+    fn typed_number(&self, expr: Site<'a>) -> bool {
+        let expr = self.unwrap(expr);
+        let annotation = match expr.kind() {
+            "identifier" => match self.symbol(expr) {
+                Some(Definition::Parameter(owner, pos, keys)) if keys.is_empty() => owner
+                    .field("parameters")
+                    .and_then(|params| params.children().filter(|n| n.kind() != "comment").nth(pos))
+                    .and_then(|param| param.field("type")),
+                _ => None,
+            },
+            "call_expression" => self.callee(expr).and_then(|f| f.field("return_type")),
+            _ => None,
+        };
+        annotation.is_some_and(|n| self.text(n).trim_start_matches(':').trim() == "number")
+    }
+
+    fn simple_filter(&self, call: Site<'a>) -> bool {
+        let Some(body) = call.arg(0).and_then(|f| f.field("body")) else {
+            return false;
+        };
+        body.kind() == "binary_expression"
+            && body
+                .field("operator")
+                .is_some_and(|op| matches!(self.text(op), "===" | "!==" | "==" | "!="))
+            && ["left", "right"].iter().all(|side| {
+                body.field(side)
+                    .is_some_and(|n| matches!(n.kind(), "identifier" | "string"))
+            })
+    }
+
+    /// Map a literal array in order. Each callback receives just its own
+    /// element, so repeated substitutions cannot mix different table names.
+    fn join_map(
+        &self,
+        join: Site<'a>,
+        receiver: Site<'a>,
+        frames: &Frames<'a>,
+        steps: &mut usize,
+        depth: usize,
+    ) -> Result<Values, Site<'a>> {
+        let map = self.unwrap(receiver);
+        let Some(method) = map
+            .field("function")
+            .filter(|f| self.property(*f) == Some("map"))
+        else {
+            return Ok(Values::unknown());
+        };
+        let Some(array) = method
+            .field("object")
+            .map(|o| self.unwrap(o))
+            .filter(|n| n.kind() == "array")
+        else {
+            return Ok(Values::unknown());
+        };
+        let Some(callback) = map.arg(0).map(|f| self.unwrap(f)).filter(|f| {
+            f.kind() == "arrow_function"
+                && f.node.child(0).is_some_and(|n| n.kind() != "async")
+                && f.field("body")
+                    .is_some_and(|body| body.kind() != "statement_block")
+        }) else {
+            return Ok(Values::unknown());
+        };
+        let separator = if let Some(sep) = join.arg(0) {
+            let value = self.eval(sep, &[], frames, steps, depth + 1, false)?;
+            let Some(text) = value.single() else {
+                return Ok(Values::unknown());
+            };
+            text.to_owned()
+        } else {
+            ",".into()
+        };
+        let mut text = String::new();
+        let mut nested = frames.clone();
+        let mut count = 0;
+        let mut expect_item = true;
+        for i in 0..array.node.child_count() {
+            let Some(node) = array.node.child(i) else {
+                continue;
+            };
+            match node.kind() {
+                "[" | "]" | "comment" => continue,
+                "," if !expect_item => {
+                    expect_item = true;
+                    continue;
+                }
+                "string" if expect_item && count < 256 && *steps > 0 => {}
+                _ => return Ok(Values::unknown()),
+            }
+            nested.push((callback, Arguments::MapItem(array.at(node))));
+            let value = self.result(callback, &[], &nested, steps, depth + 1)?;
+            nested.pop();
+            let Some(part) = value.single() else {
+                return Ok(Values::unknown());
+            };
+            let sep = if count == 0 { "" } else { &separator };
+            if text.len() + sep.len() + part.len() > 1024 * 1024 {
+                return Ok(Values::unknown());
+            }
+            text.push_str(sep);
+            text.push_str(part);
+            count += 1;
+            expect_item = false;
+        }
+        Ok(Values {
+            texts: vec![self.literal(join, text)],
+            incomplete: false,
+        })
     }
 
     fn replaces_accumulator(&self, callback: Site<'a>) -> bool {
@@ -1059,7 +1314,7 @@ impl<'a> Program<'a> {
             };
             if !keys.is_empty() {
                 if let Some(binding) = self.default_binding(owner, pos, &keys, target, steps) {
-                    paths.push((vec![(target, call)], binding));
+                    paths.push((vec![(target, Arguments::Call(call))], binding));
                 }
                 continue;
             }
@@ -1081,7 +1336,13 @@ impl<'a> Program<'a> {
                 } else {
                     continue;
                 };
-                paths.push((vec![(owner, caller), (target, call)], binding));
+                paths.push((
+                    vec![
+                        (owner, Arguments::Call(caller)),
+                        (target, Arguments::Call(call)),
+                    ],
+                    binding,
+                ));
             }
         }
         paths
@@ -1164,23 +1425,19 @@ pub(super) fn trace(
             steps -= 1;
             match program.resolve_sink(sink, &frames, &mut steps) {
                 Ok((alias, values)) => {
-                    if values.incomplete
-                        && (values.texts.is_empty()
-                            || values.texts.iter().any(|lit| {
-                                !lit.text.contains('\u{fffc}') || !scalar_interpolations(&lit.text)
-                            }))
-                    {
+                    if values.incomplete {
                         partial.insert(alias.clone());
                     }
                     let group = routes.entry(alias.clone()).or_default();
                     for mut lit in values.texts {
                         // Preserve the resolvable fields of partial queries, but
                         // do not diagnose dynamic identifiers as broken names.
-                        lit.uncertain |= possible
-                            || alias.is_empty()
-                            || values.incomplete
-                                && (!lit.text.contains('\u{fffc}')
-                                    || !scalar_interpolations(&lit.text));
+                        let dynamic = unresolved(&lit.text);
+                        if dynamic {
+                            partial.insert(alias.clone());
+                        }
+                        lit.uncertain |=
+                            possible || alias.is_empty() || values.incomplete || dynamic;
                         lit.connector = (!alias.is_empty()).then(|| alias.clone());
                         group.queries.push(lit);
                     }
@@ -1197,7 +1454,7 @@ pub(super) fn trace(
                                 break;
                             }
                             let mut next = frames.clone();
-                            next.push((f, call));
+                            next.push((f, Arguments::Call(call)));
                             work.push((next, possible));
                         }
                     }
@@ -1340,10 +1597,10 @@ impl Program<'_> {
                 }
                 if let Ok(values) = self.eval(site, &[], &vec![], &mut steps, 0, false) {
                     for mut lit in values.texts {
-                        if !is_dax(&lit.text) || !scalar_interpolations(&lit.text) {
+                        if !is_dax(&lit.text) || unresolved(&lit.text) {
                             continue;
                         }
-                        lit.uncertain = values.incomplete && !lit.text.contains('\u{fffc}');
+                        lit.uncertain |= values.incomplete;
                         code.push(lit);
                     }
                 }

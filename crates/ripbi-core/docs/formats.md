@@ -348,7 +348,11 @@ The graph resolves these sites against the selected model.
   defaults even when the same helper is also called directly. A default
   callback traced to a connector with no observed override supports
   broken-reference checks. An unresolved override leaves a coverage notice.
-  Other positional callbacks and `Object.entries` batches provide possible usage.
+  The reader follows destructured values from `Object.entries` over a finite
+  object. Simple comparisons in `filter` and batching with `slice` retain the
+  full set as possible usage because only a subset may run. Other positional
+  callbacks also provide possible usage. Unknown entries, spreads and opaque
+  predicates still leave a coverage notice.
   A traced `.dax?raw` import points back to line 1 of the DAX file.
   UI strings, unused imports, and queries sent to a different model contribute
   no usage. Dynamic arguments can leave a `NotAnalyzed` notice. Apps that
@@ -405,8 +409,13 @@ The graph resolves these sites against the selected model.
   resolves any more — every name it reads was renamed — is not reported.
 - **Composition limits.** The static evaluator follows string concatenation,
   templates, alternative branches, and literal `replace` and `replaceAll`
-  calls. Template substitutions can follow decimal integer literals through
-  caller arguments. The reader bounds evaluation depth, work and expansion. Names supplied by
+  calls. A synchronous arrow expression can map up to 256 string literals
+  into fragments for `join` with a known separator. The evaluator follows
+  both values of a local with one conditional assignment. Templates can
+  substitute decimal integers and their sums. For runtime values, explicit
+  TypeScript `number` annotations on parameters or local function returns
+  identify scalar slots in DAX. Dynamic names still need review.
+  The reader bounds evaluation depth, work and expansion. Names supplied by
   external services or environment variables can remain unknown. Query logs
   (`--queries-from`) add positive evidence for the captured time window.
 
