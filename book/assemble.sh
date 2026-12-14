@@ -37,6 +37,7 @@ for f in \
   "$MANUAL/inputs.md" \
   CHANGELOG.md \
   desktop-egui/README.md \
+  desktop-egui/assets/fonts/LICENSE-IBM-Plex.txt \
   docs/media/ripbi-mark.svg \
   desktop-egui/assets/ripbi.png \
   crates/ripbi-cli/docs/scan/overview.md \
@@ -74,7 +75,7 @@ for f in \
 done
 
 rm -rf "$SRC"
-mkdir -p "$SRC/scan"
+mkdir -p "$SRC/scan" "$SRC/assets/fonts"
 
 cp "$MANUAL"/*.md "$SRC"/
 # Publish the comparison as a standalone page outside the guide and its search index.
@@ -88,6 +89,7 @@ cp CHANGELOG.md "$SRC"/changelog.md
 sed -e 's|](\.\./docs/media/|](media/|g' \
     -e 's|](\.\./crates/ripbi-cli/docs/|](|g' \
     desktop-egui/README.md > "$SRC/desktop.md"
+cp desktop-egui/assets/fonts/LICENSE-IBM-Plex.txt "$SRC/assets/fonts/"
 
 # The brand mark as the site favicon. mdBook reads it from book/theme/, which
 # is generated like book/src.
