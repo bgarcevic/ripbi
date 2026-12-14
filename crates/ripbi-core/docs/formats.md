@@ -345,9 +345,10 @@ The graph resolves these sites against the selected model.
   TypeScript bindings, local imports, query factories, and shared hooks.
   A shared hook's connector and query are resolved for the same caller.
   The reader checks positional callback arguments and destructured
-  defaults even when the same helper is also called directly. Queries found
-  that way or through an `Object.entries` batch are possible usage. Runtime
-  overrides and filtering can change the set of executed queries.
+  defaults even when the same helper is also called directly. A default
+  callback traced to a connector with no observed override supports
+  broken-reference checks. An unresolved override leaves a coverage notice.
+  Other positional callbacks and `Object.entries` batches provide possible usage.
   A traced `.dax?raw` import points back to line 1 of the DAX file.
   UI strings, unused imports, and queries sent to a different model contribute
   no usage. Dynamic arguments can leave a `NotAnalyzed` notice. Apps that
@@ -389,7 +390,11 @@ The graph resolves these sites against the selected model.
   `fabric-semanticmodel` connectors from `rayfin/rayfin.yml`. It accepts both
   a mapping with `connector` and a list with `name` and `type`. For both
   shapes the service ID comes from `config.itemId`. Placeholder IDs are
-  ignored. Pass the app with an explicit model or configure `[apps]` when
+  ignored. Discovery reads all profiles. Local scans use `activeProfile`,
+  while a fetched model's service ID can select a unique matching profile.
+  Top-level declarations remain in scope. Without a clear selection, conflicting
+  IDs for one connector still produce a coverage notice.
+  Pass the app with an explicit model or configure `[apps]` when
   connector names and IDs cannot identify the local model.
   In a multi-connector app, the selected model's service ID or model name
   must identify the applicable connector. A direct app/model assignment can
@@ -400,7 +405,8 @@ The graph resolves these sites against the selected model.
   resolves any more — every name it reads was renamed — is not reported.
 - **Composition limits.** The static evaluator follows string concatenation,
   templates, alternative branches, and literal `replace` and `replaceAll`
-  calls. It bounds evaluation depth, work and expansion. Names supplied by
+  calls. Template substitutions can follow decimal integer literals through
+  caller arguments. The reader bounds evaluation depth, work and expansion. Names supplied by
   external services or environment variables can remain unknown. Query logs
   (`--queries-from`) add positive evidence for the captured time window.
 

@@ -86,7 +86,7 @@ pub(super) fn models(path: &Path) -> AppModels {
     if is_data_agent(path) {
         return agent::catalog(path);
     }
-    let mut models = declared_models(path);
+    let mut models = declared_models(path, Profiles::All);
     project_snapshot(path).catalog(&mut models);
     models
 }
@@ -108,12 +108,18 @@ fn trace_snapshots(root: &Path, python: &[PathBuf], files: &[PathBuf]) -> snapsh
     snapshot
 }
 
-fn declared_models(path: &Path) -> AppModels {
+enum Profiles<'a> {
+    All,
+    Active,
+    ServiceId(&'a str),
+}
+
+fn declared_models(path: &Path, profiles: Profiles<'_>) -> AppModels {
     let text = MANIFESTS
         .iter()
         .find_map(|name| fs::read_to_string(path.join(name)).ok())
         .unwrap_or_default();
-    let mut found = manifest_models(&text);
+    let mut found = manifest_models(&text, profiles);
     for file in [DEPLOYED, RAYFIN_MANIFEST] {
         if let Ok(text) = fs::read_to_string(path.join(file)) {
             add_connectors(&text, &mut found);
@@ -208,11 +214,73 @@ impl AppModels {
     }
 }
 
-/// The block-mapping walk behind [`models`]. It reads only the YAML
-/// `fabric.yaml` is written in — `key:` lines nested by indentation — and
-/// collects the children of any `semanticModels:` key with their `itemId`s,
-/// wherever it sits (top level or under a profile).
-fn manifest_models(text: &str) -> AppModels {
+fn semantic_models(
+    section: &serde_json::Value,
+) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    section.get("semanticModels")?.as_object()
+}
+
+/// Discovery needs every deployment. A fetched model can select a different
+/// environment from the active profile in the local checkout.
+impl Profiles<'_> {
+    fn select<'a>(&self, doc: &'a serde_json::Value) -> Option<&'a str> {
+        let profiles = doc.get("profiles")?.as_object()?;
+        match self {
+            Self::All => None,
+            Self::Active => {
+                let name = doc.get("activeProfile")?.as_str()?;
+                profiles.contains_key(name).then_some(name)
+            }
+            Self::ServiceId(id) => {
+                let mut matching = profiles.iter().filter_map(|(name, section)| {
+                    semantic_models(section)?
+                        .values()
+                        .any(|config| {
+                            config["itemId"]
+                                .as_str()
+                                .is_some_and(|item| item.eq_ignore_ascii_case(id))
+                        })
+                        .then_some(name.as_str())
+                });
+                let name = matching.next()?;
+                matching.next().is_none().then_some(name)
+            }
+        }
+    }
+}
+
+fn manifest_models(text: &str, scope: Profiles<'_>) -> AppModels {
+    let Ok(doc) = serde_saphyr::from_str::<serde_json::Value>(text) else {
+        return block_models(text);
+    };
+    let selected = scope.select(&doc);
+    // The tolerant walk preserves declaration order but loses profile identity.
+    // Use it only when collecting all candidates, including ambiguous ones.
+    let mut found = if selected.is_none() {
+        block_models(text)
+    } else {
+        AppModels::default()
+    };
+    let mut read = |profile: Option<&str>, section: &serde_json::Value| {
+        if let Some(models) = semantic_models(section) {
+            for (alias, config) in models {
+                found.connection(profile, alias, config);
+            }
+        }
+    };
+    read(None, &doc);
+    if let Some(profiles) = doc.get("profiles").and_then(|v| v.as_object()) {
+        for (name, section) in profiles {
+            if selected.is_none_or(|active| active == name) {
+                read(Some(name), section);
+            }
+        }
+    }
+    found
+}
+
+/// Recover aliases and item IDs from block mappings even in partial YAML.
+fn block_models(text: &str) -> AppModels {
     let mut found = AppModels::default();
     // The open keys, innermost last, with their indentation.
     let mut stack: Vec<(usize, String)> = Vec::new();
@@ -255,23 +323,6 @@ fn manifest_models(text: &str) -> AppModels {
         }
         if value.is_empty() {
             stack.push((indent, key.to_string()));
-        }
-    }
-    // Also accept inline YAML mappings. The tolerant walk above preserves
-    // declaration order and recovers identifiers from partial manifests.
-    if let Ok(doc) = serde_saphyr::from_str::<serde_json::Value>(text) {
-        let mut read = |profile: Option<&str>, section: &serde_json::Value| {
-            if let Some(models) = section.get("semanticModels").and_then(|v| v.as_object()) {
-                for (alias, config) in models {
-                    found.connection(profile, alias, config);
-                }
-            }
-        };
-        read(None, &doc);
-        if let Some(profiles) = doc.get("profiles").and_then(|v| v.as_object()) {
-            for (name, section) in profiles {
-                read(Some(name), section);
-            }
         }
     }
     found
@@ -346,7 +397,10 @@ pub(super) fn load(
         }
     }
     let snapshot = trace_snapshots(path, &python, &files);
-    let catalog = declared_models(path);
+    let catalog = declared_models(
+        path,
+        service_id.map_or(Profiles::Active, Profiles::ServiceId),
+    );
     let queries = snapshot.for_model(path, names, service_id, &catalog, &mut skips);
     let deployed = path.join(DEPLOYED).is_file();
     let rayfin = deployed || path.join(RAYFIN_MANIFEST).is_file();
@@ -1038,7 +1092,7 @@ impl Lexer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppModels, literals, manifest_models};
+    use super::{AppModels, Profiles, literals, manifest_models};
 
     #[test]
     fn manifest_models_span_profiles_and_skip_placeholder_ids() {
@@ -1062,7 +1116,7 @@ profiles:
         workspaceId: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
         itemId: ABCDEF01-2345-6789-ABCD-EF0123456789
 ";
-        let models = manifest_models(yaml);
+        let models = manifest_models(yaml, Profiles::All);
         assert_eq!(models.aliases, ["sales", "hr"]);
         assert_eq!(
             models.ids_by_alias["sales"],
@@ -1088,14 +1142,14 @@ profiles:
     #[test]
     fn manifest_models_read_a_top_level_section() {
         let yaml = "semanticModels:\n  finance:\n    itemId: 11111111-2222-3333-4444-555555555555\nother:\n  semantic: x\n";
-        let found = manifest_models(yaml);
+        let found = manifest_models(yaml, Profiles::All);
         assert_eq!(found.aliases, ["finance"]);
         assert_eq!(found.item_ids, ["11111111-2222-3333-4444-555555555555"]);
     }
 
     #[test]
     fn rayfin_connectors_merge_with_fabric_profiles_and_only_pair_semantic_models() {
-        let mut models = manifest_models("semanticModels:\n  sales: {}");
+        let mut models = manifest_models("semanticModels:\n  sales: {}", Profiles::All);
         super::add_connectors(
             r#"
 connectors:
@@ -1126,8 +1180,11 @@ connectors:
 
     #[test]
     fn manifest_without_models_reads_empty() {
-        assert_eq!(manifest_models("name: app\n"), AppModels::default());
-        assert_eq!(manifest_models(""), AppModels::default());
+        assert_eq!(
+            manifest_models("name: app\n", Profiles::All),
+            AppModels::default()
+        );
+        assert_eq!(manifest_models("", Profiles::All), AppModels::default());
     }
 
     fn texts(source: &str) -> Vec<(String, bool)> {

@@ -820,3 +820,76 @@ fn direct_and_callback_paths_preserve_independent_arguments_and_confidence() {
     assert!(!possible.contains(&column("Ledger", "Quarter")));
     assert!(graph.roots_of(&column("Ledger", "Account")).is_empty());
 }
+
+#[test]
+fn active_profile_keeps_unscoped_conflicts_and_fetched_ids_select_their_environment() {
+    use ripbi_core::ingest::fabric_app_report;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let dev = "11111111-2222-3333-4444-555555555555";
+    let prod = "22222222-2222-3333-4444-555555555555";
+    std::fs::write(
+        root.join("fabric.yaml"),
+        format!(
+            r#"
+activeProfile: prod
+semanticModels:
+  books: {{itemId: {dev}}}
+profiles:
+  dev:
+    semanticModels:
+      books: {{itemId: {dev}}}
+  prod:
+    semanticModels:
+      books: {{itemId: {prod}}}
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        "client.semanticModel('books').query('EVALUATE VALUES(Ledger[Year])');",
+    )
+    .unwrap();
+    let local = fabric_app_report(root, &["books"], None).unwrap();
+    assert!(
+        local
+            .skips
+            .iter()
+            .any(|n| n.detail.contains("conflicting model IDs"))
+    );
+    assert!(local.value.code[0].uncertain);
+
+    let fetched = fabric_app_report(root, &["books"], Some(dev)).unwrap();
+    assert!(fetched.skips.is_empty(), "{:?}", fetched.skips);
+    assert!(!fetched.value.code[0].uncertain);
+}
+
+#[test]
+fn default_callbacks_keep_unresolved_values_and_overrides_visible() {
+    let dir = production_app();
+    let file = dir.path().join("app.ts");
+    let source = r#"
+        const submit = text => client.semanticModel("books").query(text);
+        function App({send = submit}) { load(send, 2026); }
+        function load(send, year) { send(`EVALUATE FILTER(Ledger, Ledger[Year] = ${year})`); }
+    "#;
+    std::fs::write(&file, source).unwrap();
+    let resolved = report(dir.path()).unwrap();
+    assert!(resolved.skips.is_empty());
+    assert_eq!(
+        resolved.value.code[0].text,
+        "EVALUATE FILTER(Ledger, Ledger[Year] = 2026)"
+    );
+    assert!(!resolved.value.code[0].uncertain);
+
+    for opaque in [
+        source.replace("2026", "externalInput()"),
+        format!("{source}\nApp({{send: externalInput()}});"),
+    ] {
+        std::fs::write(&file, opaque).unwrap();
+        let partial = report(dir.path()).unwrap();
+        assert!(!partial.skips.is_empty());
+        assert!(partial.value.code[0].uncertain);
+    }
+}

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Strict Fabric app scans now resolve connector IDs within the selected
+  profile and trace default query callbacks with integer substitutions.
+  Conflicting bindings and opaque DAX still produce coverage notices.
+
 ## [0.18.0] - 2026-12-14
 
 ### Added
