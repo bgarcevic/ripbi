@@ -135,7 +135,8 @@ profiles:
 "#;
         let single = profiles.split_once("  PP:").unwrap().0;
         let direct = r#"getFabricClient().semanticModel('sales').query(`EVALUATE ROW("Total", CALCULATE([Revenue], 'Orders'[Year] = 2026))`);"#;
-        let wrapped = r#"
+        let wrap = |body: &str| {
+            r#"
             type Query = (dax: string) => Promise<unknown>;
             const fabricQuery: Query = (dax) =>
                 getFabricClient().semanticModel('sales').query(dax, { bypassCache: true });
@@ -143,19 +144,65 @@ profiles:
                 return load(query, 2026);
             }
             function load(query: Query, year: number) {
-                return query(`EVALUATE ROW("Total", CALCULATE([Revenue], 'Orders'[Year] = ${year}))`);
+                BODY
             }
-        "#;
+        "#
+            .replace("BODY", body)
+        };
+        let wrapped = wrap(
+            r#"return query(`EVALUATE ROW("Total", CALCULATE([Revenue], 'Orders'[Year] = ${year}))`);"#,
+        );
+        let entries = wrap(
+            r#"
+            const queries = {
+              total: 'EVALUATE ROW("Total", [Revenue])',
+              years: "EVALUATE VALUES('Orders'[Year])",
+            };
+            return Promise.all(Object.entries(queries).map(([name, dax]) => query(dax)));
+        "#,
+        );
+        let batch = wrap(
+            r#"
+            const queries = {
+              first: 'EVALUATE ROW("Ready", 1)',
+              total: 'EVALUATE ROW("Total", [Revenue])',
+              years: "EVALUATE VALUES('Orders'[Year])",
+            };
+            const entries = Object.entries(queries);
+            const details = entries.filter(([name]) => name !== 'first');
+            return Promise.all(details.slice(0, 4).map(async ([name, dax]) => {
+              await query(dax);
+            }));
+        "#,
+        );
+        let map = wrap(
+            r#"
+            const counts = ['Orders'].map(table => `COUNTROWS('${table}')`).join(' + ');
+            return query(`EVALUATE ROW("Count", ${counts}, "Total", [Revenue], "Year", MAX('Orders'[Year]))`);
+        "#,
+        );
+        let nested = wrap(
+            r#"
+            const base = `COUNTROWS('Orders')`;
+            const total = `IF(MAX('Orders'[Year]) > 2026, ${base}, ${base})`;
+            const catalogQueries = { orders: `EVALUATE ROW("Count", ${total}, "Value", [Revenue])` };
+            return query(catalogQueries.orders);
+        "#,
+        );
         let args = ScanArgs {
             json: true,
             allow_no_reports: true,
             ..broken_strict(model, temp.0.clone())
         };
-        for (case, yaml, source) in [
-            ("control", single, direct),
-            ("profiles", profiles, direct),
-            ("wrapper", single, wrapped),
-            ("combined", profiles, wrapped),
+        for (case, yaml, source, roots) in [
+            ("control", single, direct, 2),
+            ("profiles", profiles, direct, 2),
+            ("wrapper", single, &wrapped, 2),
+            ("combined", profiles, &wrapped, 2),
+            ("entries", single, &entries, 2),
+            ("batch", single, &batch, 2),
+            ("map", single, &map, 3),
+            ("nested", single, &nested, 3),
         ] {
             temp.write("app/fabric.yaml", yaml);
             temp.write("app/src/App.tsx", source);
@@ -164,7 +211,7 @@ profiles:
             let scan = json_payload(&stdout);
             assert_eq!(scan["reports"].as_array().unwrap().len(), 1);
             assert_eq!(scan["skips"]["count"], 0);
-            assert_eq!(scan["summary"]["roots"], 2);
+            assert_eq!(scan["summary"]["roots"], roots, "{case}");
             assert_eq!(scan["summary"]["reachable"], 3);
             assert_eq!(scan["summary"]["broken_total"], 0);
             let inventory = ScanArgs {
