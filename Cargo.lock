@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-app"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "regex",
  "ripbi-core",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-core"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-service"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "base64 0.23.1",
  "oauth2",
@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "ripbi-xpress9"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "cc",
 ]
