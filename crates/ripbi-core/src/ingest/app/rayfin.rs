@@ -506,6 +506,12 @@ struct Sink<'a> {
 }
 type Frames<'a> = Vec<(Site<'a>, Site<'a>)>;
 
+enum CallbackBinding {
+    Default,
+    PossibleOverride,
+    Positional,
+}
+
 #[derive(Default)]
 struct Values {
     texts: Vec<CodeLiteral>,
@@ -622,15 +628,17 @@ impl<'a> Program<'a> {
         frames: &Frames<'a>,
         steps: &mut usize,
         depth: usize,
+        interpolation: bool,
     ) -> Result<Values, Site<'a>> {
         if *steps == 0 || depth > 64 {
             return Ok(Values::unknown());
         }
         *steps -= 1;
-        let ev = |n, k: &[String], steps: &mut usize| self.eval(n, k, frames, steps, depth + 1);
+        let ev =
+            |n, k: &[String], steps: &mut usize| self.eval(n, k, frames, steps, depth + 1, false);
         let next = |value, mut prefix: Vec<String>, steps: &mut usize| {
             prefix.extend_from_slice(keys);
-            ev(value, &prefix, steps)
+            self.eval(value, &prefix, frames, steps, depth + 1, interpolation)
         };
         if keys.first().is_some_and(|key| key == CONNECTOR_HANDLE) {
             if self.is_semantic_model_call(s)
@@ -653,6 +661,21 @@ impl<'a> Program<'a> {
             }
         }
         match s.kind() {
+            // Only coerce a number to text inside a template. A numeric
+            // query argument or the operands of JS addition aren't strings.
+            "number" if interpolation && keys.is_empty() => {
+                let text = self.text(s);
+                // Only plain decimal integers that round-trip through JS Number.
+                if (text == "0" || !text.starts_with('0'))
+                    && text.parse::<u64>().is_ok_and(|n| n < (1 << 53))
+                {
+                    return Ok(Values {
+                        texts: vec![self.literal(s, text.into())],
+                        incomplete: false,
+                    });
+                }
+                Ok(Values::unknown())
+            }
             "identifier" | "shorthand_property_identifier" => match self.symbol(s) {
                 Some(Definition::Expr(value, fields)) => next(value, fields, steps),
                 Some(Definition::Parameter(owner, pos, fields)) => {
@@ -778,10 +801,14 @@ impl<'a> Program<'a> {
                         }
                         "template_substitution" => {
                             let replacement = match child.child(0) {
-                                Some(n) => match ev(n, &[], steps) {
-                                    Err(f) if !self.callers.contains_key(&f) => Values::unknown(),
-                                    other => other?,
-                                },
+                                Some(n) => {
+                                    match self.eval(n, &[], frames, steps, depth + 1, true) {
+                                        Err(f) if !self.callers.contains_key(&f) => {
+                                            Values::unknown()
+                                        }
+                                        other => other?,
+                                    }
+                                }
                                 None => Values::unknown(),
                             };
                             values.append(&replacement);
@@ -820,7 +847,7 @@ impl<'a> Program<'a> {
             | "non_null_expression"
             | "await_expression"
             | "satisfies_expression" => match s.child(0) {
-                Some(n) => ev(n, keys, steps),
+                Some(n) => self.eval(n, keys, frames, steps, depth + 1, interpolation),
                 None => Ok(Values::unknown()),
             },
             "ternary_expression" => {
@@ -965,15 +992,59 @@ impl<'a> Program<'a> {
         };
         let mut values = Values::default();
         for r in returns {
-            values.extend(self.eval(*r, keys, frames, steps, depth + 1)?);
+            values.extend(self.eval(*r, keys, frames, steps, depth + 1, false)?);
         }
         Ok(values)
     }
 
-    /// Follow a callback passed as a positional argument. Keep the helper's
-    /// invocation in the frame so its other arguments stay paired with the
-    /// callback. Default callbacks can be overridden by the runtime.
-    fn callback_frames(&self, target: Site<'a>, steps: &mut usize) -> Vec<Frames<'a>> {
+    /// A declared fallback gives a concrete path into the SDK. Keep it as
+    /// candidate evidence if a caller can supply a different implementation.
+    fn default_binding(
+        &self,
+        owner: Site<'a>,
+        pos: usize,
+        keys: &[String],
+        target: Site<'a>,
+        steps: &mut usize,
+    ) -> Option<CallbackBinding> {
+        let [key] = keys else { return None };
+        let &value = self.defaults.get(&(owner, key.clone()))?;
+        if self.unwrap(value) != target {
+            return None;
+        }
+        for caller in self.callers.get(&owner).into_iter().flatten() {
+            *steps = steps.saturating_sub(1);
+            if *steps == 0 {
+                return None;
+            }
+            let Some(props) = caller.arg(pos) else {
+                continue;
+            };
+            let props = self.unwrap(props);
+            *steps = steps.saturating_sub(props.node.named_child_count());
+            if *steps == 0 || props.kind() != "object" {
+                return Some(CallbackBinding::PossibleOverride);
+            }
+            for field in props.children() {
+                let name = field.field("key").unwrap_or(field);
+                if field.kind() == "spread_element"
+                    || name.kind() == "computed_property_name"
+                    || self.text(name).trim_matches(['\'', '"']) == key
+                        && self.unwrap(field.field("value").unwrap_or(field)) != target
+                {
+                    return Some(CallbackBinding::PossibleOverride);
+                }
+            }
+        }
+        Some(CallbackBinding::Default)
+    }
+
+    /// Keep a helper's arguments paired with the callback it received.
+    fn callback_frames(
+        &self,
+        target: Site<'a>,
+        steps: &mut usize,
+    ) -> Vec<(Frames<'a>, CallbackBinding)> {
         let mut paths = Vec::new();
         for &call in &self.callbacks {
             if *steps == 0 || paths.len() >= 4096 {
@@ -986,14 +1057,10 @@ impl<'a> Program<'a> {
             let Some(Definition::Parameter(owner, pos, keys)) = self.symbol(name) else {
                 continue;
             };
-            if self
-                .defaults
-                .get(&(owner, self.text(name).to_owned()))
-                .is_some_and(|&value| self.unwrap(value) == target)
-            {
-                paths.push(vec![(target, call)]);
-            }
             if !keys.is_empty() {
+                if let Some(binding) = self.default_binding(owner, pos, &keys, target, steps) {
+                    paths.push((vec![(target, call)], binding));
+                }
                 continue;
             }
             for &caller in self.callers.get(&owner).into_iter().flatten() {
@@ -1003,16 +1070,18 @@ impl<'a> Program<'a> {
                 *steps -= 1;
                 let Some(arg) = caller.arg(pos) else { continue };
                 let arg = self.unwrap(arg);
-                let default = if arg.kind() == "identifier"
-                    && let Some(Definition::Parameter(scope, _, _)) = self.symbol(arg)
+                let binding = if arg == target {
+                    CallbackBinding::Positional
+                } else if arg.kind() == "identifier"
+                    && let Some(Definition::Parameter(scope, index, fields)) = self.symbol(arg)
+                    && let Some(binding) =
+                        self.default_binding(scope, index, &fields, target, steps)
                 {
-                    self.defaults.get(&(scope, self.text(arg).to_owned()))
+                    binding
                 } else {
-                    None
+                    continue;
                 };
-                if arg == target || default.is_some_and(|&value| self.unwrap(value) == target) {
-                    paths.push(vec![(owner, caller), (target, call)]);
-                }
+                paths.push((vec![(owner, caller), (target, call)], binding));
             }
         }
         paths
@@ -1024,7 +1093,14 @@ impl<'a> Program<'a> {
         frames: &Frames<'a>,
         steps: &mut usize,
     ) -> Result<(String, Values), Site<'a>> {
-        let route = self.eval(s.receiver, &[CONNECTOR_HANDLE.into()], frames, steps, 0)?;
+        let route = self.eval(
+            s.receiver,
+            &[CONNECTOR_HANDLE.into()],
+            frames,
+            steps,
+            0,
+            false,
+        )?;
         // An unknown receiver still provides candidate DAX, never a confirmed route.
         let alias = route.single().unwrap_or_default();
         let keys = if s.object_argument {
@@ -1034,7 +1110,7 @@ impl<'a> Program<'a> {
         };
         Ok((
             alias.to_owned(),
-            self.eval(s.query, &keys, frames, steps, 0)?,
+            self.eval(s.query, &keys, frames, steps, 0, false)?,
         ))
     }
 }
@@ -1124,14 +1200,17 @@ pub(super) fn trace(
                             next.push((f, call));
                             work.push((next, possible));
                         }
-                    } else {
-                        incomplete = true;
                     }
                     // A direct call does not rule out a second path through a
-                    // callback. Keep each helper's actual arguments together.
-                    for path in program.callback_frames(f, &mut steps) {
-                        incomplete = true;
+                    // callback. A callback can be fully traced even though
+                    // its execution at runtime remains conditional.
+                    let paths = program.callback_frames(f, &mut steps);
+                    incomplete |= paths.is_empty() && !program.callers.contains_key(&f);
+                    incomplete |= paths.len() >= 4096;
+                    for (path, binding) in paths {
+                        incomplete |= matches!(binding, CallbackBinding::PossibleOverride);
                         if work.len() >= 4096 {
+                            incomplete = true;
                             break;
                         }
                         if frames.len() + path.len() > 40
@@ -1139,11 +1218,15 @@ pub(super) fn trace(
                                 .iter()
                                 .any(|(owner, _)| frames.iter().any(|(prev, _)| prev == owner))
                         {
+                            incomplete = true;
                             continue;
                         }
                         let mut next = frames.clone();
                         next.extend(path);
-                        work.push((next, true));
+                        work.push((
+                            next,
+                            possible || !matches!(binding, CallbackBinding::Default),
+                        ));
                     }
                     incomplete |= steps == 0;
                 }
@@ -1255,7 +1338,7 @@ impl Program<'_> {
                 {
                     continue;
                 }
-                if let Ok(values) = self.eval(site, &[], &vec![], &mut steps, 0) {
+                if let Ok(values) = self.eval(site, &[], &vec![], &mut steps, 0, false) {
                     for mut lit in values.texts {
                         if !is_dax(&lit.text) || !scalar_interpolations(&lit.text) {
                             continue;

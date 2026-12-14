@@ -103,6 +103,101 @@ mod fabric_app_pairing {
     }
 
     #[test]
+    fn strict_app_scans_trace_profile_and_wrapper_without_hiding_opaque_dax() {
+        let temp = TempDir::new("app-strict");
+        let model = temp.mkdir("Sales.SemanticModel");
+        temp.write(
+            "Sales.SemanticModel/definition.pbism",
+            r#"{"version":"4.0"}"#,
+        );
+        temp.write(
+            "Sales.SemanticModel/definition/model.tmdl",
+            "model Sales\nref table Orders\n",
+        );
+        temp.write(
+            "Sales.SemanticModel/definition/tables/Orders.tmdl",
+            "table Orders\n\tcolumn Year\n\t\tdataType: int64\n\t\tsourceColumn: Year\n\tmeasure Revenue = 1\n\tmeasure Unused = 0\n",
+        );
+        let profiles = r#"activeProfile: DEV
+profiles:
+  DEV:
+    semanticModels:
+      sales:
+        itemId: 20000000-0000-4000-8000-000000000001
+  PP:
+    semanticModels:
+      sales:
+        itemId: 20000000-0000-4000-8000-000000000002
+  PROD:
+    semanticModels:
+      sales:
+        itemId: 20000000-0000-4000-8000-000000000003
+"#;
+        let single = profiles.split_once("  PP:").unwrap().0;
+        let direct = r#"getFabricClient().semanticModel('sales').query(`EVALUATE ROW("Total", CALCULATE([Revenue], 'Orders'[Year] = 2026))`);"#;
+        let wrapped = r#"
+            type Query = (dax: string) => Promise<unknown>;
+            const fabricQuery: Query = (dax) =>
+                getFabricClient().semanticModel('sales').query(dax, { bypassCache: true });
+            export function App({ query = fabricQuery }: { query?: Query }) {
+                return load(query, 2026);
+            }
+            function load(query: Query, year: number) {
+                return query(`EVALUATE ROW("Total", CALCULATE([Revenue], 'Orders'[Year] = ${year}))`);
+            }
+        "#;
+        let args = ScanArgs {
+            json: true,
+            allow_no_reports: true,
+            ..broken_strict(model, temp.0.clone())
+        };
+        for (case, yaml, source) in [
+            ("control", single, direct),
+            ("profiles", profiles, direct),
+            ("wrapper", single, wrapped),
+            ("combined", profiles, wrapped),
+        ] {
+            temp.write("app/fabric.yaml", yaml);
+            temp.write("app/src/App.tsx", source);
+            let (exit, stdout, stderr) = run_scan(&args, &temp.0, "");
+            assert_eq!(exit, 0, "{case}: {stdout} {stderr}");
+            let scan = json_payload(&stdout);
+            assert_eq!(scan["reports"].as_array().unwrap().len(), 1);
+            assert_eq!(scan["skips"]["count"], 0);
+            assert_eq!(scan["summary"]["roots"], 2);
+            assert_eq!(scan["summary"]["reachable"], 3);
+            assert_eq!(scan["summary"]["broken_total"], 0);
+            let inventory = ScanArgs {
+                broken: false,
+                ..args.clone()
+            };
+            let (_, stdout, _) = run_scan(&inventory, &temp.0, "");
+            let inventory = json_payload(&stdout);
+            assert_eq!(inventory["unused"].as_array().unwrap().len(), 1);
+            assert_eq!(inventory["unused"][0]["id"], "'Orders'[Unused]");
+        }
+
+        temp.write(
+            "app/src/App.tsx",
+            &wrapped.replace("[Year]", "[MissingYear]"),
+        );
+        let (exit, stdout, stderr) = run_scan(&args, &temp.0, "");
+        assert_eq!(exit, 1, "{stdout} {stderr}");
+        assert_eq!(json_payload(&stdout)["summary"]["broken_total"], 1);
+
+        temp.write("app/fabric.yaml", single);
+        temp.write(
+            "app/src/App.tsx",
+            "getFabricClient().semanticModel('sales').query(externalInput());",
+        );
+        let (exit, stdout, _) = run_scan(&args, &temp.0, "");
+        assert_eq!(exit, 2);
+        let scan = json_payload(&stdout);
+        assert_eq!(scan["skips"]["count"], 1);
+        assert_eq!(scan["skips"]["notices"][0]["kind"], "not_analyzed");
+    }
+
+    #[test]
     fn an_app_bound_to_another_model_is_ignored_not_checked() {
         let temp = two_models("app-pair-other", "x");
         let args = broken_strict(temp.0.join("Y.SemanticModel"), temp.0.join("reports"));
