@@ -972,8 +972,20 @@ pub(crate) fn disclosure(ui: &mut egui::Ui, open: bool, name: &str) -> bool {
     let action = if open { "Collapse" } else { "Expand" };
     let label = format!("{action} {name}");
     let button = ui
-        .small_button(if open { "▼" } else { "▶" })
+        .add(
+            egui::Button::new("")
+                .frame_when_inactive(false)
+                .min_size(egui::vec2(24.0, 22.0)),
+        )
         .on_hover_text(&label);
+    let openness = ui.ctx().animate_bool(button.id.with(name), open);
+    let rotation = egui::emath::Rot2::from_angle(openness * std::f32::consts::FRAC_PI_2);
+    let point = |x, y| button.rect.center() + rotation * egui::vec2(x, y);
+    let stroke = egui::Stroke::new(1.5, ui.style().interact(&button).fg_stroke.color);
+    ui.painter()
+        .line_segment([point(-2.0, -4.0), point(2.0, 0.0)], stroke);
+    ui.painter()
+        .line_segment([point(2.0, 0.0), point(-2.0, 4.0)], stroke);
     ui.ctx()
         .accesskit_node_builder(button.id, |node| node.set_label(label));
     button.clicked()

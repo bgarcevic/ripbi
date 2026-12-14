@@ -121,7 +121,7 @@ impl App {
         let busy = self.fetch.is_some();
         let card = egui::Frame::group(ui.style())
             .fill(ui.visuals().panel_fill)
-            .corner_radius(10)
+            .corner_radius(crate::theme::RADIUS)
             .inner_margin(16);
         if self
             .tenant
@@ -138,7 +138,7 @@ impl App {
             .map_or("Choose a tenant model", |preview| {
                 preview.model.name.as_str()
             });
-        ui.heading(RichText::new(title).size(30.0).strong());
+        ui.heading(RichText::new(title).size(26.0).strong());
         ui.add_space(6.0);
         if ui
             .add_enabled_ui(!busy, |ui| self.microsoft_account(ui))
@@ -280,9 +280,7 @@ impl App {
 fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).color(egui::Color32::WHITE))
-            .min_size(crate::SETUP_ACTION_SIZE)
-            .fill(egui::Color32::from_rgb(35, 105, 66)),
+        crate::theme::primary(label).min_size(crate::SETUP_ACTION_SIZE),
     )
     .clicked()
 }

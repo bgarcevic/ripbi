@@ -583,7 +583,10 @@ fn picker(
 mod tests {
     use super::*;
     use eframe::egui::accesskit::Role;
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
     use std::{
         path::Path,
         time::{Duration, Instant},
@@ -598,7 +601,8 @@ mod tests {
             .with_context_setup(|ctx| {
                 ctx.add_font_provider(Arc::new(
                     egui_system_font_provider::SystemFontProvider::new(),
-                ))
+                ));
+                crate::styled(ctx);
             })
             .build_eframe(|_| crate::App::default());
         assert!(
@@ -679,6 +683,17 @@ mod tests {
                 .is_none()
         );
 
+        // Filter paths can finish loading before report discovery does.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while harness
+            .get_by_label("Analyze model")
+            .accesskit_node()
+            .is_disabled()
+        {
+            assert!(Instant::now() < deadline, "report discovery timed out");
+            std::thread::sleep(Duration::from_millis(5));
+            harness.step();
+        }
         harness.get_by_label("Analyze model").click();
         harness.run_ok();
         wait_for(&mut harness, "Last scan checked 1 report");

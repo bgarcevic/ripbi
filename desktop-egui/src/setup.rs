@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use eframe::egui::{self, Color32, RichText, ScrollArea};
+use eframe::egui::{self, RichText, ScrollArea};
 
 use crate::{App, analysis, file_name, model_display_name};
 
@@ -188,7 +188,7 @@ impl App {
         let standalone_rdl = ripbi_core::ingest::is_rdl(&model);
         ui.heading(
             RichText::new(model_display_name(&model))
-                .size(30.0)
+                .size(26.0)
                 .strong(),
         );
         ui.horizontal_wrapped(|ui| {
@@ -199,12 +199,12 @@ impl App {
         if self.model.as_ref() != Some(&model) {
             return;
         }
-        ui.add_space(16.0);
+        ui.add_space(8.0);
         let scan_ready = self.scan_readiness(ui.ctx()).is_ok();
         let card = egui::Frame::group(ui.style())
             .fill(ui.visuals().panel_fill)
-            .inner_margin(16)
-            .corner_radius(10);
+            .inner_margin(egui::Margin::symmetric(16, 10))
+            .corner_radius(crate::theme::RADIUS);
         let retry = card
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -249,20 +249,16 @@ impl App {
                 ui.weak("The scan inputs match the last scan.");
             }
         }
-        ui.add_space(14.0);
+        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            let primary = egui::Button::new(
-                RichText::new(if after_scan {
-                    "Analyze again"
-                } else if standalone_rdl {
-                    "Analyze reports"
-                } else {
-                    "Analyze model"
-                })
-                .color(Color32::WHITE),
-            )
-            .min_size(crate::SETUP_ACTION_SIZE)
-            .fill(Color32::from_rgb(35, 105, 66));
+            let primary = crate::theme::primary(if after_scan {
+                "Analyze again"
+            } else if standalone_rdl {
+                "Analyze reports"
+            } else {
+                "Analyze model"
+            })
+            .min_size(crate::SETUP_ACTION_SIZE);
             if ui.add_enabled(ready, primary).clicked() {
                 self.start(ui.ctx());
             }
