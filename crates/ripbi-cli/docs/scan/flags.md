@@ -12,6 +12,7 @@ Add `--summary` for counts, `--type measure` to investigate measures, or
 | `--report <PATH>` | Add a report, a project’s reports, or a supported consumer such as an Excel workbook. Repeat the flag for multiple inputs. It replaces the list in `ripbi.toml`. |
 | `--queries-from <PATH>` | Include objects named by queries in a workspace-monitoring export. See [Logged queries](queries.md) for accepted formats. |
 | `--queries-item <NAME>` | Choose the model in the query log by name or item ID. Useful when the model has a different name locally. |
+| `--ignore-keep` | Check usage without [`ripbi_keep` annotations](keep.md). This applies to both sides of a comparison. |
 | `--stats-from <PATH>` | Add storage sizes from an ABF, a PBIX saved with data, or a VertiPaq Analyzer export (`.vpax`). Use `none` to turn off automatic cache detection. See [Storage sizes](storage.md). |
 | `--allow-no-reports` | Skip models that have no connected reports. A skipped run exits `0`, writes a notice to stderr unless quiet, and leaves stdout empty. |
 

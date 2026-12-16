@@ -34,6 +34,7 @@ pub struct ScanOptions {
     pub stats_from: Option<PathBuf>,
     pub queries_from: Option<PathBuf>,
     pub queries_item: String,
+    pub ignore_keep: bool,
 }
 
 pub type MemberTotals = std::collections::BTreeMap<&'static str, usize>;
@@ -242,6 +243,7 @@ fn scan_request(deps: &DepsRequest) -> ScanRequest {
         reports,
         queries_from: deps.queries_from.clone(),
         queries_item: deps.queries_item.clone(),
+        ignore_keep: deps.ignore_keep,
         no_input: true,
         verbose: true,
         with_tables: true,
@@ -411,6 +413,7 @@ fn scan_with(
     cancelled: Option<&AtomicBool>,
 ) -> Result<Analysis, String> {
     deps.queries_from = options.queries_from.clone();
+    deps.ignore_keep = options.ignore_keep;
     let item = options.queries_item.trim();
     deps.queries_item = (!item.is_empty()).then(|| item.to_owned());
     let mut request = scan_request(&deps);
@@ -591,6 +594,30 @@ mod tests {
         let diff = changed.output.compare.unwrap();
         assert_eq!(diff.existing, 0);
         assert!(diff.fixed.iter().any(|entry| entry.id == "'Sales'[Total]"));
+    }
+
+    #[test]
+    fn ignoring_a_kept_table_updates_scan_and_inventory_for_this_run() {
+        let project = tempfile::tempdir().unwrap();
+        copy_tree(&mini_project(), project.path());
+        let model = project.path().join("Mini.pbip");
+        let sales = project
+            .path()
+            .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+        let text = fs::read_to_string(&sales).unwrap();
+        fs::write(&sales, format!("{text}\n\tannotation ripbi_keep = Excel\n")).unwrap();
+        let options = ScanOptions {
+            ignore_keep: true,
+            ..ScanOptions::default()
+        };
+        let analysis = run_with_options(&model, &[], &options).unwrap();
+        assert_eq!(analysis.output.kept, 0);
+        assert_eq!(analysis.output.reported(), 2);
+        assert!(analysis.unused_ids().contains("'Sales'[Legacy Total]"));
+
+        let normal = run(&model, &[]).unwrap();
+        assert_eq!(normal.output.kept, 1);
+        assert!(normal.unused_ids().is_empty());
     }
 
     #[test]

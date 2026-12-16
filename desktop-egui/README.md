@@ -139,6 +139,10 @@ standalone RDL. Choose **Edit inputs** to change a completed scan.
 - **Choose query log…** includes observed DAX and MDX usage from a workspace
   monitoring export. For a log covering multiple models, enter the model name
   or item ID. The scan and lineage use the same evidence. [Query export formats](../crates/ripbi-cli/docs/scan/queries.md)
+- **Ignore ripbi_keep annotations** checks usage without changing the model.
+  The scan, baseline, Inventory and Lineage all use this setting. Reports,
+  logged queries and project ignore rules still apply. Clear the checkbox
+  and analyze again to honor [keep annotations](../crates/ripbi-cli/docs/scan/keep.md).
 
 Clearing an evidence file restores the project defaults from `ripbi.toml`
 and automatic storage detection. Choose **Analyze again** to apply changes.

@@ -21,8 +21,8 @@ use crate::discover;
 use crate::error::ScanError;
 use crate::output::{KINDS, SkipNoticeOut, kind_of};
 use crate::scan::{
-    Observer, Stage, TargetInput, analysis_inputs, load_query_log, query_log_item, query_log_path,
-    skip_notice_out,
+    Observer, Stage, TargetInput, analysis_inputs, build_graph, load_query_log, query_log_item,
+    query_log_path, skip_notice_out,
 };
 
 /// Everything one exploration is asked to do. `Default` is the overview of
@@ -44,6 +44,8 @@ pub struct DepsRequest {
     pub queries_from: Option<PathBuf>,
     /// `--queries-item`: the model's name in a multi-model log.
     pub queries_item: Option<String>,
+    /// Exclude `ripbi_keep` annotations from usage and impact.
+    pub ignore_keep: bool,
     /// `--dependencies`: the upstream view (neither flag means both).
     pub dependencies: bool,
     /// `--impact`: the downstream view (neither flag means both).
@@ -279,9 +281,14 @@ fn load_inner(
 
     // Analysis is core's job; this module only chooses slices and asks for
     // them by name.
-    observer.stage(Stage::Graph);
     let report_refs: Vec<&ReportModel> = reports.iter().collect();
-    let graph = DependencyGraph::build_with_queries(&model.value, &report_refs, &query_log);
+    let graph = build_graph(
+        &model.value,
+        &report_refs,
+        &query_log,
+        request.ignore_keep,
+        observer,
+    )?;
     let mut metadata = std::collections::HashMap::new();
     let mut expressions = std::collections::HashMap::new();
     if interactive {

@@ -155,6 +155,7 @@ fn request(args: &DepsArgs, cwd: &Path) -> DepsRequest {
         reports,
         queries_from: args.queries_from.clone(),
         queries_item: args.queries_item.clone(),
+        ignore_keep: args.ignore_keep,
         dependencies: args.dependencies,
         impact: args.impact,
         depth: args.depth.clone(),

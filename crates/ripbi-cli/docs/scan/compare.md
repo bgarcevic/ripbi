@@ -34,7 +34,8 @@ appears in output. JSON keeps the directory in `compare.root`.
 An existing finding becomes part of the baseline once your change merges.
 For a measure that must stay, such as one an external workbook uses, add a
 [`ripbi_keep` annotation](keep.md). When a comparison finds new unused
-objects, ripbi prints a reminder on stderr unless you use `--json` or `-q`.
+objects, ripbi prints a reminder on stderr unless you use `--json`, `-q`, or
+`--ignore-keep`. With `--ignore-keep`, both checkouts ignore annotations.
 
 ## How the two scans match
 

@@ -126,7 +126,8 @@ and later releases can add fields.
   `summary.ignored` counts findings suppressed by `[scan].ignore` — unused objects,
   broken artifacts, and broken bindings alike. `summary.kept` counts the objects a
   `ripbi_keep` model annotation keeps (a kept table counts once) — roots, so never in
-  `unused` (see [Keeping objects on purpose](keep.md)). `summary.queried`
+  `unused` (see [Keeping objects on purpose](keep.md)). With `--ignore-keep`,
+  `summary.kept` is `0`. `summary.queried`
   counts the objects `--queries-from` logged queries name directly — roots too, and `0`
   without a log (see [Logged queries](queries.md)). On a model with
   auto date/time machinery, the remaining gap between `unused` and `unused_total` is

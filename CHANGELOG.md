@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Use `--ignore-keep` with `ripbi scan` or `ripbi deps` to check usage
+  without `ripbi_keep` annotations. In desktop, select **Ignore ripbi_keep
+  annotations** under **Comparison and evidence**. The model stays unchanged.
+
 ## [0.18.2] - 2026-12-14
 
 ### Fixed

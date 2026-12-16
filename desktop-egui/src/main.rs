@@ -2321,6 +2321,9 @@ fn summary(ui: &mut egui::Ui, analysis: &Analysis, counts: &BTreeMap<&str, usize
                 .small()
                 .weak(),
             );
+            if analysis.options.ignore_keep {
+                ui.label("This scan ignored ripbi_keep annotations.");
+            }
             if analysis.query_logged {
                 ui.label(format!(
                     "{} referenced directly by logged queries",

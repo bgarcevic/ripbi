@@ -385,6 +385,17 @@ Kept
     }
 
     #[test]
+    fn ignore_keep_leaves_the_model_dependency_in_impact() {
+        let dir = kept_project("annotation ripbi_keep = Excel");
+        let out = run(&dir, "'Sales'[Legacy]", |args| {
+            args.impact = true;
+            args.ignore_keep = true;
+        });
+        assert!(out.contains("'Sales'[Legacy Total]  measure"), "{out}");
+        assert!(!out.contains("Kept"), "{out}");
+    }
+
+    #[test]
     fn the_kept_object_itself_shows_its_reason_and_empty_reasons_say_so() {
         let dir = kept_project("annotation ripbi_keep =");
         let out = run(&dir, "'Sales'[Legacy Total]", |args| args.impact = true);

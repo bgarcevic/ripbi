@@ -754,6 +754,7 @@ mod tests {
             unused_raw: findings.len(),
             ignored: 0,
             kept: 0,
+            ignore_keep: false,
             queried: 0,
             possibly_used: vec![],
             filtered_out: 0,

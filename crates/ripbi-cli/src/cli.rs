@@ -153,6 +153,10 @@ pub struct DepsArgs {
     #[arg(long, value_name = "NAME")]
     pub queries_item: Option<String>,
 
+    /// Ignore ripbi_keep annotations when showing impact.
+    #[arg(long)]
+    pub ignore_keep: bool,
+
     /// Show what the object relies on, upstream.
     #[arg(long)]
     pub dependencies: bool,
@@ -725,6 +729,10 @@ pub struct ScanArgs {
     /// The model's name or item id in the query log; defaults to the model's folder or file name.
     #[arg(long, value_name = "NAME")]
     pub queries_item: Option<String>,
+
+    /// Ignore ripbi_keep annotations when checking which objects are used.
+    #[arg(long)]
+    pub ignore_keep: bool,
 
     /// Rerun this scan in another checkout; report and gate only on findings new since it.
     #[arg(long, value_name = "DIR")]

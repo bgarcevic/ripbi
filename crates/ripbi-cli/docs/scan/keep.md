@@ -30,3 +30,22 @@ reason and the objects that depend on the field, run
 For a family of findings you just want to hide, use [`[scan].ignore`](../config.md).
 An ignore pattern suppresses matching findings. An annotation also keeps the
 inputs the object needs.
+
+## Check usage without annotations
+
+To see which objects rely on annotations alone, compare a normal scan with
+one that ignores them.
+
+```sh
+ripbi scan Sales.pbip
+ripbi scan Sales.pbip --ignore-keep
+```
+
+In the second run, `[Excel Margin %]` and its inputs can appear as unused if
+nothing else uses them. Report references, logged queries, security roles
+and `[scan].ignore` still apply. The model stays unchanged. With
+`--compare-root`, both scans ignore annotations.
+
+Review the reasons before removing any newly listed objects. The Finance
+workbook may still need that measure. This also applies when you
+[export removal candidates](tx-rm.md) with `--ignore-keep`.
