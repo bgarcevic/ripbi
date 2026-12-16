@@ -179,6 +179,8 @@ pub struct CompareOut {
     pub unverified: Vec<Entry>,
     /// Findings of the other checkout this scan no longer detects at all.
     pub fixed: Vec<Entry>,
+    /// Visuals to review for changed and deleted measures, independent of findings.
+    pub impact: Option<crate::compare::impact::Impact>,
 }
 
 /// The on-disk cost of the reported findings (issue #122).

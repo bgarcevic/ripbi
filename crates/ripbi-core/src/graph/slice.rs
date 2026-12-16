@@ -9,14 +9,14 @@
 //! its [`Provenance`] — the strong/weak-pass predicates stay private to
 //! reachability.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use petgraph::Direction;
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 
 use super::DependencyGraph;
-use super::provenance::Provenance;
+use super::provenance::{BindingEdge, Provenance};
 use crate::identity::ObjectId;
 
 /// One dependency edge of a slice, in graph orientation: `from` uses `to`, and
@@ -108,49 +108,75 @@ impl DependencyGraph {
         self.graph.edge_count()
     }
 
-    /// One BFS over `direction` edges from `root`, then the induced edge set
-    /// over the visited nodes in both directions.
-    fn slice(&self, root: &ObjectId, depth: Option<usize>, direction: Direction) -> DepSlice {
-        let Some(&start) = self.nodes.get(root) else {
-            return DepSlice {
-                root: root.clone(),
-                depth,
-                nodes: Vec::new(),
-                edges: Vec::new(),
+    /// Downstream visual bindings with their input report index and one
+    /// shortest path from `root` to the bound object (inclusive). Uses the
+    /// same edges as [Self::impact_of] without assembling an induced subgraph.
+    pub fn visual_impact<'a>(
+        &'a self,
+        root: &ObjectId,
+    ) -> Vec<(usize, &'a BindingEdge, Vec<&'a ObjectId>)> {
+        let parents = self.traverse(root, None, Direction::Incoming);
+        let mut bindings = Vec::new();
+        let mut reached: Vec<_> = parents.keys().copied().collect();
+        reached.sort_unstable();
+        for index in reached {
+            let Some(sites) = self.visual_roots.get(&index) else {
+                continue;
             };
-        };
-        let max = depth.unwrap_or(usize::MAX);
+            let mut path = vec![&self.graph[index]];
+            let mut current = index;
+            while let Some(&Some(parent)) = parents.get(&current) {
+                current = parent;
+                path.push(&self.graph[current]);
+            }
+            path.reverse();
+            for &(report, site) in sites {
+                if let Provenance::Binding(edge) = &self.roots[site].1 {
+                    bindings.push((report, edge.as_ref(), path.clone()));
+                }
+            }
+        }
+        bindings
+    }
 
-        // Breadth-first with minimum edge distance, so a node reached at two
-        // depths stays at the shorter one. The visited set is the cycle break.
-        let mut level: HashMap<NodeIndex, usize> = HashMap::from([(start, 0)]);
-        let mut queue: VecDeque<(NodeIndex, usize)> = VecDeque::from([(start, 0)]);
+    /// The first parent found by BFS gives minimum distance and breaks cycles.
+    fn traverse(
+        &self,
+        root: &ObjectId,
+        depth: Option<usize>,
+        direction: Direction,
+    ) -> HashMap<NodeIndex, Option<NodeIndex>> {
+        let Some(&start) = self.nodes.get(root) else {
+            return HashMap::new();
+        };
+        let mut parents = HashMap::from([(start, None)]);
+        let mut queue = VecDeque::from([(start, 0)]);
         while let Some((index, distance)) = queue.pop_front() {
-            if distance == max {
+            if Some(distance) == depth {
                 continue;
             }
-            for edge in self.graph.edges_directed(index, direction) {
-                let other = match direction {
-                    Direction::Outgoing => edge.target(),
-                    Direction::Incoming => edge.source(),
-                };
-                if level.insert(other, distance + 1).is_none() {
+            for other in self.graph.neighbors_directed(index, direction) {
+                if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(other) {
+                    entry.insert(Some(index));
                     queue.push_back((other, distance + 1));
                 }
             }
         }
+        parents
+    }
 
-        let mut nodes: Vec<ObjectId> = level
+    fn slice(&self, root: &ObjectId, depth: Option<usize>, direction: Direction) -> DepSlice {
+        let visited = self.traverse(root, depth, direction);
+        let mut nodes: Vec<ObjectId> = visited
             .keys()
             .map(|index| self.graph[*index].clone())
             .collect();
         nodes.sort();
 
-        let visited: HashSet<NodeIndex> = level.keys().copied().collect();
-        let mut edges: Vec<DepEdge> = level
+        let mut edges: Vec<DepEdge> = visited
             .keys()
             .flat_map(|index| self.graph.edges_directed(*index, Direction::Outgoing))
-            .filter(|edge| visited.contains(&edge.target()))
+            .filter(|edge| visited.contains_key(&edge.target()))
             .map(|edge| DepEdge {
                 from: self.graph[edge.source()].clone(),
                 to: self.graph[edge.target()].clone(),
@@ -463,6 +489,22 @@ mod tests {
                 !margin_pct_to_revenue(&short.edges),
                 "an edge to an unreached node is not in the induced subgraph"
             );
+        }
+
+        #[test]
+        fn binding_paths_take_the_shortest_route_and_include_direct_targets() {
+            let (graph, root) = chain_model();
+            let revenue = measure_id("Sales", "Revenue");
+            let paths = |id: &ObjectId| {
+                graph
+                    .visual_impact(id)
+                    .into_iter()
+                    .map(|(_, _, path)| path)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(paths(&revenue), [vec![&revenue, &root]]);
+            assert_eq!(paths(&root), [vec![&root]]);
+            assert!(paths(&measure_id("Sales", "Missing")).is_empty());
         }
 
         #[test]

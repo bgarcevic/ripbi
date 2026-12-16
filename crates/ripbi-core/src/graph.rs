@@ -186,6 +186,9 @@ pub struct DependencyGraph {
     /// The reachability roots: report bindings pointing at model objects, with
     /// their binding provenance, in report order.
     roots: Vec<(ObjectId, Provenance)>,
+    /// Canvas bindings by target node, as (report index, root index). Separate
+    /// reports can share an unnamed or identically named binding in `roots`.
+    visual_roots: HashMap<NodeIndex, Vec<(usize, usize)>>,
     /// Data columns named by M expressions: the supply chain that is
     /// deliberately *not* edges. Key: the column. Value: the naming
     /// expressions, sorted. Engine-computed columns are excluded — an M step
@@ -280,6 +283,7 @@ impl DependencyGraph {
             graph,
             nodes,
             roots,
+            visual_roots: HashMap::new(),
             m_named,
             broken,
             broken_artifacts,

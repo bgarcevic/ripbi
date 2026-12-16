@@ -60,6 +60,48 @@ filters control which new findings you see.
 group. These groups are advisory. They don't count toward the existing or
 fixed totals.
 
+## Which visuals should I test?
+
+Changing the formula for **Profit %** can change what a chart shows even
+when the scan finds no new problems. Add the Markdown or JSON output to
+your comparison to see which visuals use an edited or deleted measure.
+
+```sh
+ripbi scan Sales.pbip --compare-root ../base --markdown-file review.md --json-file scan.json
+```
+
+In AdventureWorks, changing `DIVIDE([Profit], [Sales])` to
+`DIVIDE([Profit], [Sales], 0)` affects three visuals on **Overview**.
+The six bindings include a chart that uses the measure for its Y axis,
+sort order and conditional formatting. Check what happens when sales are
+zero in each of those places.
+
+The **Measure impact** section in the CI summary and
+[`compare.impact` in JSON](json.md) use the same rules.
+
+- ripbi matches semantic model measures by home table and name, ignoring
+  case. Renaming a measure or moving it to another table counts as deleting
+  the old identity. Newly added measures have no earlier formula to compare.
+  Duplicate measure names or unreadable bodies make a match ambiguous.
+  If a measure becomes ambiguous or readable again, ripbi reports a
+  coverage gap and skips that match. It also skips paths through report-local
+  measures whose names occur in multiple reports.
+- ripbi compares the parsed DAX body as text after trimming outer whitespace
+  and normalizing CRLF. Internal formatting and comment edits can count.
+  Format strings, metadata and report-local formulas do not trigger a comparison.
+- For an edit, ripbi follows the current dependencies. For a deletion it
+  follows the base dependencies, so a listed visual may also have been
+  removed. A path such as `[Profit] → [Profit %]` means the visual binds
+  **Profit %**, which reads **Profit**. Each path shows one shortest route.
+- Each report path, page ID and visual ID counts once. Two measures can
+  reach the same binding. Both paths appear, and the binding counts once.
+  Only visual bindings in the scanned canvas reports qualify. Check coverage
+  warnings before treating an empty visual list as evidence of no impact.
+
+Impact is informational. It leaves finding counts, SARIF and the exit code
+unchanged. An unchanged checkout has no impact section. The GitHub Action
+and Azure Pipelines template already request both outputs.
+
 ## Baseline coverage
 
 Look at `compare.baseline` in [JSON](json.md) if the counts surprise you.

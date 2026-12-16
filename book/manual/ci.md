@@ -96,6 +96,36 @@ artifact contains the SARIF log. Installing the
 [SARIF SAST Scans Tab](https://marketplace.visualstudio.com/items?itemName=sariftools.scans)
 extension lets you view it in the build.
 
+### Post the summary on an Azure Repos pull request
+
+Use a template revision that includes the `comment` parameter. The older
+`v0.8.0` example above predates this option. If you copied the current
+template into your repository, enable comments on the template step.
+
+```yaml
+- template: ripbi-scan.yml
+  parameters:
+    path: Sales.pbip
+    comment: true
+```
+
+In **Project settings → Repositories**, select the target repository and
+open **Security**. Give the pipeline's build service identity
+[Contribute to pull requests](https://learn.microsoft.com/azure/devops/organizations/security/permissions#git-repository-object-level)
+on that repository. The step uses the job's `System.AccessToken`.
+
+The comment contains the same Markdown as the build summary, including
+measure impact when the scan reports it. The template creates a closed
+thread so reviewers can read the results without having to resolve it.
+Later runs update the original comment and preserve replies. Each pipeline,
+scan name and project path gets its own comment on the PR.
+
+The step skips fork PRs, branch builds and repositories hosted outside
+Azure Repos Git. If Azure DevOps rejects a comment, the pipeline logs a
+warning and keeps the scan verdict. The build summary remains available.
+
+### Template parameters
+
 All template parameters are optional.
 
 | Parameter | Default | Meaning |
@@ -106,6 +136,7 @@ All template parameters are optional.
 | `version` | `latest` | The ripbi release to install, e.g. `0.8.0` |
 | `logIssues` | `true` | Each finding as a warning or error on the run's summary |
 | `publishSarif` | `true` | The SARIF log as the `CodeAnalysisLogs` build artifact |
+| `comment` | `false` | Post or update the scan summary on an Azure Repos pull request |
 | `args` | | Extra `rib scan` flags, e.g. `--type measure --strict` |
 | `binary` | | A folder holding a ripbi binary to use instead of downloading a release |
 | `workingDirectory` | `$(System.DefaultWorkingDirectory)` | Repository root used for relative finding paths |

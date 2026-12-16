@@ -11,9 +11,9 @@ name: Action
 on:
   push:
     branches: [main]
-    paths: ["ci/github-action/**", "templates/**", "scripts/run_ado_template.py", ".github/workflows/action.yml", "crates/**"]
+    paths: ["ci/github-action/**", "templates/**", "scripts/run_ado_template.py", "scripts/test_ado_comments.py", ".github/workflows/action.yml", "crates/**"]
   pull_request:
-    paths: ["ci/github-action/**", "templates/**", "scripts/run_ado_template.py", ".github/workflows/action.yml", "crates/**"]
+    paths: ["ci/github-action/**", "templates/**", "scripts/run_ado_template.py", "scripts/test_ado_comments.py", ".github/workflows/action.yml", "crates/**"]
 
 env:
   CARGO_TERM_COLOR: always
@@ -154,6 +154,9 @@ jobs:
           py=$(command -v python3 || command -v python)
           "$py" -m pip install --quiet pyyaml
           echo "PY=$py" >> "$GITHUB_ENV"
+
+      - name: Azure Pipelines — create and update PR comments with a simulated API
+        run: '"$PY" ripbi/scripts/test_ado_comments.py'
 
       - name: Azure Pipelines — the orphaning pull request fails with one new finding
         run: |

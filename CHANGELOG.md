@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ripbi scan --compare-root` shows which visuals to test after a measure
+  changes or disappears. The Markdown summary and JSON include dependency
+  paths and coverage gaps. Impact alone never fails a scan.
+- Set `comment: true` in the Azure Pipelines template to post the scan
+  summary on Azure Repos pull requests. Later runs update the same comment.
 - Use `--ignore-keep` with `ripbi scan` or `ripbi deps` to check usage
   without `ripbi_keep` annotations. In desktop, select **Ignore ripbi_keep
   annotations** under **Comparison and evidence**. The model stays unchanged.

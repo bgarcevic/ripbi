@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 
+pub mod impact;
+
 /// One finding's fingerprint: its kind, its display id, and the extra fields
 /// that separate two findings sharing an id (a broken binding's reason and
 /// site, an auto date/time table's verdict, a report measure's report).

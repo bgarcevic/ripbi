@@ -167,6 +167,10 @@ GitHub job summary (`$GITHUB_STEP_SUMMARY`), an Azure DevOps build summary
   objects end with a quoted hint: remove them, or keep one with a `ripbi_keep`
   annotation (see [Keeping objects on purpose](keep.md)). The summary omits
   this hint with `--ignore-keep`.
+- **Measure impact.** For edited, deleted or newly ambiguous measures,
+  the comparison lists [visuals to test](compare.md#which-visuals-should-i-test),
+  dependency paths, uses and coverage gaps. Each list shows up to 50 entries.
+  The complete result is in `compare.impact` in the scan JSON.
 - **Fixed since `<DIR>`.** Under `--compare-root`, the other checkout's findings this
   scan no longer detects, also capped at 50 rows, with the parse-damage caveat when it
   applies.

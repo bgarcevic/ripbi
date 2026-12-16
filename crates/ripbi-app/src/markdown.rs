@@ -27,6 +27,7 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
     headline(out, report)?;
     counts(out, report)?;
     findings(out, report)?;
+    measure_impact(out, report)?;
     fixed(out, report)?;
     worst_tables(out, report)?;
     notes(out, report)
@@ -220,6 +221,107 @@ fn findings(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
         writeln!(out, "> {}", output::KEEP_HINT)?;
     }
     writeln!(out)
+}
+
+fn measure_impact(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
+    let Some(impact) = report.compare.as_ref().and_then(|c| c.impact.as_ref()) else {
+        return Ok(());
+    };
+    writeln!(out, "#### Measure impact\n")?;
+    let count = |n, noun: &str| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+    writeln!(
+        out,
+        "**{}** · {} · {} · {}\n",
+        count(impact.changed.len(), "changed measure"),
+        count(impact.deleted.len(), "deleted measure"),
+        count(impact.visuals.len(), "visual"),
+        count(impact.binding_count, "binding")
+    )?;
+    for (label, measures) in [
+        ("Changed", &impact.changed),
+        ("Deleted (base checkout)", &impact.deleted),
+    ] {
+        if !measures.is_empty() {
+            let names = measures
+                .iter()
+                .take(MAX_ROWS)
+                .map(|name| code(name))
+                .collect::<Vec<_>>();
+            writeln!(out, "**{label}** {}\n", names.join(", "))?;
+        }
+    }
+    for gap in impact.coverage_gaps.iter().take(MAX_ROWS) {
+        writeln!(out, "> **Coverage gap** {}\n", code(gap))?;
+    }
+    if !impact.visuals.is_empty() {
+        writeln!(out, "| Report | Page | Visual | Measure path | Uses |")?;
+        writeln!(out, "|---|---|---|---|---|")?;
+    }
+    let mut rows = 0;
+    for site in &impact.visuals {
+        let mut uses = std::collections::BTreeMap::new();
+        for binding in &site.bindings {
+            let mut label = binding
+                .role
+                .as_deref()
+                .map_or_else(|| binding.kind.replace('_', " "), str::to_owned);
+            if binding.mobile {
+                label.push_str(" (mobile)");
+            }
+            if let Some(bookmark) = &binding.bookmark {
+                label.push_str(&format!(" (bookmark {bookmark})"));
+            }
+            for path in &binding.paths {
+                uses.entry(path).or_insert_with(Vec::new).push(code(&label));
+            }
+        }
+        for (path, labels) in uses {
+            rows += 1;
+            if rows > MAX_ROWS {
+                break;
+            }
+            writeln!(
+                out,
+                "| {} | {} | {} | {} | {} |",
+                code(&site.report),
+                labelled(&site.page, site.page_display_name.as_deref()),
+                labelled(&site.visual, site.visual_label.as_deref()),
+                path.iter()
+                    .map(|id| code(id))
+                    .collect::<Vec<_>>()
+                    .join(" → "),
+                labels.join(", ")
+            )?;
+        }
+        if rows > MAX_ROWS {
+            break;
+        }
+    }
+    if rows > 0 {
+        writeln!(out)?;
+    }
+    if rows > MAX_ROWS
+        || [
+            impact.changed.len(),
+            impact.deleted.len(),
+            impact.coverage_gaps.len(),
+        ]
+        .into_iter()
+        .any(|n| n > MAX_ROWS)
+    {
+        writeln!(
+            out,
+            "Lists show up to {MAX_ROWS} rows. See `compare.impact` in the scan JSON for the full list.\n"
+        )?;
+    }
+    Ok(())
+}
+
+fn labelled(id: &str, label: Option<&str>) -> String {
+    match label {
+        Some(label) if label != id => format!("{} ({})", code(label), code(id)),
+        _ => code(id),
+    }
 }
 
 /// The `Fixed since` list: findings of the other checkout this scan no longer
