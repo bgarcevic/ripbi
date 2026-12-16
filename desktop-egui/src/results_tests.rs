@@ -414,6 +414,11 @@ fn comparison_and_evidence_edits_take_effect_on_the_next_scan() {
     harness.get_by_label("Choose baseline…");
     harness.get_by_label("Choose storage file…");
     harness.get_by_label("Choose query log…");
+    assert!(!harness.state().scan_options.ignore_keep);
+    harness
+        .get_by_label("Ignore ripbi_keep annotations")
+        .click();
+    harness.run_ok();
     harness
         .get_by_label("Disable external storage statistics")
         .click();
@@ -434,12 +439,14 @@ fn comparison_and_evidence_edits_take_effect_on_the_next_scan() {
     harness.get_by_label_contains("Scan inputs changed");
     harness.get_by_label("Export last scan");
     let previous = harness.state().analysis.as_ref().unwrap();
+    assert!(!previous.options.ignore_keep);
     assert!(previous.output.compare.is_none());
     assert!(previous.unused_ids().contains("'Customer'[City]"));
 
     harness.get_by_label("Analyze again").click();
     finish_scan(&mut harness);
     let last = harness.state().analysis.as_ref().unwrap();
+    assert!(last.options.ignore_keep);
     assert_eq!(last.output.reported(), 0);
     assert!(last.output.compare.as_ref().unwrap().existing > 0);
     assert!(last.output.queried > 0);

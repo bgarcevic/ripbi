@@ -127,6 +127,11 @@ An empty reason reads `kept (no reason given)`; a member of a kept table reads
 `kept by table 'Archive': …`. The consumer and report filters leave `Kept` out: an
 annotation is neither a visual, a model object, nor in a report.
 
+Use `ripbi deps --impact --ignore-keep` with an object to match a
+[`scan --ignore-keep` run](scan/keep.md). Impact still shows dependencies,
+report bindings and logged queries. The `Kept` section disappears and the
+JSON `kept` array is empty.
+
 ## Logged queries
 
 `--queries-from PATH` (or `queries_from` in `ripbi.toml`) reads an export of

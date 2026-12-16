@@ -246,7 +246,7 @@ fn scan(
                 let hint = consumer_hint(query_logged, workbooks, "removing");
                 writeln!(streams.err, "  {}", notes.0.dim(&hint))?;
             }
-            if output.compare.is_some() {
+            if output.show_keep_hint() {
                 writeln!(streams.err, "hint: {}", render::KEEP_HINT)?;
             }
         }
@@ -277,6 +277,7 @@ fn request(args: &ScanArgs, cwd: &Path) -> ScanRequest {
         stats_from: args.stats_from.clone(),
         queries_from: args.queries_from.clone(),
         queries_item: args.queries_item.clone(),
+        ignore_keep: args.ignore_keep,
         sort_by_size: args.sort == SortKey::Size,
         // The model table travels with a finding only where a mode reads it:
         // `--json` (the `table` field) and `--summary` and Markdown (the

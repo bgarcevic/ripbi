@@ -31,6 +31,8 @@ pub struct ScanOutput {
     /// annotation (issue #151): reachability roots, never findings. Counted
     /// for the JSON summary only; the human output lists them nowhere.
     pub kept: usize,
+    /// Whether this run ignored `ripbi_keep` annotations.
+    pub ignore_keep: bool,
     /// Objects the `--queries-from` query log references directly: roots,
     /// never findings. Counted for the JSON summary only.
     pub queried: usize,
@@ -109,6 +111,12 @@ pub struct ScanOutput {
 }
 
 impl ScanOutput {
+    /// Suggest a keep annotation only when it would affect the comparison.
+    #[must_use]
+    pub fn show_keep_hint(&self) -> bool {
+        !self.ignore_keep && self.compare.is_some() && !self.findings.is_empty()
+    }
+
     /// Every reported finding: the unused objects, the auto date/time tables
     /// that are not `in_use` (a dead table's own finding counts with its row),
     /// and both breakage lists — one per unsuppressed SARIF result. Under

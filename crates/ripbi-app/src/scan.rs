@@ -191,6 +191,8 @@ pub struct ScanRequest {
     pub queries_from: Option<PathBuf>,
     /// Which model's rows of the query log to read.
     pub queries_item: Option<String>,
+    /// Exclude `ripbi_keep` annotations from usage evidence for this scan.
+    pub ignore_keep: bool,
     /// Order findings by storage size, largest first.
     pub sort_by_size: bool,
     /// Fill each finding's owning `table`.
@@ -486,6 +488,23 @@ pub fn preview_reports(request: &ScanRequest) -> Result<Vec<PathBuf>, ScanError>
     Ok(analysis_inputs(target, &mut ())?.reports)
 }
 
+/// Scan and dependency exploration must use the same reachability roots.
+pub(crate) fn build_graph(
+    model: &TabularDatabase,
+    reports: &[&ReportModel],
+    queries: &QueryLog,
+    ignore_keep: bool,
+    observer: &mut dyn Observer,
+) -> Result<DependencyGraph, ScanError> {
+    observer.stage(Stage::Graph);
+    let graph = DependencyGraph::build_with_queries(model, reports, queries);
+    if ignore_keep {
+        observer.note(Note::info("Ignoring ripbi_keep annotations for this run."))?;
+        return Ok(graph.without_keep_annotations());
+    }
+    Ok(graph)
+}
+
 /// One scan. With `probe`, this is the silent "before" pass of
 /// `--compare-root` (issue #141): every finding the scan detects is written
 /// to `probe`, and `None` comes back. A model with no connected reports is
@@ -634,9 +653,14 @@ fn analyze(
 
     // Analysis: entirely core's job.
     observer.check_cancelled()?;
-    observer.stage(Stage::Graph);
     let report_refs: Vec<&ReportModel> = reports.iter().collect();
-    let graph = DependencyGraph::build_with_queries(&model.value, &report_refs, &query_log);
+    let graph = build_graph(
+        &model.value,
+        &report_refs,
+        &query_log,
+        request.ignore_keep,
+        observer,
+    )?;
     skips.extend(graph.unknown_row_sources().iter().map(|source| SkipNoticeOut {
         path: source.report_index.map_or(target, |i| report_paths[i].as_path()).display().to_string(),
         location: Some(source.owner.to_string()),
@@ -1128,6 +1152,7 @@ fn analyze(
         unused_raw: objects - reachable,
         ignored,
         kept: graph.kept().len(),
+        ignore_keep: request.ignore_keep,
         queried: graph.queried().len(),
         possibly_used: graph.possibly_used(),
         filtered_out,

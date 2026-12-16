@@ -42,6 +42,12 @@ pub(super) fn show(
         }
 
         ui.add_space(6.0);
+        ui.checkbox(&mut options.ignore_keep, "Ignore ripbi_keep annotations")
+            .on_hover_text(
+                "Check usage without these annotations in both the current model and the baseline.",
+            );
+
+        ui.add_space(6.0);
         ui.strong("Storage statistics");
         let off = options.stats_from.as_deref() == Some(Path::new("none"));
         if !off {

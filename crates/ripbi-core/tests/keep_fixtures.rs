@@ -118,6 +118,17 @@ fn kept_objects_are_roots() {
 }
 
 #[test]
+fn ignoring_annotations_removes_all_keep_roots_including_relationship_keys() {
+    let model = semantic_model(&fixture(&["tmdl", "keep", "Keep.SemanticModel"]))
+        .unwrap()
+        .value;
+    let graph = DependencyGraph::build(&model, &[]).without_keep_annotations();
+    assert!(graph.kept().is_empty());
+    assert_eq!(graph.unused_objects().len(), graph.object_ids().count());
+    assert_eq!(model.kept_objects().len(), 8);
+}
+
+#[test]
 fn the_abf_catalog_reads_keep_annotations() {
     // ObjectType codes: 3 table, 4 column, 7 relationship, 8 measure,
     // 9 hierarchy, 41 expression, 47 calculation item, 63 function.

@@ -354,8 +354,16 @@ impl DependencyGraph {
             .collect()
     }
 
-    /// Every object the model declares deliberately kept with a `ripbi_keep`
-    /// annotation, in model order (issue #151). Each is a reachability root:
+    /// Exclude `ripbi_keep` annotations from reachability and impact queries
+    /// on this graph. The model and all other usage evidence stay intact.
+    #[must_use]
+    pub fn without_keep_annotations(mut self) -> Self {
+        self.kept.clear();
+        self
+    }
+
+    /// Every object kept by a `ripbi_keep` annotation in this graph,
+    /// in model order (issue #151). Each is a reachability root:
     /// it stays live, and so does everything it references. A kept table
     /// keeps its members too; a kept relationship counts as activated, so its
     /// key columns stay live even when it is inactive — but, like any

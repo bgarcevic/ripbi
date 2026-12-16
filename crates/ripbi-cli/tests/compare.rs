@@ -131,6 +131,23 @@ fn a_new_measure_kept_by_annotation_passes_the_gate() {
     assert_eq!(code, 0, "{stdout}");
     assert!(stdout.contains("No unused objects"), "{stdout}");
     assert!(!stdout.contains("Draft KPI"), "{stdout}");
+
+    let args = ScanArgs {
+        ignore_keep: true,
+        markdown_file: Some(checkouts.head().join("summary.md")),
+        ..ScanArgs::default()
+    };
+    let (code, stdout, stderr) = checkouts.scan(args.clone());
+    assert_eq!(code, 1, "{stdout}");
+    assert!(stdout.contains("Draft KPI"), "{stdout}");
+    assert!(!stderr.contains("annotation ripbi_keep ="), "{stderr}");
+    let summary = fs::read_to_string(checkouts.head().join("summary.md")).unwrap();
+    assert!(!summary.contains("annotation ripbi_keep ="), "{summary}");
+
+    checkouts.edit("base", SALES, "\tcolumn Amount", &kept);
+    let (code, stdout, _) = checkouts.scan(args);
+    assert_eq!(code, 0, "the baseline must also ignore keeps: {stdout}");
+    assert!(stdout.contains("(3 findings already in"), "{stdout}");
 }
 
 /// Report changes count too: rebinding the card from `Total` to `Legacy

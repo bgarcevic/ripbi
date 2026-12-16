@@ -24,11 +24,7 @@ fn fixture_args(path: impl Into<PathBuf>) -> ScanArgs {
 mod output_modes {
     use super::*;
 
-    /// Issue #151: a measure kept by a `ripbi_keep` annotation is a root —
-    /// neither it nor the column it reads is a finding — and the JSON
-    /// summary counts it.
-    #[test]
-    fn a_kept_measure_and_its_input_are_not_findings() {
+    fn project_with_kept_measure() -> TempDir {
         let temp = TempDir::new("kept");
         project_into(&temp.0, "Mini");
         let sales = temp
@@ -43,7 +39,12 @@ mod output_modes {
             &format!("{anchor}\n\t\tannotation ripbi_keep = Finance Excel pivot"),
         );
         std::fs::write(&sales, text).expect("write Sales.tmdl");
+        temp
+    }
 
+    #[test]
+    fn a_kept_measure_and_its_input_are_not_findings() {
+        let temp = project_with_kept_measure();
         let (code, stdout, _) = run_scan(&ScanArgs::default(), &temp.0, "");
         assert_eq!(code, 0, "{stdout}");
         assert!(
@@ -59,6 +60,34 @@ mod output_modes {
         let json = json_payload(&stdout);
         assert_eq!(json["summary"]["kept"], 1);
         assert_eq!(json["summary"]["unused"], 0);
+    }
+
+    #[test]
+    fn ignore_keep_exposes_the_measure_and_its_input_but_respects_other_evidence() {
+        let temp = project_with_kept_measure();
+        let args = ScanArgs {
+            ignore_keep: true,
+            json: true,
+            ..ScanArgs::default()
+        };
+        let (code, stdout, _) = run_scan(&args, &temp.0, "");
+        assert_eq!(code, 1, "{stdout}");
+        let json = json_payload(&stdout);
+        assert_eq!(json["summary"]["kept"], 0);
+        assert_eq!(json["summary"]["unused"], 2);
+        assert!(stdout.contains("'Sales'[Legacy Total]"));
+        assert!(stdout.contains("'Sales'[Legacy]"));
+
+        let log = temp.0.join("queries.csv");
+        std::fs::write(&log, "EventText\nEVALUATE VALUES('Sales'[Legacy])\n").unwrap();
+        let args = ScanArgs {
+            queries_from: Some(log),
+            ..args
+        };
+        let (_, stdout, _) = run_scan(&args, &temp.0, "");
+        let json = json_payload(&stdout);
+        assert_eq!(json["summary"]["unused"], 1);
+        assert_eq!(json["unused"][0]["id"], "'Sales'[Legacy Total]");
     }
 
     /// A measure referenced only by the visual container's conditional

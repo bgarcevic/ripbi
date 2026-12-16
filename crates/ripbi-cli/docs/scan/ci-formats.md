@@ -165,7 +165,8 @@ GitHub job summary (`$GITHUB_STEP_SUMMARY`), an Azure DevOps build summary
   stops after 50 rows with a count of the rest; `No findings.` (`No new findings.`
   under `--compare-root`) when there are none. Under `--compare-root`, new unused
   objects end with a quoted hint: remove them, or keep one with a `ripbi_keep`
-  annotation (see [Keeping objects on purpose](keep.md)).
+  annotation (see [Keeping objects on purpose](keep.md)). The summary omits
+  this hint with `--ignore-keep`.
 - **Fixed since `<DIR>`.** Under `--compare-root`, the other checkout's findings this
   scan no longer detects, also capped at 50 rows, with the parse-damage caveat when it
   applies.
