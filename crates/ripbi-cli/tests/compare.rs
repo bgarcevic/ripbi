@@ -41,7 +41,10 @@ impl Checkouts {
     /// Rewrites one file in `side`, replacing `from` with `to` exactly once.
     fn edit(&self, side: &str, relative: &str, from: &str, to: &str) {
         let path = self.temp.0.join(side).join(relative);
-        let text = fs::read_to_string(&path).expect("read fixture file");
+        // Multiline edit patterns use LF even when Git checks out CRLF on Windows.
+        let text = fs::read_to_string(&path)
+            .expect("read fixture file")
+            .replace("\r\n", "\n");
         assert_eq!(text.matches(from).count(), 1, "{from:?} in {relative}");
         fs::write(&path, text.replace(from, to)).expect("write fixture file");
     }
