@@ -26,7 +26,7 @@ use crate::model::{
     ColumnKind, DaxExpressionRef, Hierarchy, HierarchyRef, PartitionSource, Relationship,
     RelationshipColumns, Table, TabularDatabase, Variation,
 };
-use crate::report::{BindingKind, Bookmark, FieldTarget, Page, ReportModel};
+use crate::report::{BindingKind, Bookmark, FieldTarget, Page, ReportKind, ReportModel};
 
 use super::broken::{self, BrokenBinding, BrokenReason};
 use super::provenance::{BindingEdge, BindingSite, Provenance, SiteLabels, StructuralEdge};
@@ -42,7 +42,8 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
         nodes: HashMap::new(),
         edges: HashSet::new(),
         roots: Vec::new(),
-        root_set: HashSet::new(),
+        root_index: HashMap::new(),
+        visual_roots: HashMap::new(),
         m_named: HashMap::new(),
         broken: Vec::new(),
         broken_artifacts: broken::broken_artifacts(db, reports, &index),
@@ -83,7 +84,8 @@ struct Builder {
     nodes: HashMap<ObjectId, NodeIndex>,
     edges: HashSet<(NodeIndex, NodeIndex, Provenance)>,
     roots: Vec<(ObjectId, Provenance)>,
-    root_set: HashSet<(ObjectId, Provenance)>,
+    root_index: HashMap<(ObjectId, Provenance), usize>,
+    visual_roots: HashMap<NodeIndex, Vec<(usize, usize)>>,
     /// Model measures carrying the marker referenced implicitly by a CDM page.
     change_detection_measures: Vec<ObjectId>,
     /// Columns named by M expressions — the supply chain, deliberately not
@@ -134,10 +136,15 @@ impl Builder {
     /// Records a reachability root. Report sites (visuals, pages, bookmarks) are
     /// not model objects, so roots live beside the object-to-object edges with
     /// their binding provenance.
-    fn root(&mut self, target: ObjectId, provenance: Provenance) {
-        if self.root_set.insert((target.clone(), provenance.clone())) {
-            self.roots.push((target, provenance));
-        }
+    fn root(&mut self, target: ObjectId, provenance: Provenance) -> usize {
+        *self
+            .root_index
+            .entry((target.clone(), provenance.clone()))
+            .or_insert_with(|| {
+                let index = self.roots.len();
+                self.roots.push((target, provenance));
+                index
+            })
     }
 
     fn finish(self) -> DependencyGraph {
@@ -169,6 +176,7 @@ impl Builder {
             artifacts,
             self.kept,
         );
+        graph.visual_roots = self.visual_roots;
         graph.unknown_row_sources = self.unknown_rows;
         graph.unknown_row_sources.sort();
         graph.unknown_row_sources.dedup();
@@ -794,7 +802,19 @@ impl Builder {
             let provenance = Provenance::Binding(Box::new(edge.clone()));
             let outcome = self.field_target_outcome(db, index, report, binding.target);
             for target in &outcome.targets {
-                self.root(target.clone(), provenance.clone());
+                let root = self.root(target.clone(), provenance.clone());
+                if edge.visual.is_some()
+                    && matches!(
+                        report.kind,
+                        ReportKind::Pbir | ReportKind::Legacy | ReportKind::Unknown
+                    )
+                    && let Some(&node) = self.nodes.get(target)
+                {
+                    self.visual_roots
+                        .entry(node)
+                        .or_default()
+                        .push((report_index, root));
+                }
                 self.add_selection_edges(db, target, provenance.clone());
             }
             // An inline native measure is many references in one binding:

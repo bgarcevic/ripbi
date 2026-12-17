@@ -236,7 +236,7 @@ and later releases can add fields.
   one is attached); `summary.stats_source` is that source's path (issue #129),
   absent for a PBIX or `.abf` model's own catalog.
 - `compare` (issue #141) is present only under `--compare-root`:
-  `{"root", "baseline", "baseline_detail"?, "existing", "unverified", "fixed", "fixed_uncertain"}`.
+  `{"root", "baseline", "baseline_detail"?, "existing", "unverified", "fixed", "fixed_uncertain", "impact"?}`.
   `root` is the other checkout as given; `baseline` is `scanned`, `skipped` (the model had
   no connected reports there), or `unavailable` (the scan could not run there), with
   `baseline_detail` saying why when it is not `scanned`; `unverified` lists, under a
@@ -250,6 +250,17 @@ and later releases can add fields.
   `fixed` is non-empty and this scan recorded an `unknown_object` skip notice (see
   [Comparing against another checkout](compare.md)). Without
   the flag the key is omitted, so other scans' output is unchanged.
+- `compare.impact` gives [visuals to test](compare.md#which-visuals-should-i-test)
+  when a model measure changes, disappears or becomes ambiguous in one
+  checkout. `changed` and
+  `deleted` list measure IDs. `coverage_gaps` lists warnings for each checkout.
+  `visuals` has one entry per distinct `report` path, `page` ID and `visual` ID,
+  with nullable `page_display_name` and `visual_label`. Each entry's `bindings`
+  array lists the `kind`, nullable field well `role`, nullable `bookmark`,
+  `mobile` flag and `paths`. Each path is an array of object IDs from the edited
+  or deleted measure to the bound object. A direct binding has one ID.
+  `binding_count` sums the lengths of the binding arrays across all visuals.
+  The scan excludes these advisory results from `summary.findings`.
 - `skips.notices` carries `{path, location, kind, detail}` per parser skip; `kind` is
   one of `unknown_object`, `unknown_property`, `malformed_value`, `unresolved_alias`,
   `stale_state` (also: a `--queries-from` log that does not identify the model),

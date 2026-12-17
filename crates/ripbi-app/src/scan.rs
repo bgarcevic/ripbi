@@ -14,6 +14,7 @@ use ripbi_core::{
     NameKey, ObjectId, PartitionSource, ReportModel, SizeBasis, StorageStats, TabularDatabase,
 };
 
+use crate::compare::impact::Snapshot;
 use crate::compare::{self, Baseline, Detected, Entry, Status};
 use crate::config::{self, Config};
 use crate::discover::{self, Candidate, Resolution};
@@ -260,7 +261,7 @@ impl CompareRequest {
 /// A path under the project may arrive from a file picker while the project
 /// itself was opened through `..` or a symlink. Keep its relative identity
 /// across checkouts and preserve the original spelling of external paths.
-fn project_relative(path: &Path, folder: &Path) -> Option<PathBuf> {
+pub(crate) fn project_relative(path: &Path, folder: &Path) -> Option<PathBuf> {
     if let Ok(relative) = path.strip_prefix(folder)
         && !relative
             .components()
@@ -411,8 +412,14 @@ pub fn run(request: &ScanRequest, observer: &mut dyn Observer) -> Result<Scan, S
         Some(compare) => Some(baseline(compare, observer)?),
         None => None,
     };
-    analyze(request, config, before.as_ref(), observer, None)?
+    analyze(request, config, before, observer, None)?
         .ok_or_else(|| ScanError::new("scan completed without a result"))
+}
+
+// Only the comparison needs the base graph, to locate consumers of deletions.
+struct ScanBase {
+    findings: Baseline,
+    impact: Option<(Snapshot, DependencyGraph)>,
 }
 
 /// The "before" pass of `--compare-root` (issue #141): the same scan, run
@@ -422,7 +429,7 @@ pub fn run(request: &ScanRequest, observer: &mut dyn Observer) -> Result<Scan, S
 /// that is a note, and every finding is new. A checkout where the model had
 /// no connected reports is a skipped baseline: also a note, and the usage
 /// findings on objects it had are unverified.
-fn baseline(compare: &CompareRequest, observer: &mut dyn Observer) -> Result<Baseline, ScanError> {
+fn baseline(compare: &CompareRequest, observer: &mut dyn Observer) -> Result<ScanBase, ScanError> {
     let dir = &compare.before.cwd;
     if !dir.is_dir() {
         return Err(
@@ -431,7 +438,10 @@ fn baseline(compare: &CompareRequest, observer: &mut dyn Observer) -> Result<Bas
             ),
         );
     }
-    let mut baseline = Baseline::scanned(Detected::new());
+    let mut baseline = ScanBase {
+        findings: Baseline::scanned(Detected::new()),
+        impact: None,
+    };
     let result = config::find_in(dir).and_then(|config| {
         analyze(
             &compare.before,
@@ -447,9 +457,12 @@ fn baseline(compare: &CompareRequest, observer: &mut dyn Observer) -> Result<Bas
             dir.display(),
             error.message
         )))?;
-        return Ok(Baseline::unavailable(error.message));
+        return Ok(ScanBase {
+            findings: Baseline::unavailable(error.message),
+            impact: None,
+        });
     }
-    if let Some(detail) = &baseline.detail {
+    if let Some(detail) = &baseline.findings.detail {
         observer.note(Note::warn(format!(
             "baseline skipped in {}: {detail}; unused findings on objects that existed \
              there are unverified and do not gate",
@@ -514,9 +527,9 @@ pub(crate) fn build_graph(
 fn analyze(
     request: &ScanRequest,
     config: Option<Config>,
-    before: Option<&Baseline>,
+    before: Option<ScanBase>,
     observer: &mut dyn Observer,
-    probe: Option<&mut Baseline>,
+    probe: Option<&mut ScanBase>,
 ) -> Result<Option<Scan>, ScanError> {
     let cwd = request.cwd.as_path();
 
@@ -667,6 +680,17 @@ fn analyze(
         kind: "unknown_dax_row_source",
         detail: format!("Incomplete DAX coverage for {} in {}: the iterator's row source could not be determined.", source.field, source.owner),
     }));
+    let snapshot = || Snapshot::new(&model.value, &reports, report_paths, cwd, &skips, &graph);
+    let (before, impact) = match before {
+        Some(base) => {
+            let impact = base
+                .impact
+                .and_then(|(old, old_graph)| old.compare(&old_graph, &snapshot(), &graph));
+            (Some(base.findings), impact)
+        }
+        None => (None, None),
+    };
+    let before = before.as_ref();
     let unused = graph.unused_objects();
     let verdicts = graph.auto_date_time_tables(&model.value);
     let objects = graph.object_ids().count();
@@ -1133,7 +1157,8 @@ fn analyze(
     }
 
     if let Some(probe) = probe {
-        *probe = match uncovered {
+        probe.impact = Some((snapshot(), graph));
+        probe.findings = match uncovered {
             Some(detail) => Baseline::skipped(detected, detail),
             None => Baseline::scanned(detected),
         };
@@ -1187,6 +1212,7 @@ fn analyze(
                 existing,
                 unverified,
                 fixed: before.fixed(&detected),
+                impact,
             }),
     };
     let removable: Vec<ObjectId> = reported

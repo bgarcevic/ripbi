@@ -52,6 +52,11 @@ parameters:
   - name: publishSarif
     type: boolean
     default: true
+  # Post or update the Markdown summary on Azure Repos pull requests.
+  # The build service needs Contribute to pull requests on the repository.
+  - name: comment
+    type: boolean
+    default: false
   # Extra `rib scan` flags, split on whitespace, e.g. --type measure --strict.
   - name: args
     type: string
@@ -227,6 +232,82 @@ steps:
       INPUT_LOG_ISSUES: ${{ parameters.logIssues }}
       INPUT_ARGS: ${{ parameters.args }}
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  # Publish before the gate so a failing scan still explains its findings.
+  - ${{ if parameters.comment }}:
+      - bash: |
+          set -euo pipefail
+          warn() {
+            echo "##vso[task.logissue type=warning]ripbi: $1 The scan summary is available on the build."
+            exit 0
+          }
+          case "${SYSTEM_ACCESSTOKEN:-}" in
+            ''|'$('*) warn "Cannot comment without the job access token." ;;
+          esac
+          pr=${SYSTEM_PULLREQUEST_PULLREQUESTID:-}
+          if ! [[ "$pr" =~ ^[1-9][0-9]*$ ]] || [ -z "${BUILD_REPOSITORY_ID:-}" ] ||
+             [ -z "${SYSTEM_TEAMPROJECTID:-}" ] || [ -z "${SYSTEM_COLLECTIONURI:-}" ]; then
+            warn "Missing Azure Repos pull request details."
+          fi
+
+          # Keep the bearer token out of command arguments and never follow a redirect.
+          api() {
+            printf 'Authorization: Bearer %s\n' "$SYSTEM_ACCESSTOKEN" |
+              curl -q -fsS --proto '=https' --max-time 30 --header @- \
+                --header 'Content-Type: application/json' "$@"
+          }
+          collection=${SYSTEM_COLLECTIONURI%/}
+          threads="$collection/$SYSTEM_TEAMPROJECTID/_apis/git/repositories/$BUILD_REPOSITORY_ID/pullRequests/$pr/threads"
+          # Only edit the job identity's own top-level comment. Include the
+          # pipeline, scan step and path so multiple scans can share one PR.
+          author=$(api "$collection/_apis/connectionData" |
+            jq -er '.authenticatedUser.id | strings | select(length > 0)' | tr -d '\r') ||
+            warn "Could not identify the build service."
+          key=$(jq -nr '[env.SYSTEM_DEFINITIONID, env.INPUT_NAME, env.INPUT_PATH] | @base64' | tr -d '\r')
+          marker="<!-- ripbi-scan $key -->"
+          previous=$(api "$threads?api-version=7.1" |
+            jq -er --arg marker "$marker" --arg author "$author" '
+              .value | arrays | first(.[] | select(.isDeleted != true) |
+                .comments[0] as $c |
+                select($c.isDeleted != true and $c.parentCommentId == 0 and
+                  $c.author.id == $author and (($c.content // "") | startswith($marker))) |
+                "\(.id)/comments/\($c.id)") // "new"' | tr -d '\r') ||
+            warn "Could not list pull request comments."
+
+          if [ "$previous" = new ]; then
+            method=POST
+          elif [[ "$previous" =~ ^[0-9]+/comments/[0-9]+$ ]]; then
+            method=PATCH
+            threads="$threads/$previous"
+          else
+            warn "Invalid pull request comment identifiers."
+          fi
+          # A closed informational thread does not require reviewer resolution.
+          # Updating just the comment leaves replies and reviewer status alone.
+          payload=$(mktemp)
+          trap 'rm -f "$payload"' EXIT
+          if command -v cygpath > /dev/null; then payload=$(cygpath -m "$payload"); fi
+          jq -n --arg method "$method" --arg marker "$marker" --rawfile md "$MARKDOWN_FILE" '
+            {content: ($marker + "\n" + $md)} |
+            if $method == "POST" then
+              {status: "closed", comments: [. + {parentCommentId: 0, commentType: 1}]}
+            else . end' > "$payload" ||
+            warn "Could not read the scan summary."
+          api --request "$method" --data-binary "@$payload" "$threads?api-version=7.1" |
+            jq -e '.id | numbers' > /dev/null ||
+            warn "Could not publish the PR comment. Check the build service's Contribute to pull requests permission."
+        displayName: ripbi – comment on pull request
+        condition: >-
+          and(succeeded(), eq(variables['Build.Reason'], 'PullRequest'),
+          eq(variables['Build.Repository.Provider'], 'TfsGit'),
+          ne(variables['System.PullRequest.IsFork'], 'True'),
+          ne(variables['${{ parameters.name }}.markdownFile'], ''))
+        continueOnError: true
+        env:
+          INPUT_NAME: ${{ parameters.name }}
+          INPUT_PATH: ${{ parameters.path }}
+          MARKDOWN_FILE: $(${{ parameters.name }}.markdownFile)
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
   - ${{ if parameters.publishSarif }}:
       - task: PublishBuildArtifacts@1

@@ -510,6 +510,7 @@ fn comparison_discloses_fixed_and_unverified_findings_and_parse_uncertainty() {
         label: "baseline".into(),
         coverage: Coverage::Skipped,
         coverage_detail: Some("Only stub reports found".into()),
+        impact: None,
         existing: 0,
         fixed: vec![Entry::broken_visual(
             "Sales[Status]",

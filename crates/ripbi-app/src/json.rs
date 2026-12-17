@@ -128,6 +128,7 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
             unverified: compare.unverified.clone(),
             fixed: compare.fixed.clone(),
             fixed_uncertain: report.fixed_uncertain(),
+            impact: compare.impact.as_ref(),
         }),
     };
     serde_json::to_writer_pretty(&mut *out, &payload)
@@ -136,7 +137,7 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
 }
 
 #[derive(Serialize)]
-struct JsonReport {
+struct JsonReport<'a> {
     schema_version: u8,
     target: String,
     reports: Vec<String>,
@@ -156,11 +157,11 @@ struct JsonReport {
     /// The `--compare-root` comparison (issue #141); absent without the flag,
     /// so other scans' output is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
-    compare: Option<JsonCompare>,
+    compare: Option<JsonCompare<'a>>,
 }
 
 #[derive(Serialize)]
-struct JsonCompare {
+struct JsonCompare<'a> {
     root: String,
     /// `scanned`, `skipped` (the model had no connected reports there), or
     /// `unavailable` (the scan could not run there).
@@ -179,6 +180,8 @@ struct JsonCompare {
     /// `true` when `fixed` is non-empty and this scan's ingest recorded an
     /// `unknown_object` skip, so a "fixed" finding may be parse damage.
     fixed_uncertain: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    impact: Option<&'a crate::compare::impact::Impact>,
 }
 
 #[derive(Serialize)]

@@ -41,7 +41,10 @@ impl Checkouts {
     /// Rewrites one file in `side`, replacing `from` with `to` exactly once.
     fn edit(&self, side: &str, relative: &str, from: &str, to: &str) {
         let path = self.temp.0.join(side).join(relative);
-        let text = fs::read_to_string(&path).expect("read fixture file");
+        // Multiline edit patterns use LF even when Git checks out CRLF on Windows.
+        let text = fs::read_to_string(&path)
+            .expect("read fixture file")
+            .replace("\r\n", "\n");
         assert_eq!(text.matches(from).count(), 1, "{from:?} in {relative}");
         fs::write(&path, text.replace(from, to)).expect("write fixture file");
     }
@@ -494,4 +497,227 @@ fn fixed_findings_carry_a_caveat_when_the_parse_dropped_objects() {
         ..ScanArgs::default()
     });
     assert_eq!(json_payload(&clean)["compare"]["fixed_uncertain"], false);
+}
+
+mod impact {
+    use super::*;
+    use serde_json::json;
+
+    fn summary(checkouts: &Checkouts) -> (serde_json::Value, String) {
+        let md = checkouts.head().join("summary.md");
+        let (code, stdout, stderr) = checkouts.scan(ScanArgs {
+            json: true,
+            markdown_file: Some(md.clone()),
+            ..ScanArgs::default()
+        });
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        let payload = json_payload(&stdout);
+        assert_eq!(payload["summary"]["findings"], 0);
+        (payload, fs::read_to_string(md).unwrap())
+    }
+
+    #[test]
+    fn adventureworks_profit_change_groups_six_bindings_in_three_visuals() {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+        let checkouts = Checkouts {
+            temp: TempDir::new("compare-adventure"),
+        };
+        for side in ["base", "head"] {
+            let dir = checkouts.temp.mkdir(side);
+            for item in [
+                "AdventureWorks Sales.Report",
+                "AdventureWorks Sales.SemanticModel",
+            ] {
+                let target = dir.join(item);
+                fs::create_dir(&target).unwrap();
+                copy(&samples.join(item), &target);
+            }
+            let project = "AdventureWorks Sales.pbip";
+            fs::copy(samples.join(project), dir.join(project)).unwrap();
+        }
+        let (same, md) = summary(&checkouts);
+        assert!(same["compare"].get("impact").is_none());
+        assert!(!md.contains("Measure impact"));
+
+        checkouts.edit(
+            "head",
+            "AdventureWorks Sales.SemanticModel/definition/tables/Sales.tmdl",
+            "DIVIDE([Profit], [Sales])",
+            "DIVIDE([Profit], [Sales], 0)",
+        );
+        let (payload, md) = summary(&checkouts);
+        let impact = &payload["compare"]["impact"];
+        assert_eq!(impact["changed"], json!(["'Sales'[Profit %]"]));
+        assert_eq!(impact["deleted"], json!([]));
+        assert_eq!(impact["coverage_gaps"], json!([]));
+        assert_eq!(impact["binding_count"], 6);
+        let sites = impact["visuals"].as_array().unwrap();
+        assert_eq!(sites.len(), 3);
+        assert!(
+            sites
+                .iter()
+                .all(|v| v["report"] == "AdventureWorks Sales.Report"
+                    && v["page"] == "ReportSection")
+        );
+        assert_eq!(
+            sites
+                .iter()
+                .map(|v| v["bindings"].as_array().unwrap().len())
+                .sum::<usize>(),
+            6
+        );
+        for text in [
+            "1 changed measure",
+            "3 visuals",
+            "6 bindings",
+            "Overview",
+            "Product details",
+            "Values",
+            "sort",
+            "conditional formatting",
+        ] {
+            assert!(md.contains(text), "{text} missing from {md}");
+        }
+    }
+
+    #[test]
+    fn deletion_traces_the_base_visual_even_after_it_has_been_rebound() {
+        let checkouts = Checkouts::of("compare-deletion", &mini_pbip());
+        checkouts.edit("head", SALES, "measure Total =", "measure Revenue =");
+        checkouts.edit(
+            "head",
+            VISUAL,
+            "\"Property\": \"Total\"",
+            "\"Property\": \"Revenue\"",
+        );
+        let (payload, md) = summary(&checkouts);
+        let impact = &payload["compare"]["impact"];
+        assert_eq!(impact["deleted"], json!(["'Sales'[Total]"]));
+        assert_eq!(impact["changed"], json!([]));
+        assert_eq!(impact["visuals"][0]["visual"], "V1");
+        assert_eq!(impact["binding_count"], 1);
+        assert!(md.contains("Deleted (base checkout)"), "{md}");
+    }
+
+    #[test]
+    fn two_changed_measures_reaching_the_same_binding_show_both_paths_once() {
+        let checkouts = Checkouts::of("compare-indirect", &mini_pbip());
+        for side in ["base", "head"] {
+            checkouts.edit(
+                side,
+                SALES,
+                "measure Total = SUM('Sales'[Amount])",
+                "measure Input = SUM('Sales'[Amount])\n\n\tmeasure Total = [Input]",
+            );
+        }
+        checkouts.edit(
+            "head",
+            SALES,
+            "SUM('Sales'[Amount])",
+            "SUM('Sales'[Amount]) + 1",
+        );
+        checkouts.edit("head", SALES, "Total = [Input]", "Total = [Input] * 2");
+        let (payload, md) = summary(&checkouts);
+        let impact = &payload["compare"]["impact"];
+        assert_eq!(impact["binding_count"], 1);
+        assert_eq!(
+            impact["visuals"][0]["bindings"][0]["paths"],
+            json!([["'Sales'[Input]", "'Sales'[Total]"], ["'Sales'[Total]"]])
+        );
+        assert!(md.contains("`'Sales'[Input]` → `'Sales'[Total]`"), "{md}");
+    }
+
+    #[test]
+    fn ambiguous_names_are_neither_changed_nor_deleted() {
+        let checkouts = Checkouts::of("compare-impact-ambiguous", &mini_pbip());
+        checkouts.edit(
+            "head",
+            SALES,
+            "\tcolumn Amount",
+            "\tmeasure TOTAL = 1\n\n\tcolumn Amount",
+        );
+        let (payload, md) = summary(&checkouts);
+        let impact = &payload["compare"]["impact"];
+        assert_eq!(impact["changed"], json!([]));
+        assert_eq!(impact["deleted"], json!([]));
+        assert_eq!(impact["binding_count"], 0);
+        assert!(
+            md.contains("ambiguous or unreadable measure [Total]"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn deleting_a_used_measure_preserves_the_broken_reference_gate() {
+        let checkouts = Checkouts::of("compare-impact-broken", &mini_pbip());
+        // Keep Amount live through another measure in both checkouts.
+        for side in ["base", "head"] {
+            checkouts.edit(side, SALES, "\tcolumn Amount", "\tmeasure Other = SUM('Sales'[Amount])\n\t\tannotation ripbi_keep = External client\n\n\tcolumn Amount");
+        }
+        checkouts.edit("head", SALES, "\tmeasure Total = SUM('Sales'[Amount])\n\t\tformatString: \"$\"#,0\n\t\tlineageTag: 99999999-9999-9999-9999-999999999902\n", "");
+        for broken in [false, true] {
+            let (code, stdout, stderr) = checkouts.scan(ScanArgs {
+                broken,
+                json: true,
+                ..ScanArgs::default()
+            });
+            assert_eq!(code, i32::from(broken), "{stdout}\n{stderr}");
+            let payload = json_payload(&stdout);
+            let impact = &payload["compare"]["impact"];
+            assert_eq!(impact["deleted"], json!(["'Sales'[Total]"]));
+            assert_eq!(impact["visuals"][0]["visual"], "V1");
+            assert_eq!(payload["summary"]["broken"], 1);
+            assert!(
+                impact["coverage_gaps"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("Broken references")
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_base_report_is_a_coverage_gap() {
+        let checkouts = without_reports("compare-impact-gap");
+        checkouts.edit(
+            "head",
+            SALES,
+            "SUM('Sales'[Amount])",
+            "SUM('Sales'[Amount]) + 1",
+        );
+        let (code, stdout, _) = checkouts.ci_scan(&["--json", "--markdown-file", "summary.md"]);
+        assert_eq!(code, 0, "{stdout}");
+        let payload = json_payload(&stdout);
+        assert_eq!(
+            payload["compare"]["impact"]["coverage_gaps"][0],
+            "Base: No canvas reports were available."
+        );
+        let md = fs::read_to_string(checkouts.head().join("summary.md")).unwrap();
+        assert!(md.contains("Coverage gap"), "{md}");
+    }
+
+    #[test]
+    fn identical_visual_ids_in_two_unnamed_reports_remain_distinct() {
+        let checkouts = Checkouts::of("compare-two-reports", &mini_pbip());
+        for dir in [checkouts.base(), checkouts.head()] {
+            common::report_into(
+                &dir,
+                "Other.Report",
+                Some(&common::by_path("../Mini.SemanticModel")),
+            );
+        }
+        checkouts.edit(
+            "head",
+            SALES,
+            "SUM('Sales'[Amount])",
+            "SUM('Sales'[Amount]) + 1",
+        );
+        let (code, stdout, stderr) = checkouts.ci_scan(&["--json"]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        let payload = json_payload(&stdout);
+        let sites = payload["compare"]["impact"]["visuals"].as_array().unwrap();
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0]["report"], "Mini.Report");
+        assert_eq!(sites[1]["report"], "Other.Report");
+    }
 }
