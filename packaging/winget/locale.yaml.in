@@ -1,0 +1,22 @@
+# yaml-language-server: $$schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+
+PackageIdentifier: $id
+PackageVersion: $version
+PackageLocale: en-US
+Publisher: Boris Garcevic
+PublisherUrl: https://github.com/bgarcevic
+PublisherSupportUrl: $repo/issues
+PackageName: ripbi
+PackageUrl: $repo
+License: MIT OR Apache-2.0
+LicenseUrl: $repo#license
+ShortDescription: Find unused objects and broken references in Power BI models and reports.
+Moniker: ripbi
+Tags:
+- dax
+- fabric
+- power-bi
+- tmdl
+ReleaseNotesUrl: $repo/releases/tag/v$version
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

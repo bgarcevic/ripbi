@@ -208,10 +208,9 @@ fn maybe_spawn_check(exe: &Path) {
 
 /// The one-line notice, with the next command adapted to the install channel.
 fn notice(latest: &Version, current: &Version, channel: Channel) -> String {
-    let command = match channel {
-        Channel::Cargo => "cargo install ripbi --force",
-        Channel::SourceBuild | Channel::SelfManaged => "ripbi update",
-    };
+    let command = channel
+        .manager()
+        .map_or("ripbi update", |(_, command)| command);
     format!("ripbi {latest} is available (you have {current}) — run '{command}'")
 }
 
@@ -437,6 +436,16 @@ mod tests {
 
     #[test]
     fn notice_adapts_to_the_channel() {
+        for (channel, command) in [
+            (Channel::WinGet, "winget upgrade --id bgarcevic.ripbi -e"),
+            (Channel::Scoop, "scoop update ripbi"),
+            (Channel::Homebrew, "brew upgrade ripbi"),
+        ] {
+            assert!(
+                notice(&version("0.2.0"), &version("0.1.0"), channel)
+                    .ends_with(&format!("run '{command}'"))
+            );
+        }
         assert_eq!(
             notice(&version("0.2.0"), &version("0.1.0"), Channel::SelfManaged),
             "ripbi 0.2.0 is available (you have 0.1.0) — run 'ripbi update'"
