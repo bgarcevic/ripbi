@@ -1,0 +1,17 @@
+{
+    "version": "$version",
+    "description": "Find unused objects and broken references in Power BI models and reports",
+    "homepage": "$repo",
+    "license": "MIT|Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "$windows_url",
+            "hash": "$windows_sha"
+        }
+    },
+    "extract_dir": "ripbi-$version",
+    "bin": [
+        "ripbi.exe",
+        "rib.exe"
+    ]
+}

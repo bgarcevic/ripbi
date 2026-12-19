@@ -132,7 +132,7 @@ Selection flags union; with none of them, everything is reported.";
 /// Trailing examples for both `-h` and `--help` (clap falls back).
 const UPDATE_EXAMPLES: &str = "\
 Examples:
-  ripbi update             # update to the latest release in place
+  ripbi update             # update a script install or show the package manager command
   ripbi update --check     # report only: exit 1 when a newer release exists
   ripbi update --check -q  # exit code only: 1 = update available, 0 = current
   RIPBI_NO_UPDATE_CHECK=1 ripbi scan …  # silence the daily update notice";
