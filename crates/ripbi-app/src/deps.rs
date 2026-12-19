@@ -4,6 +4,8 @@
 //! persisted, or gated on.
 
 pub mod json;
+mod lineage;
+pub use lineage::{ColumnLineage, VisualRoute};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -71,7 +73,13 @@ pub struct DepsRequest {
 
 /// Optional supply-side views, computed separately from dependency edges.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct EvidenceOptions {
+pub struct EvidenceOptions<'a> {
+    /// Include column-level Power Query steps and downstream visual bindings.
+    pub lineage: bool,
+    /// Restrict lineage to this source column.
+    pub source_column: Option<&'a str>,
+    /// Restrict lineage to this visual ID or title.
+    pub visual: Option<&'a str>,
     /// Collect physical paths from the partition expressions.
     pub sources: bool,
 }
@@ -79,6 +87,9 @@ pub struct EvidenceOptions {
 /// Additional evidence for the selected graph view.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Evidence {
+    /// Verified M inputs and the graph paths to report visuals.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column_lineage: Option<Vec<ColumnLineage>>,
     /// Source paths with all of their consumers, including other tables
     /// outside the current slice that share a source.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,7 +158,7 @@ pub fn run(request: &DepsRequest, observer: &mut dyn Observer) -> Result<DepsOut
 pub fn run_with_evidence(
     request: &DepsRequest,
     observer: &mut dyn Observer,
-    options: EvidenceOptions,
+    options: EvidenceOptions<'_>,
 ) -> Result<DepsOutcome, ScanError> {
     // A bad --depth fails before any ingestion work.
     parse_depth(request.depth.as_deref())?;
@@ -155,6 +166,10 @@ pub fn run_with_evidence(
     observer.stage(Stage::Findings);
     let output = explorer.view(request)?;
     explorer.evidence.select(&output);
+    if options.lineage || options.source_column.is_some() || options.visual.is_some() {
+        explorer.evidence.column_lineage =
+            Some(explorer.column_lineage(Some(&output), options.source_column, options.visual));
+    }
     Ok(DepsOutcome {
         evidence: explorer.evidence,
         output,
@@ -168,6 +183,7 @@ pub fn run_with_evidence(
 /// can ask for one view after another without ingesting again.
 #[derive(Debug)]
 pub struct Explorer {
+    column_traces: Vec<ripbi_core::m::lineage::Trace>,
     /// Optional supply-side evidence, separate from the graph.
     pub evidence: Evidence,
     graph: DependencyGraph,
@@ -245,7 +261,7 @@ fn load_inner(
     request: &DepsRequest,
     observer: &mut dyn Observer,
     interactive: bool,
-    options: EvidenceOptions,
+    options: EvidenceOptions<'_>,
 ) -> Result<Explorer, ScanError> {
     let cwd = request.cwd.as_path();
     let loaded = config::find_in(cwd)?;
@@ -392,7 +408,19 @@ fn load_inner(
         )
     });
     Ok(Explorer {
-        evidence: Evidence { sources },
+        column_traces: if interactive
+            || options.lineage
+            || options.source_column.is_some()
+            || options.visual.is_some()
+        {
+            ripbi_core::m::lineage::traces(&model.value)
+        } else {
+            Vec::new()
+        },
+        evidence: Evidence {
+            sources,
+            column_lineage: None,
+        },
         graph,
         expressions,
         default_mode: resolved

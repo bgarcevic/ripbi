@@ -100,6 +100,9 @@ fn explore(
         },
         ripbi_app::deps::EvidenceOptions {
             sources: args.sources,
+            lineage: args.lineage,
+            source_column: args.source_column.as_deref(),
+            visual: args.visual.as_deref(),
         },
     )?;
     let output = &outcome.output;
@@ -129,6 +132,9 @@ fn explore(
         if human {
             if let Some(rows) = &outcome.evidence.sources {
                 crate::sources::human(streams.out, rows)?;
+            }
+            if let Some(rows) = &outcome.evidence.column_lineage {
+                crate::sources::lineage(streams.out, rows)?;
             }
             render::closing(streams.out, &palette_out, output, elapsed).map_err(ScanError::from)?;
         }

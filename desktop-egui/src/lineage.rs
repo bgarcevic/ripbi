@@ -7,7 +7,10 @@
 //! thread; each focus change then asks the loaded `Explorer` for a fresh
 //! view, which stays in memory and is quick.
 
+mod columns;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{
@@ -39,7 +42,8 @@ pub struct Lineage {
     /// The inventory's unused objects, by display id, to dim in the graph.
     unused: HashSet<String>,
     loading: Option<Receiver<Result<(Explorer, Inventory), String>>>,
-    explorer: Option<Explorer>,
+    explorer: Option<Arc<Explorer>>,
+    columns: columns::Columns,
     /// Every object as `(display id, lowercased, id)`, sorted, for search.
     objects: Vec<(String, String, ObjectId)>,
     error: Option<String>,
@@ -69,6 +73,7 @@ impl Lineage {
             unused: HashSet::new(),
             loading: None,
             explorer: None,
+            columns: columns::Columns::default(),
             objects: Vec::new(),
             error: None,
             pending: None,
@@ -126,7 +131,7 @@ impl Lineage {
                 self.objects = objects;
                 self.unused = inventory.unused_ids();
                 self.inventory = Some(inventory);
-                self.explorer = Some(explorer);
+                self.explorer = Some(Arc::new(explorer));
                 self.loading = None;
                 self.take_pending();
             }
@@ -284,19 +289,26 @@ impl Lineage {
         if changed {
             self.refresh();
         }
-        legend(ui);
-        ui.separator();
-
+        if let Some(explorer) = &self.explorer
+            && let Some(wanted) = self.columns.ui(ui, explorer, self.focus.as_ref())
+        {
+            self.pending = Some(wanted);
+            self.take_pending();
+        }
         let Some(graph) = &self.graph else {
-            ui.label(
-                RichText::new(
-                    "Pick an object on the left (or search above) to draw what it uses \
-                     and what uses it.",
-                )
-                .weak(),
-            );
+            ui.separator();
+            ui.weak("Select an object to see its dependencies and consumers.");
             return;
         };
+        if ui.available_height() < 200.0 {
+            ui.menu_button("Graph legend", |ui| {
+                ui.set_max_width(360.0);
+                legend(ui);
+            });
+        } else {
+            legend(ui);
+        }
+        ui.separator();
         if let Some(id) = graph.paint(ui, std::mem::take(&mut self.recenter)) {
             self.go(id);
         }
@@ -354,7 +366,7 @@ impl Lineage {
                     return;
                 };
                 ScrollArea::vertical().id_salt(&detail.id).show(ui, |ui| {
-                    pick = detail.ui(ui, inventory, self.explorer.as_ref());
+                    pick = detail.ui(ui, inventory, self.explorer.as_deref());
                 });
             });
         }
@@ -1240,7 +1252,7 @@ pub(crate) mod tests {
         let explorer = load(&crate::analysis::deps_request(&model, &[]).unwrap()).unwrap();
         let mut lineage = Lineage::new(DepsRequest::default());
         lineage.inventory = Some(Inventory::build(&explorer));
-        lineage.explorer = Some(explorer);
+        lineage.explorer = Some(Arc::new(explorer));
         let mut harness = Harness::builder()
             .with_size(vec2(920.0, 640.0))
             .with_context_setup(|ctx| {
@@ -1324,7 +1336,7 @@ pub(crate) mod tests {
         let table = find("table");
         let mut lineage = Lineage::new(DepsRequest::default());
         lineage.inventory = Some(Inventory::build(&explorer));
-        lineage.explorer = Some(explorer);
+        lineage.explorer = Some(Arc::new(explorer));
         lineage.pick(table);
         let mut harness = Harness::builder()
             .with_size(vec2(920.0, 640.0))

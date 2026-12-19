@@ -20,6 +20,7 @@ Some metadata supplies evidence for a specific finding:
 | Auto date/time flags (`is_private`, `is_local_date_table`, `is_template_date_table`) and engine annotations | Identify the generated date tables for the auto date/time finding. |
 | `BestPracticeAnalyzer_IgnoreRules` on a model, table or measure | Preserve Tabular Editor exceptions for lint rules on that owner. |
 | `ripbi_keep` annotation | Keep the annotated object for a consumer outside the scan. The optional text explains why. |
+| `Column::source_column` | Connect the partition output field to the model column in [Power Query lineage](m-lexing.md#column-lineage). |
 | `StorageStats` on tables, columns, and relationships, and database `storage_bytes` | Show bytes, row counts, or cardinality when supplied. `storage_by_object` keys statistics by graph identity. Storage can come from an embedded PBIX or an ABF catalog, or be attached from a separate source such as a VPAX file. |
 
 `TabularDatabase::kept_objects` enumerates tables, columns, measures,
@@ -29,7 +30,7 @@ reason and still keeps the object.
 
 The AST leaves out perspectives, cultures and translations, role memberships,
 data sources, linguistic metadata, and general-purpose annotations. Display
-folders, source column names, data types, and calculation-item precedence also
+folders, data types, and calculation-item precedence also
 fall outside the dependency analysis.
 
 ## Power BI semantics the types don't show

@@ -54,7 +54,6 @@ const IGNORED_KEYS: &[&str] = &[
     "isNullable",
     "formatString",
     "summarizeBy",
-    "sourceColumn",
     "sourceProviderType",
     "dataCategory",
     "isNameInferred",
@@ -1593,6 +1592,7 @@ fn map_column(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Column {
                     column.is_default_label = enabled;
                 }
             }
+            "sourceColumn" => column.source_column = child.text().map(unquote),
             "sortByColumn" => column.sort_by_column = child.text().map(unquote),
             "variation" => column.variations.push(map_variation(child, path, skips)),
             // Group-by columns live inside a nameless relatedColumnDetails
