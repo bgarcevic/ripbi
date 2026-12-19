@@ -19,6 +19,7 @@ pub mod error;
 pub mod fetch;
 pub mod filter_paths;
 pub mod glob;
+pub mod html;
 pub mod inventory;
 pub mod json;
 pub mod lint;
