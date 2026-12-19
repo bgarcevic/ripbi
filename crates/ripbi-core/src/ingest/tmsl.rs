@@ -198,6 +198,7 @@ fn table(
                 is_key: bool_value(column, "isKey"),
                 is_default_label: bool_value(column, "isDefaultLabel"),
                 storage: None,
+                source_column: string(column, "sourceColumn"),
                 sort_by_column: string(column, "sortByColumn"),
                 group_by_columns: column
                     .get("relatedColumnDetails")

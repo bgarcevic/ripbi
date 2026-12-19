@@ -433,3 +433,40 @@ context. A measure's home table alone does not establish a column dependency.
 The [source rows](scan/json.md#physical-sources) have the same shape as in a
 scan. Usage is unknown where coverage is incomplete. Check other models,
 thin reports and Excel before changing a source.
+
+## Follow a source column to a visual
+
+```sh
+ripbi deps --model Sales.SemanticModel --source-column Gross
+ripbi deps "'Sales'[Total]" --model Sales.SemanticModel --lineage
+ripbi deps --model Sales.SemanticModel --visual "Revenue card" --json
+```
+
+`--lineage` adds Power Query steps and downstream visual paths. Use it with
+an object to inspect data columns in the dependency slice, or without an
+object to see the model. `--source-column` and `--visual` each enable the same
+view and filter it by exact source field name or visual ID/title. Combine both
+to check a specific path. These options work in human output and JSON.
+
+For example, the warehouse field `Gross` can become `Unit price`, then
+`Final`. If the model column `'Sales'[Amount]` declares `sourceColumn: Final`,
+its lineage includes both renames and that final mapping. A visual bound to
+`'Sales'[Total]` appears when the measure uses the column. Starting with the
+visual returns the same steps in source-to-consumer order.
+
+JSON adds a `column_lineage` array. Each row has a model `table`, `partition`,
+`model_column`, `origin` query step, optional physical `source`, `source_column`,
+`steps`, `stopped` reason and `visuals`. A step gives the query, step name,
+operation and input/output names. Each visual includes its model `path`,
+report, page, visual ID, available labels and binding site. The visual path
+is one shortest model path for that binding.
+
+- Explicitly removed fields have no model target or visuals. A mention during
+  preparation never counts as a consumer.
+- Combinations can have several origins. Named nested joins and literal
+  expansions keep left and right columns distinct.
+- An unsupported step, ambiguous join, dynamic name, native query or traversal
+  limit leaves a visible reason. Inspect the remaining downstream path even
+  when the source name is unavailable.
+
+No M is executed. See the [static Power Query rules](https://bgarcevic.github.io/ripbi/m-lexing.html#column-lineage).

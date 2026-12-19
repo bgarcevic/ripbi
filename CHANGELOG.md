@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Trace Power Query fields through renames, selections, joins, expansions and combinations to model columns and visuals with `deps --lineage`, `--source-column`, `--visual`, or desktop Lineage (#266).
 - `scan --sources` and `deps --sources` list physical SQL inputs and their model-table consumers. Incomplete evidence stays unknown and does not change the scan verdict (#83).
 - `ripbi mcp` serves read-only scan, dependency, report inventory and lint tools over stdio for local AI clients (#148).
 - `scan --html-file review.html` creates an interactive, offline report with searchable findings, coverage, sizes, comparison status and dependency evidence (#268).

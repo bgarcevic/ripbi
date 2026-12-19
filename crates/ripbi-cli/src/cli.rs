@@ -226,6 +226,18 @@ pub struct DepsArgs {
     #[arg(long, value_name = "NAME")]
     pub on_page: Option<String>,
 
+    /// Follow static Power Query column steps through model fields to visuals.
+    #[arg(long, visible_alias="column-lineage", conflicts_with_all=["plain","graph"])]
+    pub lineage: bool,
+
+    /// Trace a source column by exact name, including dropped fields.
+    #[arg(long, value_name="NAME", conflicts_with_all=["plain","graph"])]
+    pub source_column: Option<String>,
+
+    /// Trace a visual by exact ID or title back to its input columns.
+    #[arg(long, value_name="ID_OR_TITLE", conflicts_with_all=["plain","graph"])]
+    pub visual: Option<String>,
+
     /// Include observed physical sources of the selected model tables.
     #[arg(long, conflicts_with_all = ["plain", "graph"])]
     pub sources: bool,
