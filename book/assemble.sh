@@ -106,6 +106,7 @@ cp desktop-egui/assets/ripbi.png book/theme/favicon.png
 for doc in crates/ripbi-cli/docs/*.md; do
   sed -e "s|](\.\./tests/fixtures/|]($FIXTURES/|g" \
       -e 's|](output\.md)|](lint-output.md)|g' \
+      -e 's|](output\.md#|](lint-output.md#|g' \
       -e "s|](\.\./\.\./\.\./docs/media/|](media/|g" \
       -e "s|]($SITE\([^)#]*\)\.html|](\1.md|g" \
     "$doc" > "$SRC/$(basename "$doc")"
