@@ -157,6 +157,13 @@ fn report_on_a_cyclic_chained_model_traces_renamed_fields_once() {
     assert_eq!(row["fields"].as_array().unwrap().len(), 1, "{doc}");
     assert_eq!(row["fields"][0]["name"], "Legacy Total");
     assert_eq!(row["paths"][0].as_array().unwrap().len(), 4);
+    let (exit, text, _) = run_scan(&ScanArgs::default(), &dir.0.join("Mini"), "");
+    assert_eq!(exit, 1, "{text}");
+    assert!(text.contains("1 field reference\n"), "{text}");
+    assert!(
+        text.contains("confirmed · measure 'Sales'[Legacy Total]"),
+        "{text}"
+    );
     let (exit, out, err) = run_scan(
         &ScanArgs {
             emit: Some(EmitFormat::TxRm),
@@ -408,6 +415,15 @@ fn uncertain_references_protect_dependencies_and_all_gaps_survive_offline() {
     assert_eq!(artifact(&doc, "denied")["status"], "inaccessible");
     assert_eq!(artifact(&doc, "fn")["status"], "unsupported");
     assert_eq!(artifact(&doc, DASHBOARD)["status"], "unresolved");
+    let (_, text, _) = run_scan(&ScanArgs::default(), &dir.0.join("Mini"), "");
+    assert!(
+        text.contains("possible · measure 'Sales'[Legacy Total]"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("confirmed · measure 'Sales'[Legacy Total]"),
+        "{text}"
+    );
     let held = doc["possibly_used"].as_array().unwrap();
     for field in ["'Sales'[Legacy Total]", "'Sales'[Legacy]"] {
         assert!(held.iter().any(|id| id == field), "{doc}");

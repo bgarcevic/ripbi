@@ -10,6 +10,10 @@ ripbi similarity Current.SemanticModel Archive.SemanticModel Region.bim --json
 
 Each model lists its tables and measures by count, then the measures grouped
 by expression. Follow an expression number such as `E4` across the inputs.
+In each pair, `Only [0]  E4, E5` means the first model has two formulas
+missing from the other model. Look up E4 and E5 in the first model's list
+to see which measures differ.
+
 Each pair shows the number of shared expressions divided by the number of
 distinct expressions in either model (Jaccard similarity). For example,
 models with expressions A, B, B and B, C share one of three expressions.

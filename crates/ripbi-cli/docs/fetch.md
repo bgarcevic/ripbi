@@ -242,7 +242,10 @@ downloads. `analysis.complete` describes known gaps in the inspected
 consumers. Check both. The project saves typed field references for the
 offline scan and discards the extra model and code definitions. Refresh with
 `fetch` when the service changes. Reviewing the saved evidence requires no
-connection. See [scan JSON](scan/json.md#workspace-consumers).
+connection. Run `ripbi scan` in the fetched project to see each item's
+confirmed and possible field references. In desktop, open **Scan coverage**
+and expand a workspace consumer to review its fields and dependency paths.
+See [scan JSON](scan/json.md#workspace-consumers).
 
 `--scan --json` writes only the scan JSON to stdout. Add `--strict` to return
 exit code 2 on a coverage gap, including an accepted partial download. Possible
