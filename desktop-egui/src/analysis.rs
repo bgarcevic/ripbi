@@ -28,7 +28,8 @@ pub struct ReportCoverage {
 }
 
 /// Explicit overrides chosen in setup. Empty selections defer to the project.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScanOptions {
     pub compare_root: Option<PathBuf>,
     pub stats_from: Option<PathBuf>,
@@ -71,6 +72,7 @@ fn member_totals(
 
 #[derive(Debug)]
 pub struct Analysis {
+    pub snapshot: crate::session::Inputs,
     pub output: ScanOutput,
     pub unused_tables: HashSet<ripbi_core::NameKey>,
     pub member_totals: HashMap<ripbi_core::NameKey, MemberTotals>,
@@ -225,7 +227,7 @@ pub fn run_with_options(
     options: &ScanOptions,
 ) -> Result<Analysis, String> {
     let deps = deps_request(model, reports)?;
-    scan_with(deps, reports, options, comparison_folder(model), None)
+    scan_with(deps, reports, options, model, None)
 }
 
 pub(super) fn scan_request(deps: &DepsRequest) -> ScanRequest {
@@ -409,7 +411,7 @@ fn scan_with(
     mut deps: DepsRequest,
     selected_reports: &[PathBuf],
     options: &ScanOptions,
-    project_folder: &Path,
+    original_input: &Path,
     cancelled: Option<&AtomicBool>,
 ) -> Result<Analysis, String> {
     deps.queries_from = options.queries_from.clone();
@@ -425,7 +427,7 @@ fn scan_with(
             &request,
             root,
             None,
-            Some(project_folder),
+            Some(comparison_folder(original_input)),
         ));
     }
     let mut details = ScanDetails {
@@ -448,6 +450,13 @@ fn scan_with(
                 })
                 .collect();
             Ok(Analysis {
+                snapshot: crate::session::Inputs::capture(
+                    original_input,
+                    selected_reports,
+                    options,
+                    &request,
+                    &outcome,
+                ),
                 member_totals: member_totals(&outcome.model),
                 unused_tables: outcome.unused_tables,
                 query_logged: outcome.query_logged,

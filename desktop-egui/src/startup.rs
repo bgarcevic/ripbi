@@ -131,6 +131,10 @@ pub fn open_model(app: &mut App, ctx: &egui::Context, args: impl Iterator<Item =
     match parse(args) {
         Ok(Some(Launch::Tenant)) => app.source = crate::Source::Tenant,
         Ok(Some(Launch::Local { model, view })) => {
+            if crate::session::is_session(&model) {
+                app.open_session(&model, ctx);
+                return;
+            }
             app.set_model(model);
             match view {
                 LocalView::Setup => {}
