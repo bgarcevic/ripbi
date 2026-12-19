@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `RipbiScan@1` Azure Pipelines task preview compares pull requests and publishes scan evidence using Node.js and the agent tool cache. The existing steps template is still available.
 - A VS Code extension preview highlights unused TMDL declarations, counts visual bindings and opens a dependency view. `scan --declarations` adds opt-in source locations to JSON.
 - The desktop app saves filtered scan reviews as versioned `.ripbi-session` files. Reopen them offline and check or relink local inputs before running another scan.
 - Preview selected TMDL removals and measure keep reasons with `ripbi cleanup` or desktop Cleanup preview. Review cascades, rescan, and export a patch or project copy without editing the original (#263).
