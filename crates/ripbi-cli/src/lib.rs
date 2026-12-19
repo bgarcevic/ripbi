@@ -22,6 +22,7 @@ pub mod report;
 pub mod scan;
 pub mod search;
 pub mod similarity;
+mod sources;
 pub mod stub;
 pub mod style;
 pub mod update;
