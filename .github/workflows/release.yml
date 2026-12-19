@@ -168,6 +168,17 @@ jobs:
           cd dist
           sha256sum ripbi-* > sha256sums.txt
 
+      - name: Generate package manager manifests from verified release archives
+        run: |
+          python3 scripts/package_managers.py "$GITHUB_REF_NAME"
+          cp target/packages/bucket/ripbi.json dist/
+          (cd dist && sha256sum ripbi.json >> sha256sums.txt)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-manifests
+          path: target/packages
+          if-no-files-found: error
+
       # The curated CHANGELOG.md section leads the release body, then the
       # download notes; GitHub's generated PR list follows.
       - name: Release notes
@@ -200,6 +211,84 @@ jobs:
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             --generate-notes \
             --verify-tag
+
+  # Both package channels consume the manifests from this exact tag. Each
+  # external write is separately opt-in. The Scoop JSON is a release asset
+  # even when the shared bucket and tap have not been provisioned.
+  package-channel:
+    name: Update the Scoop bucket and Homebrew tap
+    needs: release
+    if: vars.RIPBI_PUBLISH_TAP == 'true'
+    runs-on: ubuntu-latest
+    environment: package-managers
+    concurrency: package-channel
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manifests
+          path: packages
+      - uses: actions/checkout@v7
+        with:
+          repository: bgarcevic/homebrew-ripbi
+          ref: main
+          path: channel
+          ssh-key: ${{ secrets.RIPBI_PACKAGE_DEPLOY_KEY }}
+      - name: Advance both managers in one commit
+        working-directory: channel
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ -f bucket/ripbi.json ]]; then
+            current=$(jq -er .version bucket/ripbi.json)
+            if [[ $(printf '%s\n' "$current" "$version" | sort -V | tail -1) != "$version" ]]; then
+              echo "Keeping newer package $current"
+              exit 0
+            fi
+          fi
+          mkdir -p bucket Formula
+          cp ../packages/bucket/ripbi.json bucket/
+          cp ../packages/Formula/ripbi.rb Formula/
+          git add -- bucket/ripbi.json Formula/ripbi.rb
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "ripbi $version"
+          git push origin HEAD:main
+
+  submit-winget:
+    name: Submit WinGet manifest PR
+    needs: release
+    if: vars.RIPBI_SUBMIT_WINGET == 'true'
+    runs-on: windows-2025
+    environment: winget
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manifests
+          path: packages
+      - name: Verify the Microsoft WinGetCreate release
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe'
+          Invoke-WebRequest -Uri $uri -OutFile wingetcreate.exe
+          if ((Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash -ne '63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413') {
+            throw 'Unexpected WinGetCreate checksum'
+          }
+      - name: Open the manifest submission in microsoft/winget-pkgs
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.RIPBI_WINGET_TOKEN }}
+        run: |
+          if (!$env:WINGET_CREATE_GITHUB_TOKEN) { throw 'Set RIPBI_WINGET_TOKEN in the winget environment' }
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $source = Resolve-Path "packages/manifests/b/bgarcevic/ripbi/$version"
+          .\wingetcreate.exe submit --no-open $source
 
   # Always package the task for review. A maintainer can enable Marketplace
   # publishing once the publisher ID and protected environment are set up.

@@ -2,7 +2,7 @@
 //! against `sha256sums.txt`, and atomically replace the installed binaries.
 //!
 //! Only self-managed installs (the install scripts) are replaced in place.
-//! Cargo-managed installs and source builds under `target/` get guidance and
+//! Package manager installs and source builds under `target/` get guidance and
 //! exit 0 without touching the network. The `rib` alias the install scripts
 //! hard-link to `ripbi` is replaced through the same move-aside path on
 //! Windows, where a running image cannot be overwritten. Exit codes mirror
@@ -125,10 +125,29 @@ impl ReleaseClient for HttpReleaseClient {
 pub enum Channel {
     /// Under `$CARGO_HOME/bin` — cargo owns the file.
     Cargo,
+    /// Portable package installed by the Windows Package Manager.
+    WinGet,
+    /// Version directory (or its current junction) inside a Scoop apps root.
+    Scoop,
+    /// Formula under the macOS or Linux Homebrew Cellar.
+    Homebrew,
     /// Under a `target` build directory — a source checkout.
     SourceBuild,
     /// Anything else — the install scripts' `~/.local/bin` and friends.
     SelfManaged,
+}
+
+impl Channel {
+    /// Keep the update command identical in the daily notice and explicit guidance.
+    pub(crate) fn manager(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Cargo => Some(("cargo", "cargo install ripbi --force")),
+            Self::WinGet => Some(("WinGet", "winget upgrade --id bgarcevic.ripbi -e")),
+            Self::Scoop => Some(("Scoop", "scoop update ripbi")),
+            Self::Homebrew => Some(("Homebrew", "brew upgrade ripbi")),
+            Self::SourceBuild | Self::SelfManaged => None,
+        }
+    }
 }
 
 /// Runs `ripbi update` against the process's own executable.
@@ -199,7 +218,7 @@ fn update(
     streams: &mut Streams<'_>,
     palette: &Palette,
 ) -> Result<i32, ScanError> {
-    // 1. Channel: cargo and source builds never self-replace or go online.
+    // 1. Channel: package managers and source builds never self-replace or go online.
     let channel = detect_channel(exe, cargo_home);
     if let Some(guidance) = channel_guidance(channel) {
         if !args.quiet {
@@ -646,8 +665,46 @@ fn sweep_old_backups(install_dir: &Path) {
     }
 }
 
-/// Classifies an executable path against the cargo home. Pure, so tests feed
-/// synthetic paths.
+/// Recognize a manager's layout even with a custom install root. Work from
+/// the executable upward so a checkout named `scoop` alone never qualifies.
+fn package_channel(exe: &Path) -> Option<Channel> {
+    for directory in exe.ancestors().skip(1) {
+        let Some(name) = directory.file_name().and_then(|part| part.to_str()) else {
+            continue;
+        };
+        let parent = directory.parent()?;
+        let under = |name| {
+            parent
+                .file_name()
+                .is_some_and(|p| p.eq_ignore_ascii_case(name))
+        };
+        // WinGet can preserve the archive's versioned subdirectory. A
+        // portable package ID is suffixed with its source identifier.
+        if (under("WinGet") && name.eq_ignore_ascii_case("Links"))
+            || name.split_once('_').is_some_and(|(id, source)| {
+                id.eq_ignore_ascii_case("bgarcevic.ripbi") && !source.is_empty()
+            })
+        {
+            return Some(Channel::WinGet);
+        }
+        if name.eq_ignore_ascii_case("ripbi") {
+            if under("Cellar") {
+                return Some(Channel::Homebrew);
+            }
+            if under("apps") {
+                // Both the `current` junction and its resolved version
+                // directory are possible on Windows.
+                let version = exe.strip_prefix(directory).ok()?.iter().next()?.to_str()?;
+                if version.eq_ignore_ascii_case("current") || Version::parse(version).is_ok() {
+                    return Some(Channel::Scoop);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolve links before classifying a manager-owned executable.
 #[must_use]
 pub fn detect_channel(exe: &Path, cargo_home: Option<&Path>) -> Channel {
     let exe = canonical(exe);
@@ -656,6 +713,9 @@ pub fn detect_channel(exe: &Path, cargo_home: Option<&Path>) -> Channel {
         if exe.starts_with(&bin) {
             return Channel::Cargo;
         }
+    }
+    if let Some(channel) = package_channel(&exe) {
+        return channel;
     }
     if exe
         .components()
@@ -668,16 +728,14 @@ pub fn detect_channel(exe: &Path, cargo_home: Option<&Path>) -> Channel {
 
 /// The guidance printed for installs this tool never self-replaces.
 fn channel_guidance(channel: Channel) -> Option<String> {
-    match channel {
-        Channel::Cargo => Some(
-            "ripbi is managed by cargo here; update it with `cargo install ripbi --force`."
-                .to_string(),
-        ),
-        Channel::SourceBuild => Some(format!(
-            "this ripbi runs from a build tree; re-run the install script or `cargo install --path crates/ripbi-cli`. See {INSTALL_DOC}."
-        )),
-        Channel::SelfManaged => None,
+    if let Some((manager, command)) = channel.manager() {
+        return Some(format!(
+            "ripbi is managed by {manager} here. Update it with `{command}`."
+        ));
     }
+    (channel == Channel::SourceBuild).then(|| format!(
+        "this ripbi runs from a build tree. Re-run the install script or `cargo install --path crates/ripbi-cli`. See {INSTALL_DOC}."
+    ))
 }
 
 /// The running version, from the crate manifest.
@@ -933,6 +991,18 @@ mod tests {
             detect_channel(Path::new("/home/u/.local/bin/ripbi"), Some(cargo_home)),
             Channel::SelfManaged
         );
+        for exe in [
+            "/home/u/scoop/ripbi",
+            "/home/u/apps/ripbi/bin/ripbi",
+            "/home/u/Cellar/ripbi-test/bin/ripbi",
+            "/home/u/WinGet/Packages/unrelated.ripbi_test/ripbi.exe",
+        ] {
+            assert_eq!(
+                detect_channel(Path::new(exe), None),
+                Channel::SelfManaged,
+                "{exe}"
+            );
+        }
         // The `target` test is a path segment, not a substring.
         assert_eq!(
             detect_channel(Path::new("/home/u/targeted/ripbi"), Some(cargo_home)),
