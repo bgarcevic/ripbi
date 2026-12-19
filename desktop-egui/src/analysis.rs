@@ -228,7 +228,7 @@ pub fn run_with_options(
     scan_with(deps, reports, options, comparison_folder(model), None)
 }
 
-fn scan_request(deps: &DepsRequest) -> ScanRequest {
+pub(super) fn scan_request(deps: &DepsRequest) -> ScanRequest {
     // A standalone RDL is also its own report. Supplying it explicitly keeps
     // a nearby project's model-specific report list out of this scan.
     let reports = if deps.reports.is_empty() {
