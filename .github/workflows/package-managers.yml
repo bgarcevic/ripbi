@@ -108,9 +108,8 @@ jobs:
       - name: Validate and install from the local three-file manifest
         shell: pwsh
         run: |
-          # The Server 2025 inbox client can predate our 1.12 schema.
-          if (!(Get-Command winget -ErrorAction SilentlyContinue) -or
-              [version]((winget --version).TrimStart('v')) -lt [version]'1.12.0') {
+          # Exercise the inbox client. Schema 1.10 supports both aliases.
+          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
             Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
             Repair-WinGetPackageManager -AllUsers -Latest
           }
