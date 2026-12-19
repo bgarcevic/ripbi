@@ -10,6 +10,9 @@ mod common;
 #[path = "fetch/expanded.rs"]
 mod expanded;
 
+#[path = "fetch/workspace.rs"]
+mod workspace_review;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
