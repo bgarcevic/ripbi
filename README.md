@@ -138,6 +138,10 @@ The GitHub Action and Azure Pipelines template can prepare the base checkout
 for a pull request. [CI setup](https://bgarcevic.github.io/ripbi/ci.html) ·
 [GitHub Action](ci/github-action/) · [Azure Pipelines template](templates/ripbi-scan.yml)
 
+For Azure Pipelines, the [RipbiScan@1 task preview](ci/azure-pipelines/README.md)
+packages the same pull request gate in a VSIX. The
+[steps template](templates/ripbi-scan.yml) works without installing an extension.
+
 ## Exit codes
 
 For `ripbi scan`, the status tells a script how the scan went.

@@ -1,9 +1,7 @@
 name: Action
 
 # End-to-end test of the GitHub Action in ci/github-action and the Azure
-# Pipelines template in templates/ (issue #143). Neither can be tested where it
-# ships (the Marketplace repository cannot hold workflows; Azure Pipelines does
-# not run here), so both are tested here: against a throwaway PBIP repository
+# Pipelines template and packaged task. All three use a throwaway PBIP repository
 # whose base branch already has findings, a change that orphans a measure must
 # fail with one new finding, and a change that does not must pass, each
 # checked out one commit deep, as actions/checkout does by default.
@@ -11,9 +9,9 @@ name: Action
 on:
   push:
     branches: [main]
-    paths: ["ci/github-action/**", "templates/**", "scripts/run_ado_template.py", "scripts/test_ado_comments.py", ".github/workflows/action.yml", "crates/**"]
+    paths: ["ci/github-action/**", "ci/azure-pipelines/**", "templates/**", "scripts/run_ado_template.py", "scripts/test_ado_comments.py", ".github/workflows/action.yml", "crates/**"]
   pull_request:
-    paths: ["ci/github-action/**", "templates/**", "scripts/run_ado_template.py", "scripts/test_ado_comments.py", ".github/workflows/action.yml", "crates/**"]
+    paths: ["ci/github-action/**", "ci/azure-pipelines/**", "templates/**", "scripts/run_ado_template.py", "scripts/test_ado_comments.py", ".github/workflows/action.yml", "crates/**"]
 
 env:
   CARGO_TERM_COLOR: always
@@ -155,6 +153,27 @@ jobs:
           "$py" -m pip install --quiet pyyaml
           echo "PY=$py" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ripbi/ci/azure-pipelines/package-lock.json
+
+      - name: Package and test RipbiScan@1
+        working-directory: ripbi/ci/azure-pipelines
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run package
+          "$PY" -m zipfile -e dist/ripbi-azure.vsix "$RUNNER_TEMP/ado-task"
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: ripbi-azure-pipelines
+          path: ripbi/ci/azure-pipelines/dist/ripbi-azure.vsix
+          if-no-files-found: error
+
       - name: Azure Pipelines — create and update PR comments with a simulated API
         run: '"$PY" ripbi/scripts/test_ado_comments.py'
 
@@ -165,6 +184,7 @@ jobs:
             --param path=Mini.pbip --param binary=ripbi/target/release \
             --var Build.Reason=PullRequest --var System.PullRequest.TargetBranch=refs/heads/main \
             --result "$RUNNER_TEMP/ado-orphan.json"
+          node ripbi/ci/azure-pipelines/test/e2e.js orphan
           jq -e '.result == "Failed"
             and .variables["ripbi.newFindings"] == "1"
             and .variables["ripbi.verdict"] == "fail"
@@ -181,6 +201,7 @@ jobs:
             --param path=Mini.pbip --param binary=ripbi/target/release \
             --var Build.Reason=PullRequest --var System.PullRequest.TargetBranch=main \
             --result "$RUNNER_TEMP/ado-clean.json"
+          node ripbi/ci/azure-pipelines/test/e2e.js clean
           jq -e '.result == "Succeeded" and .variables["ripbi.newFindings"] == "0"' "$RUNNER_TEMP/ado-clean.json"
 
       # A branch build compares nothing, so every finding counts; failOn:
@@ -191,6 +212,7 @@ jobs:
             --param path=Mini.pbip --param binary=ripbi/target/release --param failOn=never \
             --var Build.Reason=IndividualCI \
             --result "$RUNNER_TEMP/ado-branch.json"
+          node ripbi/ci/azure-pipelines/test/e2e.js branch
           jq -e '.result == "Succeeded"
             and .variables["ripbi.newFindings"] == "2"
             and ([.issues[] | select(.type == "warning")] | length) == 2' "$RUNNER_TEMP/ado-branch.json"

@@ -1,0 +1,62 @@
+{
+  "manifestVersion": 1,
+  "id": "ripbi-scan",
+  "name": "ripbi for Azure Pipelines",
+  "publisher": "bgarcevic",
+  "version": "1.0.0",
+  "description": "Review Power BI usage and broken references, compare pull requests and publish SARIF.",
+  "categories": [
+    "Azure Pipelines"
+  ],
+  "targets": [
+    {
+      "id": "Microsoft.VisualStudio.Services"
+    }
+  ],
+  "tags": [
+    "Power BI",
+    "Fabric",
+    "TMDL",
+    "SARIF"
+  ],
+  "galleryFlags": [
+    "Public",
+    "Preview"
+  ],
+  "icons": {
+    "default": "ripbi.png"
+  },
+  "content": {
+    "details": {
+      "path": "README.md"
+    },
+    "license": {
+      "path": "LICENSE-MIT"
+    }
+  },
+  "links": {
+    "repository": {
+      "uri": "https://github.com/bgarcevic/ripbi"
+    },
+    "issues": {
+      "uri": "https://github.com/bgarcevic/ripbi/issues"
+    }
+  },
+  "files": [
+    {
+      "path": "RipbiScan"
+    }
+  ],
+  "contributions": [
+    {
+      "id": "ripbi-scan-task",
+      "type": "ms.vss-distributed-task.task",
+      "targets": [
+        "ms.vss-distributed-task.tasks"
+      ],
+      "properties": {
+        "name": "RipbiScan"
+      }
+    }
+  ]
+}
