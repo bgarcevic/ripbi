@@ -63,6 +63,14 @@ impl Locator {
         }
     }
 
+    /// Authored declaration headers, including live objects. Keep editor output
+    /// deterministic and omit the fallback files used for unsupported formats.
+    pub(crate) fn declarations(&self) -> Vec<&SourceLocation> {
+        let mut sites: Vec<_> = self.declared.values().collect();
+        sites.sort_unstable_by_key(|s| (&s.path, s.line, &s.id));
+        sites
+    }
+
     /// Records where the model object or report item `id` of `entry` lives;
     /// `report_index` names the report of a report-level object when known.
     pub fn object(&mut self, entry: &Entry, id: &ObjectId, report_index: Option<usize>) {
