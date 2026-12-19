@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Supported inputs guide maps discovery, field usage, broken references and storage coverage to each input format, with reproducible examples and links to tests (#273).
 - Generate WinGet, Scoop and Homebrew manifests from verified release archives. Managed CLI installs now show their own upgrade command in `ripbi update` and in update notices (#144).
 - The `RipbiScan@1` Azure Pipelines task preview compares pull requests and publishes scan evidence using Node.js and the agent tool cache. The existing steps template is still available.
 - A VS Code extension preview highlights unused TMDL declarations, counts visual bindings and opens a dependency view. `scan --declarations` adds opt-in source locations to JSON.
