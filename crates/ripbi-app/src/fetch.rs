@@ -10,6 +10,7 @@
 //! [`FetchRequest::allow_incomplete`]. All network work lives in
 //! `ripbi-service`; this module decides, and the front end presents.
 
+mod consumers;
 pub mod layout;
 
 use std::collections::HashMap;
@@ -115,6 +116,12 @@ pub struct FetchRequest {
     pub out: Option<PathBuf>,
     /// Cross-check the downstream listing against each workspace's items.
     pub verify: bool,
+    /// Inspect additional consumers returned by downstream metadata.
+    pub include_downstream: bool,
+    /// Independently inventory the selected workspace.
+    pub inventory: bool,
+    /// Additional workspaces to inventory by ID or unambiguous name.
+    pub inventory_workspaces: Vec<String>,
     /// Forecast only; download nothing.
     pub dry_run: bool,
     /// Download the readable reports even when some cannot be read.
@@ -210,7 +217,9 @@ pub fn run(
     observer.signed_in(&service.auth_description(), tenant.as_deref())?;
 
     let model = resolve_model(request, service, observer)?;
-    let found = downstream::discover(service, &model).map_err(service_error)?;
+    let mut found = downstream::discover(service, &model).map_err(service_error)?;
+    let expanded = consumers::Plan::discover(request, service, &mut found);
+    service.check_cancelled().map_err(service_error)?;
     let verification = if request.verify {
         Some(downstream::verify(service, &found).map_err(service_error)?)
     } else {
@@ -252,9 +261,13 @@ pub fn run(
 
     let root = layout::output_dir(&request.cwd, request.out.as_deref(), &model);
     let plan = layout::prepare(&root, &model, request.force)?;
-    let downloads = download(service, &found, observer)?;
+    let mut downloads = download(service, &found, observer)?;
+    let analysis = expanded
+        .map(|plan| plan.inspect(service, &mut downloads, observer))
+        .transpose()?;
     observer.writing();
-    let manifest = layout::manifest(&found, tenant, &downloads, verification.as_ref());
+    let mut manifest = layout::manifest(&found, tenant, &downloads, verification.as_ref());
+    manifest.analysis = analysis;
     service.check_cancelled().map_err(service_error)?;
     let written = layout::write(&plan, &found, &downloads, manifest)?;
 
@@ -280,8 +293,8 @@ pub fn access_phrase(access: Access) -> &'static str {
 pub struct Downloads {
     /// The model's definition.
     pub model: Definition,
-    /// Each downloadable report's outcome, by report id.
-    pub reports: HashMap<String, Result<Definition, ServiceError>>,
+    /// Each downloadable report's outcome by workspace and report ID.
+    pub reports: HashMap<(String, String), Result<Definition, ServiceError>>,
 }
 
 /// Fires every export, then polls them together.
@@ -343,7 +356,7 @@ fn download(
             }
             Ok(definition)
         });
-        reports.insert(report.id.clone(), checked);
+        reports.insert((report.workspace_id.clone(), report.id.clone()), checked);
     }
     Ok(Downloads { model, reports })
 }

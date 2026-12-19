@@ -746,6 +746,7 @@ mod tests {
 
     fn scan_output(findings: Vec<Finding>) -> ScanOutput {
         ScanOutput {
+            consumer_coverage: None,
             target: String::new(),
             reports: Vec::new(),
             objects: 0,

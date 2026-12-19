@@ -553,16 +553,25 @@ fn analyze(
     let model_scan = resolved.walk.as_ref();
     let report_paths = &resolved.reports;
     let workbooks = has_workbooks(report_paths);
+    let consumer_coverage = resolved
+        .anchor
+        .model()
+        .and_then(|path| crate::manifest::Analysis::for_model(&cwd.join(path)));
+    let external = consumer_coverage
+        .as_ref()
+        .map(crate::manifest::Analysis::reports)
+        .unwrap_or_default();
+    let no_inputs = report_paths.is_empty() && external.is_empty();
 
     // The "before" pass when the model had no connected reports: why its
     // usage is unknown. Outside a probe this is the refusal or the skip.
     let mut uncovered: Option<String> = None;
-    if report_paths.is_empty() && probe.is_some() {
+    if no_inputs && probe.is_some() {
         uncovered = Some(format!(
             "{} had no connected reports there",
             target.display()
         ));
-    } else if report_paths.is_empty() {
+    } else if no_inputs {
         if request.allow_no_reports {
             // The skip carries the walk's per-category counts, exactly like
             // the refusal: "no reports" is a fact about the folder, and the
@@ -635,12 +644,17 @@ fn analyze(
     // A `stub-report` stub binds nothing (issue #130): alone, it would turn
     // every object into a finding. It opens the project in Desktop; it is not
     // a consumer, so a model with only stubs is a model with no reports.
-    if uncovered.is_none() && reports.iter().all(|report| report.stub) && probe.is_some() {
+    if uncovered.is_none()
+        && external.is_empty()
+        && reports.iter().all(|report| report.stub)
+        && probe.is_some()
+    {
         uncovered = Some(format!(
             "{} had only ripbi stub reports there",
             target.display()
         ));
-    } else if uncovered.is_none() && reports.iter().all(|report| report.stub) {
+    } else if uncovered.is_none() && external.is_empty() && reports.iter().all(|report| report.stub)
+    {
         if request.allow_no_reports {
             return Ok(Some(Scan::Skipped {
                 model: target.to_owned(),
@@ -673,11 +687,14 @@ fn analyze(
     if let Some(model_path) = resolved.anchor.model() {
         skips.extend(fetch_completeness(&cwd.join(model_path)));
     }
+    if let Some(analysis) = &consumer_coverage {
+        skips.extend(analysis.notices());
+    }
     dedupe_opaque_skips(&mut skips);
 
     // Analysis: entirely core's job.
     observer.check_cancelled()?;
-    let report_refs: Vec<&ReportModel> = reports.iter().collect();
+    let report_refs: Vec<&ReportModel> = reports.iter().chain(&external).collect();
     let graph = build_graph(
         &model.value,
         &report_refs,
@@ -1177,6 +1194,7 @@ fn analyze(
     }
 
     let output = ScanOutput {
+        consumer_coverage,
         target: target.display().to_string(),
         reports: report_paths
             .iter()

@@ -390,6 +390,10 @@ impl Catalog {
                 })
             };
             let table = Table {
+                lineage: crate::model::LineageTags {
+                    tag: row.some_text("LineageTag"),
+                    source: row.some_text("SourceLineageTag"),
+                },
                 unknown_visibility: row.unknown_flag("IsHidden"),
                 bpa_ignored_rules: bpa_ignores(OBJECT_TYPE_TABLE, row.id(), &name, &mut notes),
                 is_hidden: row.flag("IsHidden"),
@@ -457,6 +461,10 @@ impl Catalog {
                 table,
                 row.id(),
                 Column {
+                    lineage: crate::model::LineageTags {
+                        tag: row.some_text("LineageTag"),
+                        source: row.some_text("SourceLineageTag"),
+                    },
                     name,
                     kind,
                     source_column: row.some_text("SourceColumn"),
@@ -670,6 +678,10 @@ impl Catalog {
                     trend_expression: kpi.some_text("TrendExpression"),
                 });
             result.tables[table].measures.push(Measure {
+                lineage: crate::model::LineageTags {
+                    tag: row.some_text("LineageTag"),
+                    source: row.some_text("SourceLineageTag"),
+                },
                 is_change_detection_measure: self.change_detection_measures.contains(&row.id()),
                 incomplete_expression: false,
                 unknown_visibility: row.unknown_flag("IsHidden"),

@@ -482,6 +482,26 @@ pub struct FetchArgs {
     #[arg(long)]
     pub verify: bool,
 
+    /// Inspect downstream models, notebooks, functions and dashboard links.
+    #[arg(long)]
+    pub include_downstream: bool,
+
+    /// Also inventory the selected workspace independently of lineage.
+    #[arg(long)]
+    pub inventory: bool,
+
+    /// Inventory an additional workspace by ID or name (repeatable).
+    #[arg(long = "inventory-workspace", value_name = "NAME|ID")]
+    pub inventory_workspaces: Vec<String>,
+
+    /// Fail a scan when consumer coverage is incomplete.
+    #[arg(long, requires = "scan")]
+    pub strict: bool,
+
+    /// Write only the scan JSON to stdout.
+    #[arg(long, requires = "scan")]
+    pub json: bool,
+
     /// Scan the folder after fetching it.
     #[arg(long, conflicts_with = "dry_run")]
     pub scan: bool,

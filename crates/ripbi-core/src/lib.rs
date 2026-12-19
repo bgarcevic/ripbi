@@ -48,6 +48,7 @@
 //! [`Ingested`], pairing the parsed value with the [`SkipNotice`]s it recorded —
 //! warnings as data, so the CLI decides how to surface them.
 
+pub mod consumer;
 pub mod dax;
 pub mod filter_paths;
 pub mod graph;

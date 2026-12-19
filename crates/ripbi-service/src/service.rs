@@ -74,6 +74,10 @@ pub enum Direction {
 /// The item types with a definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefinitionKind {
+    /// A Fabric notebook.
+    Notebook,
+    /// A Fabric user data function.
+    UserDataFunction,
     /// A deployed Fabric app exported through the generic item endpoint.
     FabricApp,
     /// Data Agent definition.
@@ -427,6 +431,67 @@ impl Service {
         )
     }
 
+    /// Inventory all visible item types in one explicitly scoped workspace.
+    ///
+    /// # Errors
+    /// Propagates listing and pagination failures.
+    pub fn items(&self, workspace_id: &str) -> Result<Vec<Item>> {
+        self.get_all(
+            Audience::Fabric,
+            &format!("{}/workspaces/{workspace_id}/items", self.endpoints.fabric),
+        )
+    }
+
+    /// The workspace's Power BI dashboard listing.
+    ///
+    /// # Errors
+    /// Propagates listing and permission failures.
+    pub fn dashboards(&self, workspace_id: &str) -> Result<Vec<crate::api::Dashboard>> {
+        self.get_all(
+            Audience::PowerBi,
+            &format!(
+                "{}/groups/{workspace_id}/dashboards",
+                self.endpoints.power_bi
+            ),
+        )
+    }
+
+    /// Metadata for dashboard tiles. No tile contents or images are fetched.
+    ///
+    /// # Errors
+    /// Propagates listing and permission failures.
+    pub fn dashboard_tiles(
+        &self,
+        workspace_id: &str,
+        dashboard_id: &str,
+    ) -> Result<Vec<crate::api::Tile>> {
+        self.get_all(
+            Audience::PowerBi,
+            &format!(
+                "{}/groups/{workspace_id}/dashboards/{dashboard_id}/tiles",
+                self.endpoints.power_bi
+            ),
+        )
+    }
+
+    /// Inspect upstream semantic-model connections independently of lineage.
+    ///
+    /// # Errors
+    /// Propagates listing and permission failures.
+    pub fn data_sources(
+        &self,
+        workspace_id: &str,
+        model_id: &str,
+    ) -> Result<Vec<crate::api::DataSource>> {
+        self.get_all(
+            Audience::PowerBi,
+            &format!(
+                "{}/groups/{workspace_id}/datasets/{model_id}/datasources",
+                self.endpoints.power_bi
+            ),
+        )
+    }
+
     // ---- definitions -------------------------------------------------------
 
     /// Starts one definition export.
@@ -437,6 +502,8 @@ impl Service {
     /// read (Viewer, no access, or an org-app copy).
     pub fn start_definition(&self, request: &DefinitionRequest) -> Result<Started> {
         let segment = match request.kind {
+            DefinitionKind::Notebook => "notebooks",
+            DefinitionKind::UserDataFunction => "userDataFunctions",
             DefinitionKind::DataAgent => "dataAgents",
             DefinitionKind::FabricApp => "items",
             DefinitionKind::PaginatedReport => "paginatedReports",

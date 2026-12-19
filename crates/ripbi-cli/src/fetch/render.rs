@@ -28,6 +28,7 @@ pub fn forecast(
     palette: &Palette,
     found: &Downstream,
     verification: Option<&Verification>,
+    expanded: bool,
 ) -> io::Result<()> {
     let copies = match found.app_copies.len() {
         0 => String::new(),
@@ -83,7 +84,7 @@ pub fn forecast(
             per_workspace(unreadable.iter().copied()),
         )?;
     }
-    if !found.other_items.is_empty() {
+    if !expanded && !found.other_items.is_empty() {
         let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
         for item in &found.other_items {
             *kinds.entry(item.kind.as_str()).or_default() += 1;
