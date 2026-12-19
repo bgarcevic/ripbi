@@ -16,6 +16,7 @@ mode suppresses both. This crate owns process exit codes and forbids unsafe code
 
 | Command | Successful run | Other exit codes |
 |---|---|---|
+| [`mcp`](docs/mcp.md) | 0 when protocol input closes. Only read-only tool calls in `mcp/queries.rs` are available. | 2 for startup or transport failures. Analysis errors stay within the protocol. |
 | [`lint`](docs/lint.md) | 0 when all unsuppressed findings are below the configured severity threshold. | 1 for findings at or above the threshold. 2 for input or configuration errors, or incomplete coverage under `--strict`. |
 | `scan` | 0 when clean, or when `--allow-no-reports` skips a model with no connected reports. A skip prints a stderr notice and leaves stdout empty. | 1 for selected unused objects or auto date/time findings. Broken findings count only with `--broken`. 2 for errors, a required report that cannot be found, or incomplete coverage under `--strict`. |
 | [`inventory`](docs/inventory.md) | 0 for a model inventory, including an empty selection. | 2 for invalid input or read errors. |
