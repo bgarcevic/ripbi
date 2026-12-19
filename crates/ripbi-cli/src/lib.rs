@@ -13,6 +13,7 @@ pub mod fetch;
 pub mod filter_paths;
 pub mod inventory;
 pub mod lint;
+mod mcp;
 pub mod notify;
 pub mod picker;
 pub mod progress;
