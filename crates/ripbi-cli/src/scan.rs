@@ -163,6 +163,11 @@ fn scan(
         }
     };
     let verdict = outcome.verdict(args.strict);
+    if let Some(path) = &args.html_file {
+        write_file("--html-file", path, cwd, |out| {
+            ripbi_app::html::write(out, &outcome, args.strict)
+        })?;
+    }
     let broken_only = outcome.broken_only();
     let ScanOutcome {
         mut output,
@@ -285,12 +290,13 @@ fn request(args: &ScanArgs, cwd: &Path) -> ScanRequest {
         with_tables: args.json
             || args.summary
             || args.json_file.is_some()
-            || args.markdown_file.is_some(),
+            || args.markdown_file.is_some()
+            || args.html_file.is_some(),
         // `--sarif` (and `--sarif-file`) and `--azure-devops` need every
         // finding's source file; SARIF also keeps what already existed as
         // suppressed results (issue #142).
         locate: wants_sarif || args.azure_devops,
-        keep_existing: wants_sarif,
+        keep_existing: wants_sarif || args.html_file.is_some(),
         compare: None,
     };
     request.compare = args

@@ -5,6 +5,7 @@ Choose the output to match where you want reviewers to see findings.
 | Destination | Flag |
 |---|---|
 | Code scanning alerts with a source location | `--sarif-file findings.sarif` |
+| Interactive review in a browser | `--html-file review.html` |
 | A readable job summary or pull request comment | `--markdown-file summary.md` |
 | Warnings and errors in the Azure Pipelines run | `--azure-devops` |
 
@@ -115,13 +116,51 @@ ripbi scan --compare-root ../base \
 
 - Each file is byte-identical to its stdout mode: `--sarif-file` to `--sarif`
   (existing findings kept as suppressed results), `--json-file` to `--json`.
-  `--markdown-file` has no stdout mode.
+  `--markdown-file` and `--html-file` are file-only outputs.
 - They combine with any stdout mode, `-q` included, and with each other.
 - A relative `PATH` resolves against the working directory. The file is replaced if it
   exists; its folder must exist. A file that cannot be written is exit `2`.
 - The files are written once the scan has its findings, before stdout. A run that
   fails earlier with exit `2` (a bad PATH, an ingestion error) writes none of them, so
   a pipeline should not read a file left over from an earlier run.
+
+## Offline HTML
+
+```sh
+ripbi scan "samples/AdventureWorks Sales.pbip" --html-file review.html --json-file scan.json
+```
+
+Open `review.html` in a JavaScript-enabled browser. The file works offline.
+Expand **Scan scope** to see which inputs and checks contributed. Filter by
+type or table, search for a field, and open a finding to see the reason.
+Expand unused dependents to follow the evidence. The report stops at cycles
+and at objects outside the findings. Measured sizes retain their basis and
+lower-bound labels.
+
+For a [comparison](compare.md), the headline counts cover new findings.
+Use **Status** to inspect existing, fixed and unverified findings when present.
+Review coverage warnings before acting. A broken reference can be advisory.
+The verdict follows the same selection and `--strict` rules as the CLI.
+
+To share a review in GitHub Actions, add these steps after installing ripbi
+in a fresh checkout. The upload runs even when findings fail the scan.
+
+```yaml
+- name: Scan the project
+  run: ripbi scan Sales.pbip --html-file review.html
+- uses: actions/upload-artifact@v7
+  if: ${{ !cancelled() && hashFiles('review.html') != '' }}
+  with:
+    name: ripbi-review
+    path: review.html
+    retention-days: 7
+```
+
+Download the artifact, extract it and open the HTML locally. Restrict access
+to trusted reviewers. The file includes model, report and object names,
+binding locations and reference evidence. It leaves out absolute input paths,
+raw query logs, connection strings, expression bodies and diagnostic messages.
+Treat the names themselves as potentially sensitive.
 
 ## Markdown
 

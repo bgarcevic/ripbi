@@ -685,6 +685,10 @@ pub struct ScanArgs {
     #[arg(long, value_name = "PATH")]
     pub markdown_file: Option<PathBuf>,
 
+    /// Also write a standalone interactive HTML scan report to PATH.
+    #[arg(long, value_name = "PATH")]
+    pub html_file: Option<PathBuf>,
+
     /// Counts only, when the list would flood the terminal.
     #[arg(short = 's', long, conflicts_with_all = ["json", "plain", "sarif", "azure_devops"])]
     pub summary: bool,

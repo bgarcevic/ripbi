@@ -10,6 +10,7 @@ keywords = ["powerbi", "dax", "static-analysis"]
 categories = ["development-tools"]
 
 [dependencies]
+base64.workspace = true
 ripbi-core.workspace = true
 serde.workspace = true
 ripbi-service.workspace = true

@@ -1,5 +1,5 @@
 //! Integration tests for `scan --sarif-file`, `--json-file`, and
-//! `--markdown-file` (issue #143): one scan writes every CI output at once,
+//! `--html-file`, `--markdown-file` (issue #143): one scan writes every CI output at once,
 //! each file byte-identical to its stdout mode, whatever stdout shows.
 
 #[expect(dead_code, reason = "other test binaries use these helpers")]
@@ -25,6 +25,7 @@ fn side_files() -> ScanArgs {
         sarif_file: Some(PathBuf::from("out.sarif")),
         json_file: Some(PathBuf::from("out.json")),
         markdown_file: Some(PathBuf::from("out.md")),
+        html_file: Some(PathBuf::from("out.html")),
         ..ScanArgs::default()
     }
 }
@@ -92,7 +93,7 @@ fn quiet_still_writes_the_files() {
     );
     assert_eq!(code, 1);
     assert_eq!((stdout.as_str(), stderr.as_str()), ("", ""));
-    for file in ["out.sarif", "out.json", "out.md"] {
+    for file in ["out.sarif", "out.json", "out.md", "out.html"] {
         assert!(temp.0.join(file).is_file(), "{file} written");
     }
 }
@@ -137,6 +138,17 @@ fn compare_root_side_files_count_only_new_findings() {
     let json = json_payload(&read(&head.join("out.json")));
     assert_eq!(json["summary"]["findings"], 1);
     assert_eq!(json["compare"]["existing"], 2);
+
+    let html = report_data(&head);
+    assert_eq!(html["reported"], 1);
+    assert_eq!(html["comparison"]["existing"], 2);
+    assert_eq!(html["comparison"]["coverage"], "scanned");
+    let rows = html["rows"].as_array().expect("review");
+    assert_eq!(rows.iter().filter(|row| row["state"] == "New").count(), 1);
+    assert_eq!(
+        rows.iter().filter(|row| row["state"] == "Existing").count(),
+        2
+    );
 
     let sarif = json_payload(&read(&head.join("out.sarif")));
     let results = sarif["runs"][0]["results"].as_array().expect("results");
@@ -212,6 +224,106 @@ fn summary_findings_counts_every_reported_kind() {
     assert_eq!(
         log["runs"][0]["results"].as_array().map(Vec::len),
         Some(expected as usize)
+    );
+}
+
+fn report_data(dir: &Path) -> serde_json::Value {
+    let html = read(&dir.join("out.html"));
+    let (_, tail) = html
+        .split_once(r#"<script type="application/json" id="scan-data">"#)
+        .expect("data block");
+    let (data, _) = tail.split_once("</script>").expect("end of data");
+    serde_json::from_str(data).expect("valid JSON in HTML")
+}
+
+#[test]
+fn offline_html_preserves_evidence_and_escapes_untrusted_names() {
+    let temp = TempDir::new("html-names");
+    temp.copy_tree(&mini_pbip());
+    let path = temp
+        .0
+        .join("Mini.SemanticModel/definition/tables/Sales.tmdl");
+    let markup = "</script><img src=x onerror=alert(1)>&";
+    fs::write(&path, read(&path).replace("Legacy Total", markup)).expect("edit");
+    let (code, _, stderr) = run_scan(&side_files(), &temp.0, "");
+    assert_eq!(code, 1, "{stderr}");
+    let html = read(&temp.0.join("out.html"));
+    assert!(!html.contains(markup));
+    assert!(!html.contains("SUM("));
+    assert!(!html.contains(&*temp.0.to_string_lossy()));
+    assert!(html.contains("default-src 'none'"));
+    let data = report_data(&temp.0);
+    let json = json_payload(&read(&temp.0.join("out.json")));
+    assert_eq!(data["reported"], json["summary"]["findings"]);
+    assert_eq!(data["verdict"], "findings");
+    let rows = data["rows"].as_array().expect("rows");
+    let measure = rows
+        .iter()
+        .find(|row| row["kind"] == "measure")
+        .expect("measure");
+    assert!(measure["id"].as_str().expect("text").contains(markup));
+    assert_eq!(measure["table"], "Sales");
+    let column = rows
+        .iter()
+        .find(|row| row["kind"] == "column")
+        .expect("column");
+    assert_eq!(column["references"][0][0], measure["id"]);
+}
+
+#[test]
+fn offline_html_distinguishes_empty_from_strict_incomplete() {
+    let temp = TempDir::new("html-coverage");
+    temp.copy_tree(&mini_pbip());
+    let args = ScanArgs {
+        broken: true,
+        strict: true,
+        ..side_files()
+    };
+    let (code, _, stderr) = run_scan(&args, &temp.0, "");
+    assert_eq!(code, 0, "{stderr}");
+    let data = report_data(&temp.0);
+    assert_eq!(data["verdict"], "clean");
+    assert_eq!(data["rows"], serde_json::json!([]));
+    temp.mkdir("Missing.Report");
+    let (code, _, stderr) = run_scan(
+        &ScanArgs {
+            path: Some(temp.0.join("Mini.SemanticModel")),
+            reports: vec![temp.0.clone()],
+            ..args
+        },
+        &temp.0,
+        "",
+    );
+    assert_eq!(code, 2, "{stderr}");
+    let data = report_data(&temp.0);
+    assert_eq!(data["verdict"], "incomplete");
+    assert!(data["skips"].as_u64() > Some(0));
+    assert!(!data["warnings"].as_object().expect("warnings").is_empty());
+}
+
+#[test]
+fn offline_html_includes_broken_bindings_and_their_reasons() {
+    let temp = TempDir::new("html-broken");
+    temp.copy_tree(&broken_visual_pbip());
+    let (code, _, stderr) = run_scan(
+        &ScanArgs {
+            broken: true,
+            ..side_files()
+        },
+        &temp.0,
+        "",
+    );
+    assert_eq!(code, 1, "{stderr}");
+    let data = report_data(&temp.0);
+    let json = json_payload(&read(&temp.0.join("out.json")));
+    assert_eq!(data["reported"], json["summary"]["findings"]);
+    assert!(
+        data["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["category"] == "Broken binding"
+                && !row["explanation"].as_str().expect("why").is_empty())
     );
 }
 
