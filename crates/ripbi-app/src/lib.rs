@@ -11,6 +11,7 @@
 #![deny(missing_docs)]
 #![deny(clippy::disallowed_methods, clippy::print_stdout, clippy::print_stderr)]
 
+pub mod cleanup;
 pub mod compare;
 pub mod config;
 pub mod deps;

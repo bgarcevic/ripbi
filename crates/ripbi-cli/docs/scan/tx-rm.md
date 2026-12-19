@@ -1,5 +1,80 @@
 # Removing with tomix
 
+## Preview a selected cleanup
+
+Use `ripbi cleanup` for local TMDL models with a report-backed scan. It
+requires `tx` on PATH with batch removal and annotation support. Run
+`tx rm --help` and check for `--from`. Close any model editor that might
+rewrite the source during review.
+
+Here is a two-measure example using the public AdventureWorks project.
+Run it from the repository root. The JSON file and export destination
+must be new paths.
+
+```sh
+ripbi cleanup "samples/AdventureWorks Sales.pbip" --strict \
+  --remove "'Sales'[Order Quantity]" --remove "'Sales'[Sales MTD]" \
+  --keep "'Sales'[Order Quantity]=Finance dashboard" --plan review.json
+```
+
+The preview adds the [keep annotation](keep.md) in a temporary copy first.
+The rescan protects `Order Quantity` and the column it needs. Review the
+remaining removal, any dependent changes and the complete TMDL diff,
+including formatting changes made by tomix. Only `Sales MTD` should
+disappear. No storage estimate appears for a measure. A column or table
+with measured storage shows bytes and their measurement basis.
+
+To supply a selection from another tool, replace the `--remove` and
+`--keep` arguments with `--selection choices.json` using this shape.
+
+```json
+{
+  "remove": ["'Sales'[Order Quantity]", "'Sales'[Sales MTD]"],
+  "keep": {"'Sales'[Order Quantity]": "Finance dashboard"}
+}
+```
+
+Use exact IDs from the current scan. Measures, columns and tables are
+eligible for removal. Keep reasons apply to measures and must fit on one
+line. A kept dependency wins over a simultaneous removal request. New
+breakage, unsupported targets and refused tomix edits block export. Removing
+a table also lists the affected members. If a change would affect other
+objects, review each cascade before adding `--accept-cascade` **to the
+export command**. ripbi never passes `--force` to tomix.
+
+### Export or discard
+
+After reviewing the plan, choose a new project directory or a patch file.
+Repeat any `--model`, `--report`, `--queries-from`, `--queries-item` and
+`--stats-from` inputs from the preview.
+
+```sh
+ripbi cleanup "samples/AdventureWorks Sales.pbip" --export review.json --copy cleaned
+ripbi cleanup "samples/AdventureWorks Sales.pbip" --export review.json --patch cleanup.patch
+```
+
+Each export checks the original inputs again, reruns the experiment and
+compares the result with the reviewed plan. A changed model, report,
+configuration, log, size source or fetched manifest requires a fresh
+preview. `--strict` on the preview refuses coverage gaps before proposing
+edits and also applies to the rescan and export. With `--json` the preview
+prints the full plan, including coverage before and after the edit, new
+broken references and the unified patch. A refusal returns exit 2.
+
+The project copy includes the new model, adjacent PBIR reports, the paired
+PBIP when available, and scan settings. The copy keeps references to external
+reports, query logs and size files in their original locations. ripbi reopens
+that configuration and checks the results before publishing the directory.
+Check a patch with `git apply --check` from the directory containing the
+semantic model. Plans and patches can contain model text and keep reasons.
+Treat them like the model itself.
+
+To discard the change, close the preview and delete any review file, exported
+copy or patch you chose to create. The original project never receives a
+tomix save. The desktop **Cleanup preview** uses this same workflow.
+
+## Export the full list
+
 After checking which reports and workbooks use the model, export the
 candidates for review. Replace `./Model.SemanticModel` with your own
 model folder. Use the same report and query inputs as your original scan.

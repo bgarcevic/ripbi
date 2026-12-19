@@ -4,6 +4,7 @@
 mod analysis;
 mod brand;
 mod broken;
+mod cleanup;
 mod comparison;
 #[cfg(test)]
 mod demo;
@@ -151,6 +152,7 @@ fn theme_toggle(ui: &mut egui::Ui) {
 enum Tab {
     #[default]
     Unused,
+    Cleanup,
     Broken,
     Lint,
     Dates,
@@ -251,6 +253,7 @@ struct App {
     notice: Option<String>,
     tab: Tab,
     unused: UnusedView,
+    cleanup: cleanup::View,
     /// The Lineage tab for the current analysis.
     lineage: Option<lineage::Lineage>,
     /// The Search tab for the current analysis.
@@ -967,6 +970,7 @@ impl App {
     }
 
     fn show(&mut self, analysis: Analysis) {
+        self.cleanup = cleanup::View::default();
         self.lineage = Some(lineage::Lineage::new(analysis.deps.clone()));
         self.search = Some(search::Search::new(&analysis.deps));
         self.path_job = None;
@@ -1212,6 +1216,9 @@ impl App {
             Tab::Unused => {
                 trace = unused_tab(ui, analysis, &kinds, &mut self.unused);
             }
+            Tab::Cleanup => self
+                .cleanup
+                .ui(ui, analysis, running || pending_change.is_some()),
             Tab::Broken => broken::show(ui, &analysis.output),
             Tab::Dates => dates_tab(ui, analysis),
             Tab::Lint => self.lint_workspace(ui),

@@ -5,6 +5,7 @@ impl Tab {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Unused => "Unused objects",
+            Self::Cleanup => "Cleanup preview",
             Self::Broken => "Broken references",
             Self::Lint => "Lint",
             Self::Dates => "Date tables",
@@ -18,7 +19,7 @@ impl Tab {
 
     pub(super) fn section(self) -> &'static str {
         match self {
-            Self::Unused | Self::Broken | Self::Dates | Self::Lint => "Findings",
+            Self::Unused | Self::Broken | Self::Dates | Self::Lint | Self::Cleanup => "Findings",
             Self::Inventory | Self::Search | Self::Lineage | Self::FilterPaths => "Explore",
             Self::Coverage => "Scan",
         }
@@ -50,7 +51,13 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for destinations in [
-                &[Tab::Unused, Tab::Broken, Tab::Dates, Tab::Lint][..],
+                &[
+                    Tab::Unused,
+                    Tab::Broken,
+                    Tab::Dates,
+                    Tab::Lint,
+                    Tab::Cleanup,
+                ][..],
                 &[Tab::Inventory, Tab::Search, Tab::Lineage, Tab::FilterPaths],
             ] {
                 ui.add_space(10.0);
@@ -82,7 +89,10 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
                 for &destination in destinations {
                     if standalone_rdl
-                        && matches!(destination, Tab::Dates | Tab::FilterPaths | Tab::Search)
+                        && matches!(
+                            destination,
+                            Tab::Dates | Tab::FilterPaths | Tab::Search | Tab::Cleanup
+                        )
                     {
                         continue;
                     }
@@ -198,6 +208,13 @@ fn icon(painter: &egui::Painter, rect: egui::Rect, destination: Tab, stroke: Str
                 line(1.5, top, 8.0, top + 3.2);
                 line(8.0, top + 3.2, 14.5, top);
             }
+        }
+        Tab::Cleanup => {
+            line(2.0, 4.0, 14.0, 4.0);
+            line(5.5, 2.0, 10.5, 2.0);
+            path(&[(3.5, 4.0), (4.5, 14.0), (11.5, 14.0), (12.5, 4.0)]);
+            line(6.5, 6.5, 6.5, 11.0);
+            line(9.5, 6.5, 9.5, 11.0);
         }
         Tab::Broken => {
             path(&[
