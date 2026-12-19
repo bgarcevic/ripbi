@@ -1969,6 +1969,23 @@ fn report_list(ui: &mut egui::Ui, reports: &[String]) {
     }
 }
 
+// The standard CollapsingHeader can extend beyond the viewport for
+// qualified source names and long workspace item titles.
+fn wrapping_section(ui: &mut egui::Ui, id: egui::Id, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let mut clicked = false;
+    let mut header =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            .show_header(ui, |ui| {
+                clicked = ui
+                    .add(egui::Button::new(title).frame(false).wrap())
+                    .clicked();
+            });
+    if clicked {
+        header.toggle();
+    }
+    header.body(add);
+}
+
 fn coverage_heading(ui: &mut egui::Ui, title: &str) {
     let response = ui.label(RichText::new(title).size(16.0).strong());
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -1976,6 +1993,43 @@ fn coverage_heading(ui: &mut egui::Ui, title: &str) {
         node.set_label(title);
         node.set_level(2);
     });
+}
+
+fn workspace_coverage(ui: &mut egui::Ui, coverage: &ripbi_app::manifest::Analysis) {
+    let heading = if coverage.complete {
+        "Workspace consumers"
+    } else {
+        "Workspace consumers · incomplete"
+    };
+    coverage_heading(ui, heading);
+    for item in &coverage.artifacts {
+        let title = format!(
+            "{} · {} · {} · {}",
+            item.kind,
+            item.name,
+            item.status.label(),
+            item.discovery
+        );
+        let id =
+            ui.make_persistent_id(("workspace", &item.workspace_id, &item.item_id, &item.kind));
+        wrapping_section(ui, id, &title, |ui| {
+            ui.weak(format!("{}/{}", item.workspace_id, item.item_id));
+            if let Some(reason) = &item.reason {
+                ui.label(reason);
+            }
+            for path in &item.paths {
+                ui.weak(path.join(" → "));
+            }
+            for field in &item.fields {
+                let certainty = if field.possible {
+                    "possible"
+                } else {
+                    "confirmed"
+                };
+                ui.label(format!("{} · {certainty}", field.id()));
+            }
+        });
+    }
 }
 
 fn coverage_tab(
@@ -1997,36 +2051,21 @@ fn coverage_tab(
             }
             ui.add_space(8.0);
             if !r.possibly_used.is_empty() {
-                ui.collapsing(format!("Possibly used by app code ({})",r.possibly_used.len()),|ui|{
-                    ui.label("Retained because app references or their dependencies may use these objects.");
-                    for id in &r.possibly_used {ui.monospace(id.to_string());}
+                let source = if r.consumer_coverage.is_some() {
+                    "workspace consumers"
+                } else {
+                    "app code"
+                };
+                let heading = format!("Possibly used by {source} ({})", r.possibly_used.len());
+                ui.collapsing(heading, |ui| {
+                    ui.label("Possible references and their dependencies stay out of removal suggestions.");
+                    for id in &r.possibly_used {
+                        ui.monospace(id.to_string());
+                    }
                 });
             }
             if let Some(coverage) = &r.consumer_coverage {
-                let heading = if coverage.complete {
-                    "Workspace consumers"
-                } else {
-                    "Workspace consumers · incomplete"
-                };
-                coverage_heading(ui, heading);
-                for item in &coverage.artifacts {
-                    let title = format!("{} · {} · {} · {}", item.kind, item.name, item.status.label(), item.discovery);
-                    ui.push_id((&item.workspace_id, &item.item_id, &item.kind), |ui| {
-                        ui.collapsing(title, |ui| {
-                            ui.weak(format!("{}/{}", item.workspace_id, item.item_id));
-                            if let Some(reason) = &item.reason {
-                                ui.label(reason);
-                            }
-                            for path in &item.paths {
-                                ui.weak(path.join(" → "));
-                            }
-                            for field in &item.fields {
-                                let certainty = if field.possible { "possible" } else { "confirmed" };
-                                ui.label(format!("{} · {certainty}", field.id()));
-                            }
-                        });
-                    });
-                }
+                workspace_coverage(ui, coverage);
             }
             coverage_heading(ui, &format!("Parser notices ({})", r.skips.len()));
             if r.skips.is_empty() {

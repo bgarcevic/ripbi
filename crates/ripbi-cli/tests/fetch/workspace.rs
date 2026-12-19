@@ -296,6 +296,19 @@ fn workspace_exit_codes_cover_empty_filtered_and_strict_runs() {
         if filter == "Absent" {
             assert!(result.err.contains("no semantic models matched"));
         } else {
+            let count = if filter == "Mini" {
+                "2 models"
+            } else {
+                "1 model"
+            };
+            assert!(
+                result.out.contains(&format!(" · {count}\n")),
+                "{}",
+                result.out
+            );
+            if filter == EMPTY {
+                assert!(result.out.contains("1 without reports"), "{}", result.out);
+            }
             assert!(result.out.contains("workspace.json"));
         }
     }
