@@ -8,7 +8,7 @@ fields on the cleanup list? This benchmark compares each tool to the same
 
 Check out the commit you want to measure. Build the `rib` binary from that
 checkout with the committed Cargo.lock. The reference build uses Rust
-1.100.0 and CPython 3.13.5. The runner uses only the Python standard
+1.100.0 and CPython 3.13.15. The runner uses only the Python standard
 library. With build dependencies already cached, add `--offline` to Cargo.
 The benchmark needs no tenant, network calls, Power BI installation or
 third-party tool. Run these commands in the repository root.
