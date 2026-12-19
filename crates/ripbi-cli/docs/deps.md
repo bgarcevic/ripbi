@@ -459,7 +459,16 @@ JSON adds a `column_lineage` array. Each row has a model `table`, `partition`,
 `steps`, `stopped` reason and `visuals`. A step gives the query, step name,
 operation and input/output names. Each visual includes its model `path`,
 report, page, visual ID, available labels and binding site. The visual path
-is one shortest model path for that binding.
+is one shortest field path for that binding.
+
+A relationship alone does not mean a visual reads either key column.
+Lineage follows explicit uses of the keys, including DAX references. For
+example, a card showing `SUM(Sales[Amount])` has a path from `Amount`.
+A relationship on `Sales[CustomerID]` does not add a path from `CustomerID`
+to that card. Marking a column as a model key or default row label also
+does not create a field path. A sort-by column does supply the field it
+sorts. Use `deps --impact` to explore structural connections too. Scans
+still retain keys required by active relationships.
 
 - Explicitly removed fields have no model target or visuals. A mention during
   preparation never counts as a consumer.
