@@ -34,6 +34,9 @@ pub struct Form {
     pub auth: Option<AuthMode>,
     pub session: Option<Session>,
     pub verify: bool,
+    pub include_downstream: bool,
+    pub inventory: bool,
+    pub inventory_workspaces: String,
     pub force: bool,
 }
 
@@ -47,6 +50,9 @@ impl Default for Form {
             auth: None,
             session: None,
             verify: false,
+            include_downstream: false,
+            inventory: false,
+            inventory_workspaces: String::new(),
             force: false,
         }
     }
@@ -95,6 +101,9 @@ impl Preview {
         same_session
             && self.form.auth == form.auth
             && self.form.verify == form.verify
+            && self.form.include_downstream == form.include_downstream
+            && self.form.inventory == form.inventory
+            && self.form.inventory_workspaces == form.inventory_workspaces
             && self.form.workspace.trim() == form.workspace.trim()
             && self.form.model.trim() == form.model.trim()
             && self.form.link.trim() == form.link.trim()
@@ -105,6 +114,7 @@ impl Preview {
             || self.model != other.model
             || self.model_access != other.model_access
             || self.reports.len() != other.reports.len()
+            || ((self.form.include_downstream || self.form.inventory) && self.notes != other.notes)
         {
             return false;
         }
@@ -223,6 +233,18 @@ fn fetch_and_scan(
         link,
         out: None,
         verify: form.verify,
+        include_downstream: form.include_downstream,
+        inventory: form.inventory,
+        inventory_workspaces: if form.inventory {
+            form.inventory_workspaces
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        },
         dry_run: reviewed.is_none(),
         allow_incomplete: false,
         force: form.force,
@@ -362,7 +384,11 @@ impl Observer for GuiObserver<'_> {
             model: found.model.clone(),
             model_access: found.model_access,
             reports: found.reports.clone(),
-            notes: forecast_notes(found, verification),
+            notes: forecast_notes(
+                found,
+                verification,
+                self.form.include_downstream || self.form.inventory,
+            ),
             tenant: self.tenant.clone(),
         };
         let changed = self
@@ -392,7 +418,11 @@ impl Observer for GuiObserver<'_> {
 }
 
 /// Details about the discovery that are separate from the report list.
-fn forecast_notes(found: &Downstream, verification: Option<&Verification>) -> Vec<String> {
+fn forecast_notes(
+    found: &Downstream,
+    verification: Option<&Verification>,
+    expanded: bool,
+) -> Vec<String> {
     let mut notes = found.notes.clone();
     if !found.app_copies.is_empty() {
         notes.push(format!(
@@ -405,7 +435,7 @@ fn forecast_notes(found: &Downstream, verification: Option<&Verification>) -> Ve
             }
         ));
     }
-    if !found.other_items.is_empty() {
+    if !expanded && !found.other_items.is_empty() {
         let mut kinds = BTreeMap::new();
         for item in &found.other_items {
             *kinds.entry(&item.kind).or_insert(0_u32) += 1;

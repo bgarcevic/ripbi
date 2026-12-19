@@ -7,6 +7,9 @@
 #[expect(dead_code, reason = "other test binaries use these helpers")]
 mod common;
 
+#[path = "fetch/expanded.rs"]
+mod expanded;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

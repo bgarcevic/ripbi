@@ -122,7 +122,10 @@ pub fn manifest(
             entry.status = match report.access {
                 Access::Viewer => ReportStatus::Viewer,
                 Access::NoAccess => ReportStatus::NoAccess,
-                Access::Downloadable => match downloads.reports.get(&report.id) {
+                Access::Downloadable => match downloads
+                    .reports
+                    .get(&(report.workspace_id.clone(), report.id.clone()))
+                {
                     Some(Ok(_)) => ReportStatus::Downloaded,
                     // Item-level permissions exist: a forecast-readable
                     // report can still answer 404.
@@ -142,6 +145,7 @@ pub fn manifest(
         })
         .collect::<Vec<_>>();
     Manifest {
+        analysis: None,
         schema_version: SCHEMA_VERSION,
         generator: concat!("ripbi ", env!("CARGO_PKG_VERSION")).to_string(),
         fetched_at: rfc3339(SystemTime::now()),
@@ -237,13 +241,16 @@ pub fn write(
     let mut taken = HashSet::new();
     let mut report_paths = Vec::new();
     for entry in &mut manifest.reports {
-        let Some(Ok(definition)) = downloads.reports.get(&entry.id) else {
+        let Some(Ok(definition)) = downloads
+            .reports
+            .get(&(entry.workspace_id.clone(), entry.id.clone()))
+        else {
             continue;
         };
         let paginated = found
             .reports
             .iter()
-            .any(|r| r.id == entry.id && r.paginated);
+            .any(|r| r.id == entry.id && r.workspace_id == entry.workspace_id && r.paginated);
         let relative = unique_report_dir(
             entry,
             if entry.data_agent {
@@ -303,6 +310,23 @@ pub fn write(
         }
     }
     manifest.complete = manifest.unreadable_count() == 0;
+    if let Some(analysis) = &mut manifest.analysis {
+        for report in &manifest.reports {
+            if report.status != ReportStatus::Downloaded
+                && let Some(row) = analysis.artifacts.iter_mut().find(|row| {
+                    row.workspace_id.eq_ignore_ascii_case(&report.workspace_id)
+                        && row.item_id.eq_ignore_ascii_case(&report.id)
+                        && row.status == crate::manifest::Status::Analyzed
+                })
+            {
+                row.gap(
+                    crate::manifest::Status::Inaccessible,
+                    "Report download failed. Check access and the exported definition.",
+                );
+            }
+        }
+        analysis.finish();
+    }
 
     let config_written = write_config(root, &model_dir, &report_paths)?;
     let manifest_path = root.join(MANIFEST_PATH);
@@ -344,7 +368,11 @@ fn unique_report_dir(
 }
 
 /// Writes every part under `dir`, skipping parts under `skip`.
-fn write_parts(dir: &Path, definition: &Definition, skip: Option<&str>) -> Result<(), ScanError> {
+pub(super) fn write_parts(
+    dir: &Path,
+    definition: &Definition,
+    skip: Option<&str>,
+) -> Result<(), ScanError> {
     for part in &definition.parts {
         if skip.is_some_and(|prefix| part.path.starts_with(prefix)) {
             continue;

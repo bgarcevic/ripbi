@@ -359,7 +359,16 @@ fn load_inner(
 
     // Analysis is core's job; this module only chooses slices and asks for
     // them by name.
-    let report_refs: Vec<&ReportModel> = reports.iter().collect();
+    let external = resolved
+        .anchor
+        .model()
+        .and_then(|path| crate::manifest::Analysis::for_model(&cwd.join(path)))
+        .map(|analysis| {
+            skips.extend(analysis.notices());
+            analysis.reports()
+        })
+        .unwrap_or_default();
+    let report_refs: Vec<&ReportModel> = reports.iter().chain(&external).collect();
     let graph = build_graph(
         &model.value,
         &report_refs,

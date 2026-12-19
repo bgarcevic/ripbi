@@ -83,6 +83,8 @@ pub struct ReportModel {
     /// JS/TS source literals and imported raw DAX queries in a Fabric app.
     /// The graph resolves matching names as roots and checks anchored DAX for breakage.
     pub code: Vec<CodeLiteral>,
+    /// Typed fields traced through downloaded semantic model and workspace definitions.
+    pub external_fields: Vec<crate::consumer::Field>,
     /// Queries a consumer sends the model as written — an Excel workbook's
     /// DAX query tables (an OLAP connection whose command is a query, not a
     /// cube name). Empty for PBIR and Layout reports. The graph resolves each

@@ -161,6 +161,7 @@ fn table(
         return None;
     };
     let mut table = Table {
+        lineage: lineage_tags(item),
         unknown_visibility: item.get("isHidden").is_some_and(|v| !v.is_boolean()),
         bpa_ignored_rules: bpa_ignores(
             item,
@@ -192,6 +193,7 @@ fn table(
                 _ => ColumnKind::Data,
             };
             table.columns.push(Column {
+                lineage: lineage_tags(column),
                 name,
                 kind,
                 is_hidden: bool_value(column, "isHidden"),
@@ -234,6 +236,7 @@ fn table(
     for (measure_index, measure) in array(item, "measures").iter().enumerate() {
         if let Some(name) = string(measure, "name") {
             table.measures.push(Measure {
+                lineage: lineage_tags(measure),
                 unknown_visibility: measure.get("isHidden").is_some_and(|v| !v.is_boolean()),
                 bpa_ignored_rules: bpa_ignores(
                     measure,
@@ -383,6 +386,13 @@ fn table(
         .filter_map(parse_calendar)
         .collect();
     Some(table)
+}
+
+fn lineage_tags(value: &Value) -> crate::model::LineageTags {
+    crate::model::LineageTags {
+        tag: string(value, "lineageTag").filter(|s| !s.is_empty()),
+        source: string(value, "sourceLineageTag").filter(|s| !s.is_empty()),
+    }
 }
 
 fn parse_calendar(calendar: &Value) -> Option<Calendar> {

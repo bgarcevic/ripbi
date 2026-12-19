@@ -1995,6 +1995,32 @@ fn coverage_tab(
                     for id in &r.possibly_used {ui.monospace(id.to_string());}
                 });
             }
+            if let Some(coverage) = &r.consumer_coverage {
+                let heading = if coverage.complete {
+                    "Workspace consumers"
+                } else {
+                    "Workspace consumers · incomplete"
+                };
+                coverage_heading(ui, heading);
+                for item in &coverage.artifacts {
+                    let title = format!("{} · {} · {} · {}", item.kind, item.name, item.status.label(), item.discovery);
+                    ui.push_id((&item.workspace_id, &item.item_id, &item.kind), |ui| {
+                        ui.collapsing(title, |ui| {
+                            ui.weak(format!("{}/{}", item.workspace_id, item.item_id));
+                            if let Some(reason) = &item.reason {
+                                ui.label(reason);
+                            }
+                            for path in &item.paths {
+                                ui.weak(path.join(" → "));
+                            }
+                            for field in &item.fields {
+                                let certainty = if field.possible { "possible" } else { "confirmed" };
+                                ui.label(format!("{} · {certainty}", field.id()));
+                            }
+                        });
+                    });
+                }
+            }
             coverage_heading(ui, &format!("Parser notices ({})", r.skips.len()));
             if r.skips.is_empty() {
                 ui.label(RichText::new("No parser skips reported.").weak());

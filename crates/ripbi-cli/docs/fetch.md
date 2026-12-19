@@ -17,10 +17,10 @@ definitions and scan them together, rerun with `--scan` in place of
 `--dry-run`. To inspect them first, omit both flags. ripbi prints the folder
 it wrote, where you can run `ripbi scan` later.
 
-**Check what the download left out.** A downstream model can have its own
-reports. Those reports aren't included in this scan. Review the other
-downstream items in the forecast and the saved `.ripbi/source.json` before
-using the results for cleanup.
+**Check what the download left out.** The default scope covers direct
+consumers. A downstream model can have its own reports. Preview those and
+other workspace consumers with [expanded analysis](#expanded-analysis)
+before using the results for cleanup.
 
 <!-- Maintainers: src/fetch.rs, src/fetch/ and crates/ripbi-service implement this contract. -->
 
@@ -106,7 +106,7 @@ Scan will be incomplete: 17 reports can't be read.
   see; when neither works, a note says that a name appearing twice is likely a copy.
 - Paginated reports with a direct relation to the selected model are downloaded as RDL.
   The generated config names the RDL file and the manifest retains the relation.
-- Dashboards, other models, and reports bound to a model
+- By default dashboards, other models, and reports bound to a model
   downstream of this one are counted in the `·` line and recorded in the manifest,
   but not downloaded.
 - `--verify` cross-checks the list against every workspace's own report listing (the
@@ -116,6 +116,76 @@ Scan will be incomplete: 17 reports can't be read.
 If the model itself is not exportable, `fetch` stops with exit `2`. If some reports
 are not, an interactive run asks `Continue with the readable reports? [y/N]`; a
 non-interactive one refuses with exit `2` unless `--allow-incomplete` is given.
+
+## Expanded analysis
+
+Start with the model's downstream relations. Add an independent inventory
+when something you expect is missing from those relations.
+
+```sh
+ripbi fetch --workspace Data --model Sales --include-downstream --dry-run
+ripbi fetch --workspace Data --model Sales --inventory --inventory-workspace Marketing --dry-run
+ripbi fetch --workspace Data --model Sales --inventory --inventory-workspace Marketing --scan --strict --json > scan.json
+```
+
+- `--include-downstream` follows the transitive relations returned for the
+  chosen model, including consumers in other workspaces.
+- `--inventory` also lists the model workspace. Repeat `--inventory-workspace
+  NAME|ID` to include additional workspaces. Each extra workspace implies both
+  options. Only those workspaces and the model workspace are inventoried.
+  Listing the same workspace twice adds no consumers. `--verify` remains a
+  separate report cross-check.
+- A dry run lists the scope, candidates, and known access gaps. It reads
+  listings and connection metadata without exporting definitions or writing
+  a project. Inventory can require a source lookup per model and, during download,
+  a definition or tile lookup per candidate.
+
+### What counts as evidence
+
+Reports match by workspace, item and bound model IDs. A conflicting exported
+model ID prevents the report from entering the scan. Independent discovery
+checks Analysis Services connections by ID or a unique model name within the
+workspace identified by the Power BI server. Renamed remote fields can match
+through [source lineage tags](https://learn.microsoft.com/en-us/analysis-services/tom/lineage-tags-for-power-bi-semantic-models).
+When tags are absent, external measure declarations and remote source column
+names can provide fallback identities. The scan follows authored DAX and
+visual references through those mappings. A connection by itself protects
+no fields. Multiple possible matches require review.
+
+[Notebooks](https://learn.microsoft.com/en-us/rest/api/fabric/articles/item-management/definitions/notebook-definition)
+and [User Data Functions](https://learn.microsoft.com/en-us/rest/api/fabric/articles/item-management/definitions/user-data-function-definition)
+are inspected as text. ripbi reads Python, ipynb code cells and DAX, including
+literal SemPy calls such as `fabric.evaluate_dax`, `evaluate_measure`,
+`read_table` and common Execute Queries request bodies. It never runs code.
+Generated app connectors can identify a candidate app without supplying
+fields. A dashboard tile that links to a known report points to its existing
+coverage. A dataset link alone leaves the tile unresolved.
+
+### Access and limits
+
+Use credentials for both Fabric and Power BI. For delegated access, check
+[workspace listing](https://learn.microsoft.com/en-us/rest/api/fabric/core/items/list-items)
+(`Workspace.Read.All`), report listing (`Report.Read.All`),
+[dataset sources](https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/get-datasources-in-group)
+(`Dataset.Read.All` and write permission on the dataset), and
+[dashboard tiles](https://learn.microsoft.com/en-us/rest/api/power-bi/dashboards/get-tiles-in-group)
+(`Dashboard.Read.All`). Definition exports also require access to the item.
+An unsupported format, a denied listing, a dynamic expression, or a missing
+intermediate model can leave a gap. Access filtering, custom Python wrappers,
+other languages, unsupported workspace types, and consumers outside the
+selected scope can still hide uses.
+
+The optional `analysis` object in `.ripbi/source.json` records the inspected
+scope and per-item evidence. The top-level `complete` flag describes report
+downloads. `analysis.complete` describes known gaps in the inspected
+consumers. Check both. The project saves typed field references for the
+offline scan and discards the extra model and code definitions. Refresh with
+`fetch` when the service changes. Reviewing the saved evidence requires no
+connection. See [scan JSON](scan/json.md#workspace-consumers).
+
+`--scan --json` writes only the scan JSON to stdout. Add `--strict` to return
+exit code 2 on a coverage gap, including an accepted partial download. Possible
+fields and the objects they need stay out of removal suggestions.
 
 ## Downloading
 
