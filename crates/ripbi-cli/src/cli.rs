@@ -862,6 +862,10 @@ pub struct ScanArgs {
     #[arg(long, conflicts_with_all = ["plain", "summary", "sarif", "azure_devops", "emit"])]
     pub sources: bool,
 
+    /// Include object declaration files and one-based lines in --json or --json-file.
+    #[arg(long)]
+    pub declarations: bool,
+
     /// Also print the "Power Query also names it" annotations.
     #[arg(long)]
     pub power_query: bool,
