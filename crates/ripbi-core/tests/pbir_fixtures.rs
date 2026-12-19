@@ -111,6 +111,13 @@ fn golden_report() -> ReportModel {
                             "V2",
                             VisualFacts {
                                 hex_colour: true,
+                                aggregations: vec![ripbi_core::report::ImplicitAggregation {
+                                    function: "Sum",
+                                    table: NameKey::new("Sales"),
+                                    column: NameKey::new("Units"),
+                                    role: Some("Values".into()),
+                                    pointer: "/visual/query/queryState/Values/projections/1/field/Aggregation".into(),
+                                }],
                                 ..visual_properties(2, true)
                             },
                         ),
