@@ -8,7 +8,7 @@ use ripbi_app::{
     scan::ScanRequest,
 };
 
-use crate::{Streams, cli::CleanupArgs};
+use crate::{Streams, cli::CleanupArgs, render::plural};
 
 pub(super) fn run(args: &CleanupArgs, streams: &mut Streams<'_>) -> i32 {
     match execute(args, streams.out) {
@@ -107,9 +107,11 @@ fn execute(args: &CleanupArgs, out: &mut dyn Write) -> Result<(), ScanError> {
 fn render(out: &mut dyn Write, plan: &Plan) -> io::Result<()> {
     writeln!(
         out,
-        "Cleanup preview · {} reports · {} removals",
+        "Cleanup preview · {} {} · {} {}",
         plan.reports,
-        plan.removed.len()
+        plural(plan.reports, "report"),
+        plan.removed.len(),
+        plural(plan.removed.len(), "removal")
     )?;
     for (name, reason) in &plan.selection.keep {
         writeln!(out, "  Keep {name} · {reason}")?;
@@ -133,8 +135,9 @@ fn render(out: &mut dyn Write, plan: &Plan) -> io::Result<()> {
     }
     writeln!(
         out,
-        "Rescan · {} new broken references · coverage gaps {} → {}",
+        "Rescan · {} new broken {} · coverage gaps {} → {}",
         plan.new_broken.len(),
+        plural(plan.new_broken.len(), "reference"),
         plan.gaps_before.len(),
         plan.gaps_after.len()
     )?;

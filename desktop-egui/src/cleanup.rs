@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use eframe::egui::{self, RichText, ScrollArea};
 use ripbi_app::cleanup::{self, Destination, Plan, Selection};
 
-use crate::{Analysis, Tone, analysis, hue};
+use crate::{Analysis, Tone, analysis, count_label, hue};
 
 enum ResultView {
     Review(Box<Plan>),
@@ -259,10 +259,10 @@ impl View {
 
 fn show_review(ui: &mut egui::Ui, plan: &Plan) {
     ui.label(format!(
-        "{} reports · {} removals · {} new broken references · coverage gaps {} → {}",
-        plan.reports,
-        plan.removed.len(),
-        plan.new_broken.len(),
+        "{} · {} · {} · coverage gaps {} → {}",
+        count_label(plan.reports, "report"),
+        count_label(plan.removed.len(), "removal"),
+        count_label(plan.new_broken.len(), "new broken reference"),
         plan.gaps_before.len(),
         plan.gaps_after.len()
     ));
