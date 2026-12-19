@@ -10,6 +10,7 @@
 //! `--allow-incomplete`.
 
 mod render;
+mod workspace;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -68,6 +69,7 @@ pub fn run_with(args: &FetchArgs, service: &Service, cwd: &Path, streams: &mut S
     let palette = Palette::detect(streams.stderr_is_tty, args.no_color);
     match fetch(args, service, cwd, streams, &palette) {
         Ok(Fetched::Forecast) => EXIT_OK,
+        Ok(Fetched::Review(exit)) => exit,
         Ok(Fetched::Written { root, exit }) => {
             if args.scan && exit == EXIT_OK {
                 scan_fetched(args, &root, streams)
@@ -101,6 +103,8 @@ pub fn token_source(
 enum Fetched {
     /// `--dry-run`: the forecast only.
     Forecast,
+    /// A workspace review has already scanned the selected roots.
+    Review(i32),
     /// A project on disk, and the exit code it earned.
     Written { root: PathBuf, exit: i32 },
 }
@@ -138,6 +142,25 @@ fn fetch(
             || !args.inventory_workspaces.is_empty(),
         progress: None,
     };
+    if args.all_models {
+        let request = ripbi_app::fetch::workspace::Request {
+            fetch: request,
+            filters: args.model_filters.clone(),
+            strict: args.strict,
+        };
+        let summary = ripbi_app::fetch::workspace::run(&request, service, &mut observer)?;
+        if let Some(progress) = observer.progress.take() {
+            progress.finish(observer.streams.err)?;
+        }
+        if !args.quiet {
+            if args.json {
+                summary.write(streams.out)?;
+            } else {
+                workspace::render(streams.out, &summary)?;
+            }
+        }
+        return Ok(Fetched::Review(workspace::exit(summary.verdict)));
+    }
     let outcome = ripbi_app::fetch::run(&request, service, &mut observer)?;
     let progress = observer.progress.take();
     drop(observer);
@@ -221,6 +244,9 @@ impl Observer for CliObserver<'_, '_> {
         found: &Downstream,
         verification: Option<&Verification>,
     ) -> Result<(), ScanError> {
+        if let Some(progress) = self.progress.take() {
+            progress.finish(self.streams.err)?;
+        }
         if !self.quiet {
             render::forecast(
                 self.streams.err,

@@ -448,12 +448,16 @@ Examples:
   ripbi fetch --model Sales --dry-run  # who can read what; download nothing
   ripbi fetch --model Sales --allow-incomplete  # CI: fetch what is readable
   ripbi fetch --model Sales --scan  # fetch, then scan the folder
+  ripbi fetch --workspace Finance --all-models --dry-run  # list selected roots
+  ripbi fetch --workspace Finance --all-models --scan --json
 
 Signs in with the Azure CLI (az login) unless RIPBI_FABRIC_TOKEN, or
 AZURE_TENANT_ID + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET, are set.";
 
 /// `ripbi fetch` arguments.
 #[derive(Args, Debug, Default)]
+#[command(group(clap::ArgGroup::new("workspace_action").args(["scan","dry_run"])))]
+#[command(group(clap::ArgGroup::new("fetch_json_source").args(["scan","all_models"]).multiple(true)))]
 pub struct FetchArgs {
     /// A Power BI or Fabric link to a semantic model or a report.
     pub link: Option<String>,
@@ -466,7 +470,19 @@ pub struct FetchArgs {
     #[arg(long = "model", value_name = "NAME|ID", conflicts_with = "link")]
     pub model_name: Option<String>,
 
-    /// Write the project into DIR; defaults to a folder named after the model.
+    /// Review every model in --workspace. Choose --dry-run or --scan.
+    #[arg(long, requires_all=["workspace","workspace_action"], conflicts_with_all=["model_name","link"])]
+    pub all_models: bool,
+
+    /// Select a model ID or name glob for --all-models (repeatable).
+    #[arg(
+        long = "model-filter",
+        requires = "all_models",
+        value_name = "NAME|ID|GLOB"
+    )]
+    pub model_filters: Vec<String>,
+
+    /// Write the project into DIR. With --all-models use DIR as the parent of the workspace folder.
     #[arg(short = 'o', long, value_name = "DIR")]
     pub out: Option<PathBuf>,
 
@@ -498,8 +514,8 @@ pub struct FetchArgs {
     #[arg(long, requires = "scan")]
     pub strict: bool,
 
-    /// Write only the scan JSON to stdout.
-    #[arg(long, requires = "scan")]
+    /// Write only the scan JSON or combined workspace summary to stdout.
+    #[arg(long, requires = "fetch_json_source")]
     pub json: bool,
 
     /// Scan the folder after fetching it.

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review multiple roots with `fetch --workspace NAME --all-models --scan`, filter by name or ID, and collect per-model projects and a combined JSON summary (#271).
 - `fetch --include-downstream` and `--inventory` trace additional model, notebook, dashboard and function consumers. Inspect per-item gaps in the manifest, scan JSON and desktop Coverage, or enforce them with `fetch --scan --strict` (#260).
 - Trace Power Query fields through renames, selections, joins, expansions and combinations to model columns and visuals with `deps --lineage`, `--source-column`, `--visual`, or desktop Lineage (#266).
 - `scan --sources` and `deps --sources` list physical SQL inputs and their model-table consumers. Incomplete evidence stays unknown and does not change the scan verdict (#83).
