@@ -538,6 +538,49 @@ fn comparison_discloses_fixed_and_unverified_findings_and_parse_uncertainty() {
 }
 
 #[test]
+fn workspace_coverage_keeps_uncertain_fields_and_long_item_names_readable() {
+    use ripbi_app::manifest::{Analysis, Artifact, Status};
+    use ripbi_core::{ObjectId, consumer::Field};
+
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
+    let mut harness = analyze_model(&model);
+    let size = egui::vec2(900.0, 1100.0);
+    harness.set_size(size);
+    let name = "Monthly revenue forecasting notebook ".repeat(4);
+    let output = &mut harness.state_mut().analysis.as_mut().unwrap().output;
+    let id = ObjectId::Measure {
+        table: "Sales".into(),
+        measure: "Sales MTD".into(),
+    };
+    output.possibly_used.push(id.clone());
+    output.consumer_coverage = Some(Analysis {
+        artifacts: vec![Artifact {
+            kind: "Notebook".into(),
+            name: name.clone(),
+            discovery: "inventory".into(),
+            status: Status::Unresolved,
+            reason: Some("Dynamic target".into()),
+            fields: vec![Field::from_id(&id, true, "Notebook".into()).unwrap()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::Button, "Scan coverage")
+        .click();
+    harness.run_ok();
+    harness.get_by_label("Possibly used by workspace consumers (1)");
+    harness.get_by_label("Workspace consumers · incomplete");
+    let item = harness.get_by_label_contains(&name);
+    assert!(item.rect().right() <= size.x, "workspace item is clipped");
+    item.click();
+    harness.run_ok();
+    harness.get_by_label("Dynamic target");
+    harness.get_by_label("'Sales'[Sales MTD] · possible");
+}
+
+#[test]
 fn coverage_shows_the_charts_reports_notices_and_logs_without_scan_details() {
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
     let mut harness = analyze_model(&model);
