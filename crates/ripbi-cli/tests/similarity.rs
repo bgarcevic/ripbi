@@ -131,3 +131,26 @@ fn empty_and_unreadable_inputs_are_distinguishable() {
         .stdout(predicate::str::contains("pair\t0\t1\t0\t0"));
     run(dir.path()).arg("empty.bim").assert().code(2);
 }
+
+#[test]
+fn human_pairs_point_to_formulas_found_in_only_one_model() {
+    let dir = tempfile::tempdir().unwrap();
+    model(dir.path(), "a.bim", &[("First", "1"), ("Second", "2")]);
+    model(dir.path(), "b.bim", &[("Renamed", "1"), ("Extra", "3")]);
+    model(dir.path(), "c.bim", &[("Common", "1")]);
+    let result = run(dir.path())
+        .args(["a.bim", "b.bim", "c.bim"])
+        .assert()
+        .success();
+    let text = std::str::from_utf8(&result.get_output().stdout).unwrap();
+    assert!(
+        text.contains("1 table, 1 measure, 1 distinct expression\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 table, 2 measures, 2 distinct expressions\n"),
+        "{text}"
+    );
+    assert!(text.contains("  Only [0]  E1\n  Only [1]  E2\n"), "{text}");
+    assert!(!text.contains("Only [2]"), "{text}");
+}
