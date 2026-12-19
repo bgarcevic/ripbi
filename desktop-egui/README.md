@@ -168,6 +168,7 @@ including while a new scan is pending.
 | How does a relationship filter rows? | In **Inventory → Objects**, filter by type and select a relationship. **Settings** shows its active state, cardinality, cross-filter direction, row-level security direction and referential integrity assumption. |
 | Which visuals use this column or measure? | Select the field in **Inventory → Objects**. Under **Report usage**, follow a link to the visual. To start from a visual, open **Report fields** and search for its name. |
 | What would a change to this measure affect? | Choose **Show lineage** on the object. Its dependencies appear on the left and its consumers on the right. Click a node to follow it. Hide **Objects** to give the graph more room. |
+| Which source fields supply this visual? | Expand **Power Query column lineage** under **Lineage**. Search for a source field, query step, measure or visual. Expand a path to see input and output names. Click the model column or a measure to move the graph there. **Selected object only** narrows the paths. Dynamic steps show why tracing stopped. |
 | Where did we use this expression? | In **Search expressions**, enter text from a DAX or Power Query expression. Each match includes its line and column. You can match case, use a regular expression, or restrict the search to one language. Double-click a result to see its lineage. |
 | How can one table filter another? | In **Filter paths**, choose the **From** and **To** tables. Choose **Swap** to check the reverse direction. |
 

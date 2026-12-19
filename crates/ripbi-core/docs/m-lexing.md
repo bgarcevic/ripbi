@@ -161,3 +161,23 @@ graph's raw unreachable table set. The graph never reads this index.
 - A parameter, opaque query or incomplete scan blocks negative usage claims.
   The CLI's [physical source index](https://bgarcevic.github.io/ripbi/scan/json.html#physical-sources)
   describes the model-scoped status and its limits.
+
+## Column lineage
+
+`m::lineage::traces` works backwards from the partition output named by
+`Column::source_column`, defaulting to the model column name. It reads a
+flat `let` plan and follows local bindings, shared queries and unambiguous
+staging tables. Results present steps in data flow order. A literal
+`Sql.Database` navigation or a `#table` with literal column names can supply
+an origin. Native SQL remains an opaque column boundary.
+
+Literal rename pairs map output names back to inputs. Selection and removal
+constrain the surviving names. A named expansion identifies the nested join
+input. A flat join requires disjoint, known projections for the field being
+traced. A combination preserves each contributing input. Unsupported or
+dynamic transformations, cycles and ambiguous names stop the affected path.
+Each walk allows up to 128 steps and 128 branches.
+
+A dropped column has no graph target. For other rows the dependency explorer
+uses the model column's identity to find visual paths through DAX and other
+existing edges. The tracing code adds no graph roots or dependency edges.
