@@ -137,3 +137,128 @@ fn tmsl_source_column_survives_a_model_rename_and_shared_query() {
         Some("Displayed")
     );
 }
+
+fn card_paths(dir: &TempDir) -> serde_json::Value {
+    let (code, text, err) = run_deps(
+        &DepsArgs {
+            visual: Some("V1".into()),
+            json: true,
+            ..Default::default()
+        },
+        &dir.0,
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    json_payload(&text)["column_lineage"].clone()
+}
+
+#[test]
+fn relationship_keys_do_not_invent_visual_field_paths() {
+    let dir = fixture(false);
+    dir.write(
+        "Mini.SemanticModel/definition/tables/Customer.tmdl",
+        concat!(
+            "table Customer\n",
+            "\tcolumn Id\n\t\tdataType: double\n\t\tsourceColumn: Id\n",
+            "\n\tpartition Customer = m\n",
+            "\t\tsource = Sql.Database(\"host\",\"DB\"){[Schema=\"dbo\",Item=\"Customer\"]}[Data]\n",
+        ),
+    );
+    let model = "Mini.SemanticModel/definition/model.tmdl";
+    let original = std::fs::read_to_string(dir.0.join(model)).expect("fixture");
+    dir.write(model, &format!("{original}\nref table Customer\n"));
+    for active in [false, true] {
+        dir.write(
+            "Mini.SemanticModel/definition/relationships.tmdl",
+            &format!(
+                "relationship salesCustomer\n\tisActive: {active}\n\tfromColumn: Sales.Legacy\n\ttoColumn: Customer.Id\n"
+            ),
+        );
+        // A structural impact search connects both keys to the Sales table.
+        // The card reads only Sales[Total], whose sole input is Sales[Amount].
+        let rows = card_paths(&dir);
+        assert_eq!(rows.as_array().expect("rows").len(), 1, "{rows}");
+        assert_eq!(rows[0]["model_column"], "'Sales'[Amount]");
+        let (_, text, _) = run_scan(
+            &ScanArgs {
+                json: true,
+                ..Default::default()
+            },
+            &dir.0,
+            "",
+        );
+        let unused = json_payload(&text)["unused"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .any(|f| f["id"] == "'Sales'[Legacy]");
+        assert_eq!(unused, !active, "active keys are retained independently");
+
+        let (code, text, err) = run_deps(
+            &DepsArgs {
+                object: Some("'Sales'[Legacy]".into()),
+                impact: true,
+                json: true,
+                ..Default::default()
+            },
+            &dir.0,
+            "",
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            json_payload(&text)["bindings"]
+                .as_array()
+                .expect("impact")
+                .iter()
+                .any(|b| b["visual"] == "V1"),
+            "general impact still includes structural connections"
+        );
+    }
+
+    // Reading the key in DAX creates a real route even if its relationship
+    // also appears in the impact graph.
+    let sales = "Mini.SemanticModel/definition/tables/Sales.tmdl";
+    let original = std::fs::read_to_string(dir.0.join(sales)).expect("fixture");
+    dir.write(
+        sales,
+        &original.replace("SUM('Sales'[Amount])", "SUM('Sales'[Legacy])"),
+    );
+    let rows = card_paths(&dir);
+    assert_eq!(rows.as_array().expect("rows").len(), 1);
+    assert_eq!(
+        rows[0]["visuals"][0]["path"],
+        serde_json::json!(["'Sales'[Legacy]", "'Sales'[Total]"])
+    );
+}
+
+#[test]
+fn column_lineage_separates_table_designations_from_field_uses() {
+    let dir = fixture(false);
+    let path = "Mini.SemanticModel/definition/tables/Sales.tmdl";
+    let original = std::fs::read_to_string(dir.0.join(path)).expect("fixture");
+    for designation in ["isKey", "isDefaultLabel"] {
+        dir.write(
+            path,
+            &original.replace(
+                "column Legacy",
+                &format!("column Legacy\n\t\t{designation}"),
+            ),
+        );
+        let rows = card_paths(&dir);
+        assert_eq!(rows.as_array().expect("rows").len(), 1, "{designation}");
+        assert_eq!(rows[0]["model_column"], "'Sales'[Amount]");
+    }
+
+    dir.write(
+        path,
+        &original.replace("column Amount", "column Amount\n\t\tsortByColumn: Legacy"),
+    );
+    let rows = card_paths(&dir);
+    assert!(
+        rows.as_array().expect("rows").iter().any(|row| {
+            row["visuals"][0]["path"]
+                == serde_json::json!(["'Sales'[Legacy]", "'Sales'[Amount]", "'Sales'[Total]"])
+        }),
+        "{rows}"
+    );
+}
