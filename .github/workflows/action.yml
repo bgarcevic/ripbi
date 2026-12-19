@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     defaults:
       run:
         shell: bash
@@ -147,6 +147,9 @@ jobs:
       # changes, under an emulator of the agent: Azure Pipelines cannot run
       # here. Each run writes the job's result, variables, logged issues, and
       # artifacts as JSON.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - name: Install the Azure Pipelines emulator's dependency
         run: |
           py=$(command -v python3 || command -v python)
