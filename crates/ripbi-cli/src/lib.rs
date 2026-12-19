@@ -7,6 +7,7 @@
 pub mod cli;
 pub use ripbi_app::{compare, config, discover, error, glob, markdown, sarif, tx_rm, vso};
 
+mod cleanup;
 pub mod deps;
 pub mod entry;
 pub mod fetch;

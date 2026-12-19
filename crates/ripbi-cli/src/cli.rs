@@ -34,6 +34,12 @@ pub enum Command {
     #[command(after_help = EXAMPLES)]
     Scan(ScanArgs),
 
+    /// Preview selected TMDL removals and export a reviewed project copy or patch.
+    #[command(
+        after_help = "Examples:\n  ripbi cleanup Mini.pbip --remove \"'Sales'[Legacy Total]\" --strict --plan review.json\n  ripbi cleanup Mini.pbip --export review.json --copy cleaned"
+    )]
+    Cleanup(CleanupArgs),
+
     /// Lint a Power BI project using curated or custom best-practice rules.
     #[command(
         after_help = "Examples:\n  ripbi lint Sales.pbip\n  ripbi lint Sales.pbip --compare-root ../base --compare-label main\n  ripbi lint --pack quality/team.yaml --json\n  ripbi lint validate --pack quality/team.yaml\n  ripbi lint rules\n  ripbi lint ignore TEAM_RULE --model Sales.SemanticModel"
@@ -436,6 +442,63 @@ pub struct SearchArgs {
     /// Never prompt; fail where a picker would appear.
     #[arg(long)]
     pub no_input: bool,
+}
+
+/// Arguments for a disposable cleanup trial or an export of an earlier trial.
+#[derive(Args, Debug, Default)]
+#[command(group(clap::ArgGroup::new("destination").args(["copy","patch"])))]
+pub struct CleanupArgs {
+    /// Local TMDL project, model folder or .pbip.
+    #[arg(value_name = "PATH")]
+    pub path: Option<PathBuf>,
+    /// Explicit semantic model for the same discovery as scan --model.
+    #[arg(long, conflicts_with = "path")]
+    pub model: Option<PathBuf>,
+    /// Use the same report inputs in the original and the copy (repeatable).
+    #[arg(long = "report", value_name = "PATH")]
+    pub reports: Vec<PathBuf>,
+    /// Scan with a workspace query log.
+    #[arg(long)]
+    pub queries_from: Option<PathBuf>,
+    /// Select a name or ID within the query log.
+    #[arg(long)]
+    pub queries_item: Option<String>,
+    /// Attach storage measurements from a backup or VPAX.
+    #[arg(long)]
+    pub stats_from: Option<PathBuf>,
+    /// Exact unused object ID to remove (repeatable).
+    #[arg(long, value_name = "ID")]
+    pub remove: Vec<String>,
+    /// Keep a measure and its dependencies (repeatable).
+    #[arg(long, value_name = "MEASURE=REASON")]
+    pub keep: Vec<String>,
+    /// JSON file with remove IDs and a map of keep reasons.
+    #[arg(long, value_name = "FILE")]
+    pub selection: Option<PathBuf>,
+    /// Refuse a preview or export if either scan has coverage gaps.
+    #[arg(long)]
+    pub strict: bool,
+    /// Save a new JSON review, including the proposed TMDL patch.
+    #[arg(long, value_name = "FILE")]
+    pub plan: Option<PathBuf>,
+    /// Recheck a saved review before exporting to a new destination.
+    #[arg(long,value_name="FILE",requires="destination",conflicts_with_all=["remove","keep","selection","plan","json"])]
+    pub export: Option<PathBuf>,
+    /// Export a cleaned project in a new directory.
+    #[arg(long, requires = "export", value_name = "DIR")]
+    pub copy: Option<PathBuf>,
+    /// Export a unified diff as a new file.
+    #[arg(long, requires = "export", value_name = "FILE")]
+    pub patch: Option<PathBuf>,
+    /// Approve exactly the additional changes shown in the reviewed plan.
+    #[arg(long, requires = "export")]
+    pub accept_cascade: bool,
+    /// Print the review as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Suppress output.
+    #[arg(short, long)]
+    pub quiet: bool,
 }
 
 /// Trailing examples for both `-h` and `--help` (clap falls back).

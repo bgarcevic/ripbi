@@ -5,6 +5,12 @@ its reports, or present a scan result. Both front ends call the same analysis
 pipelines. For example, a change to which findings count toward the scan
 verdict belongs here so the terminal, CI, and desktop can agree.
 
+For selected tomix cleanup use `cleanup::preview` and `cleanup::export`.
+The only target of `tx` is a private temporary directory. `scan::rescan_copy`
+substitutes its model reader while preserving report discovery, configuration
+and evidence. Export repeats the trial and verifies the reviewed plan and
+cascade approval before writing a fresh destination.
+
 ## Rules
 
 - **Never prints, never exits.** Progress, notes, the pairing header, and the
