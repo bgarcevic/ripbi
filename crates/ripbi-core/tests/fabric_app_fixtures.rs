@@ -391,6 +391,20 @@ fn script_app(source: &str) -> ripbi_core::ReportModel {
 }
 
 #[test]
+fn query_measure_and_its_references_are_local_to_that_app_statement() {
+    let db = semantic_model(&fixture("Ledger.SemanticModel"))
+        .unwrap()
+        .value;
+    let app = script_app(
+        r#"const q = 'DEFINE MEASURE Metrics[Local] = [Revenue] EVALUATE ROW("x",[Local],"y",[Missing])';"#,
+    );
+    let graph = DependencyGraph::build(&db, &[&app]);
+    assert!(!graph.roots_of(&measure("Metrics", "Revenue")).is_empty());
+    assert_eq!(graph.broken_bindings().len(), 1);
+    assert_eq!(graph.broken_bindings()[0].target.to_string(), "[Missing]");
+}
+
+#[test]
 fn direct_table_results_protect_the_schema_but_table_arguments_do_not() {
     let db = semantic_model(&fixture("Ledger.SemanticModel"))
         .unwrap()

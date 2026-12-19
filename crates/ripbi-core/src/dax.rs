@@ -65,7 +65,7 @@ pub enum Binding<'a> {
         /// The objects the reference keeps alive.
         targets: Vec<ObjectId>,
     },
-    /// A computed row field whose declaration already records its inputs.
+    /// A computed row field or query measure whose declaration records its inputs.
     Local {
         /// The reference as authored.
         raw: RawRef<'a>,

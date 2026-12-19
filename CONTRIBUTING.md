@@ -145,6 +145,16 @@ in `book/manual/example.md` against the new results. If you publish new
 timings in `book/manual/benchmarks.md`, include the revision, hardware,
 operating system and Rust version with the table.
 
+Run the [offline lineage benchmark](benchmarks/lineage/README.md) to check
+usage verdicts, attribution and direct and indirect dependencies against
+hand-labelled fixtures. CI publishes the per-case evidence with each run.
+
+```sh
+cargo build --locked --bin rib
+python3 benchmarks/lineage/run.py
+python3 -m unittest discover -s benchmarks/lineage
+```
+
 To refresh the filter-path paging GIF, use Python with Pillow installed.
 The recorder runs both pages against the synthetic six-hop fixture.
 
