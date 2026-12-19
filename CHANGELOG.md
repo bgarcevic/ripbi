@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The desktop app saves filtered scan reviews as versioned `.ripbi-session` files. Reopen them offline and check or relink local inputs before running another scan.
 - Preview selected TMDL removals and measure keep reasons with `ripbi cleanup` or desktop Cleanup preview. Review cascades, rescan, and export a patch or project copy without editing the original (#263).
 - Review multiple roots with `fetch --workspace NAME --all-models --scan`, filter by name or ID, and collect per-model projects and a combined JSON summary (#271).
 - `fetch --include-downstream` and `--inventory` trace additional model, notebook, dashboard and function consumers. Inspect per-item gaps in the manifest, scan JSON and desktop Coverage, or enforce them with `fetch --scan --strict` (#260).

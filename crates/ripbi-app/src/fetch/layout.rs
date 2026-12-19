@@ -484,7 +484,8 @@ pub fn file_name(name: &str) -> String {
 }
 
 /// RFC 3339 UTC, second precision.
-fn rfc3339(time: SystemTime) -> String {
+#[must_use]
+pub fn rfc3339(time: SystemTime) -> String {
     let secs = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
