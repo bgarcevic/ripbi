@@ -295,19 +295,20 @@ impl Lineage {
             self.pending = Some(wanted);
             self.take_pending();
         }
-        legend(ui);
-        ui.separator();
-
         let Some(graph) = &self.graph else {
-            ui.label(
-                RichText::new(
-                    "Pick an object on the left (or search above) to draw what it uses \
-                     and what uses it.",
-                )
-                .weak(),
-            );
+            ui.separator();
+            ui.weak("Select an object to see its dependencies and consumers.");
             return;
         };
+        if ui.available_height() < 200.0 {
+            ui.menu_button("Graph legend", |ui| {
+                ui.set_max_width(360.0);
+                legend(ui);
+            });
+        } else {
+            legend(ui);
+        }
+        ui.separator();
         if let Some(id) = graph.paint(ui, std::mem::take(&mut self.recenter)) {
             self.go(id);
         }

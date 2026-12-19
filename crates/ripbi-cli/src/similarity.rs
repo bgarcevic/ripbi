@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use ripbi_app::similarity::{Comparison, compare};
 
-use crate::{Streams, cli::SimilarityArgs, scan::write_skip_notices};
+use crate::{Streams, cli::SimilarityArgs, render::plural, scan::write_skip_notices};
 
 /// Compare all readable pairs and report any input errors.
 pub fn run(args: &SimilarityArgs, streams: &mut Streams<'_>) -> i32 {
@@ -62,8 +62,12 @@ fn render(out: &mut dyn Write, result: &Comparison, plain: bool) -> io::Result<(
         } else {
             writeln!(
                 out,
-                "[{id}] {path} — {} tables, {} measures, {size} distinct expressions",
-                model.tables, model.measures
+                "[{id}] {path} — {} {}, {} {}, {size} distinct {}",
+                model.tables,
+                plural(model.tables, "table"),
+                model.measures,
+                plural(model.measures, "measure"),
+                plural(size, "expression")
             )?;
         }
         for (index, members) in &model.groups {
@@ -101,6 +105,19 @@ fn render(out: &mut dyn Write, result: &Comparison, plain: bool) -> io::Result<(
                     result.models[pair.left].groups[id].join(", "),
                     result.models[pair.right].groups[id].join(", ")
                 )?;
+            }
+            for (here, other) in [(pair.left, pair.right), (pair.right, pair.left)] {
+                let mut unique = result.models[here]
+                    .groups
+                    .keys()
+                    .filter(|id| !result.models[other].groups.contains_key(*id));
+                if let Some(first) = unique.next() {
+                    write!(out, "  Only [{here}]  E{first}")?;
+                    for id in unique {
+                        write!(out, ", E{id}")?;
+                    }
+                    writeln!(out)?;
+                }
             }
         }
     }
