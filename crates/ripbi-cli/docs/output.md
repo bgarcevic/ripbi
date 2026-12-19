@@ -1,5 +1,7 @@
 # Lint JSON output
 
+For the optional `sources` field in *scan* JSON, see [Physical sources](scan/json.md#physical-sources).
+
 `ripbi lint --json` writes one UTF-8 document with `schema_version: 1`. The [result schema](lint-result.schema.json) defines the fields and their types. The [lint guide](lint.md#automation) describes severity thresholds and exit codes.
 
 Imported Tabular Editor rules preserve the file’s ID and expose `bpa_scope` and optional `category` in the rule descriptor. A skipped expression has a `skipped_reason`. Each selected model has a coverage entry explaining an unsupported expression, a compatibility level mismatch, or missing evidence.

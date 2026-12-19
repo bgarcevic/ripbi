@@ -69,9 +69,54 @@ pub struct DepsRequest {
     pub quiet: bool,
 }
 
+/// Optional supply-side views, computed separately from dependency edges.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EvidenceOptions {
+    /// Collect physical paths from the partition expressions.
+    pub sources: bool,
+}
+
+/// Additional evidence for the selected graph view.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Evidence {
+    /// Source paths with all of their consumers, including other tables
+    /// outside the current slice that share a source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<ripbi_core::m::sources::Usage>>,
+}
+
+impl Evidence {
+    fn select(&mut self, output: &DepsOutput) {
+        let DepsOutput::Focused(focus) = output else {
+            return;
+        };
+        let tables: HashSet<_> = focus
+            .roots
+            .iter()
+            .chain(
+                focus
+                    .dependencies
+                    .iter()
+                    .flatten()
+                    .flat_map(|s| s.nodes.iter()),
+            )
+            .filter_map(ObjectId::owning_table)
+            .collect();
+        if let Some(rows) = &mut self.sources {
+            rows.retain(|row| {
+                row.consumers
+                    .iter()
+                    .any(|c| tables.contains(&ripbi_core::NameKey::new(&c.table)))
+            });
+        }
+    }
+}
+
 /// What one exploration produced.
 #[derive(Debug, Clone)]
 pub struct DepsOutcome {
+    /// Supply-side evidence when requested.
+    pub evidence: Evidence,
     /// The view.
     pub output: DepsOutput,
     /// Skip notices from ingestion and the bound-report walk. The JSON
@@ -92,12 +137,26 @@ pub struct DepsOutcome {
 /// Config, discovery, lookup, and ingestion failures, and contradictory or
 /// unknown selectors.
 pub fn run(request: &DepsRequest, observer: &mut dyn Observer) -> Result<DepsOutcome, ScanError> {
+    run_with_evidence(request, observer, EvidenceOptions::default())
+}
+
+/// Explore a dependency slice with optional supply-side evidence.
+///
+/// # Errors
+/// Propagates the same input and analysis failures as [run].
+pub fn run_with_evidence(
+    request: &DepsRequest,
+    observer: &mut dyn Observer,
+    options: EvidenceOptions,
+) -> Result<DepsOutcome, ScanError> {
     // A bad --depth fails before any ingestion work.
     parse_depth(request.depth.as_deref())?;
-    let explorer = load_inner(request, observer, false)?;
+    let mut explorer = load_inner(request, observer, false, options)?;
     observer.stage(Stage::Findings);
     let output = explorer.view(request)?;
+    explorer.evidence.select(&output);
     Ok(DepsOutcome {
+        evidence: explorer.evidence,
         output,
         skips: explorer.skips,
         query_logged: explorer.query_logged,
@@ -109,6 +168,8 @@ pub fn run(request: &DepsRequest, observer: &mut dyn Observer) -> Result<DepsOut
 /// can ask for one view after another without ingesting again.
 #[derive(Debug)]
 pub struct Explorer {
+    /// Optional supply-side evidence, separate from the graph.
+    pub evidence: Evidence,
     graph: DependencyGraph,
     /// Authored expression labels and text for interactive inspection.
     pub expressions: std::collections::HashMap<ObjectId, Vec<(String, String)>>,
@@ -177,13 +238,14 @@ impl Explorer {
 /// # Errors
 /// Config, discovery, and ingestion failures.
 pub fn load(request: &DepsRequest, observer: &mut dyn Observer) -> Result<Explorer, ScanError> {
-    load_inner(request, observer, true)
+    load_inner(request, observer, true, EvidenceOptions::default())
 }
 
 fn load_inner(
     request: &DepsRequest,
     observer: &mut dyn Observer,
     interactive: bool,
+    options: EvidenceOptions,
 ) -> Result<Explorer, ScanError> {
     let cwd = request.cwd.as_path();
     let loaded = config::find_in(cwd)?;
@@ -314,7 +376,23 @@ fn load_inner(
                 .push(("Power Query · M".into(), m.text.to_owned()));
         }
     }
+    let sources = options.sources.then(|| {
+        let unused = graph
+            .unused_objects()
+            .into_iter()
+            .filter_map(|u| match u.id {
+                ObjectId::Table { table } => Some(table),
+                _ => None,
+            })
+            .collect();
+        ripbi_core::m::sources::index(
+            &model.value,
+            &unused,
+            skips.is_empty() && !reports.is_empty(),
+        )
+    });
     Ok(Explorer {
+        evidence: Evidence { sources },
         graph,
         expressions,
         default_mode: resolved

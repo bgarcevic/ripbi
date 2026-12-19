@@ -17,10 +17,23 @@ use crate::output::kind_of;
 /// # Errors
 /// Propagates serialization or stream write failures.
 pub fn write(out: &mut dyn io::Write, output: &DepsOutput) -> Result<(), ScanError> {
+    write_with_evidence(out, output, &super::Evidence::default())
+}
+
+/// Write the graph and any requested supply-side evidence.
+///
+/// # Errors
+/// Propagates serialization or stream write failures.
+pub fn write_with_evidence(
+    out: &mut dyn io::Write,
+    output: &DepsOutput,
+    evidence: &super::Evidence,
+) -> Result<(), ScanError> {
     match output {
         DepsOutput::Overview(overview) => write_json(
             out,
             &JsonOverview {
+                evidence,
                 schema_version: 1,
                 objects: overview.objects,
                 edges: overview.edges,
@@ -151,6 +164,7 @@ pub fn write(out: &mut dyn io::Write, output: &DepsOutput) -> Result<(), ScanErr
             write_json(
                 out,
                 &JsonFocused {
+                    evidence,
                     schema_version: 1,
                     root,
                     nodes,
@@ -174,7 +188,9 @@ fn write_json<T: Serialize>(out: &mut dyn io::Write, payload: &T) -> Result<(), 
 /// The JSON document of one focused view: the graph itself, versioned.
 /// `root` is `null` when selectors chose several roots.
 #[derive(Serialize)]
-struct JsonFocused {
+struct JsonFocused<'a> {
+    #[serde(flatten)]
+    evidence: &'a super::Evidence,
     schema_version: u8,
     root: Option<JsonRoot>,
     nodes: Vec<JsonNode>,
@@ -249,7 +265,9 @@ struct JsonBinding {
 
 /// The JSON document of the overview.
 #[derive(Serialize)]
-struct JsonOverview {
+struct JsonOverview<'a> {
+    #[serde(flatten)]
+    evidence: &'a super::Evidence,
     schema_version: u8,
     objects: usize,
     edges: usize,
