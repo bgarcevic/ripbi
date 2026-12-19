@@ -1,0 +1,167 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Find unused model objects and broken references. Review skipped inputs and consumers outside the scan before removal.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "broken": {
+          "description": "Select broken bindings and expressions, alone or with types.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Local project or model path under the configured root.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reports": {
+          "description": "Optional paths to reports or search directories under the root.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "types": {
+          "description": "Limit to scan types, e.g. measure or column.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "scan"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Trace upstream dependencies and downstream impact of a model object.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "description": "Maximum number of edges in each direction.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "object": {
+          "description": "Object identifier, e.g. 'Sales'[Total].",
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "description": "Local project or model path under the configured root.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reports": {
+          "description": "Optional paths to reports or search directories under the root.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "object"
+      ],
+      "type": "object"
+    },
+    "name": "deps"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List pages, visuals, fields and unresolved bindings.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "pages": {
+          "description": "Page name or display-name globs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "Local project or model path under the configured root.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reports": {
+          "description": "Optional paths to reports or search directories under the root.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "report_inventory"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Check model and report best practices using the project policy.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Local project or model path under the configured root.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "profile": {
+          "enum": [
+            "minimal",
+            "essential",
+            "full"
+          ],
+          "type": "string"
+        },
+        "reports": {
+          "description": "Optional paths to reports or search directories under the root.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "lint"
+  }
+]
