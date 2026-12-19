@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lint can locate visuals entirely outside a report's desktop canvas,
+  including visuals inside translated groups. Enable `RIPBI_OFF_CANVAS_VISUAL`
+  or select the Full profile.
 - Lint can flag implicit column aggregations in PBIR and legacy report visuals.
   Enable `RIPBI_IMPLICIT_AGGREGATION` or select the Full profile.
 - `ripbi similarity` compares local models by distinct DAX measure formulas.

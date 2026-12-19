@@ -241,7 +241,7 @@
             {"properties": {"field": {"enum": ["name", "visual_type"]}}}
           ]
         },
-        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden", "has_alt_text", "has_hex_colour", "has_implicit_aggregation", "show_all_categories"]}}}]},
+        {"allOf": [{"$ref": "#/$defs/boolean"}, {"properties": {"field": {"enum": ["hidden", "has_alt_text", "has_hex_colour", "has_implicit_aggregation", "off_canvas", "partially_clipped", "show_all_categories"]}}}]},
         {"allOf": [{"$ref": "#/$defs/count"}, {"properties": {"field": {"enum": ["projection_count"]}}}]}
       ]
     },

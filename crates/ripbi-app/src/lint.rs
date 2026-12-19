@@ -752,6 +752,7 @@ fn report_location(path: &Path, report: &ReportModel, owner: &Owner, rule_id: &s
                 Some(
                     match (owner, rule_id) {
                         (Owner::Projection { pointer, .. }, _) => pointer.as_str(),
+                        (_, "RIPBI_OFF_CANVAS_VISUAL") => "/position",
                         (_, "AVOID_SHOW_ITEMS_WITH_NO_DATA") => {
                             "/visual/query/queryState/Category/showAll"
                         }

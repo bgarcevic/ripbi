@@ -49,6 +49,139 @@ fn validate_result(doc: &Value) {
 }
 
 #[test]
+fn canvas_edges_groups_missing_geometry_and_mobile_layouts_are_distinct() {
+    let dir = TempDir::new("canvas");
+    let id = "RIPBI_OFF_CANVAS_VISUAL";
+    dir.write("Test.Report/definition/report.json", "{}");
+    dir.write(
+        "Test.Report/definition/pages/p/page.json",
+        r#"{"name":"p","displayName":"Overview","width":100,"height":80}"#,
+    );
+    for (name, x, y, parent) in [
+        ("left", -10., 0., None),
+        ("right", 100., 0., None),
+        ("above", 0., -11., None),
+        ("below", 0., 80., None),
+        ("clipped", -9.9, 10., None),
+        ("inside", 90., 70., None),
+        ("translated", -30., 1., Some("inner")),
+        ("offset", 70., 0., Some("inner")),
+        ("lost", 200., 1., Some("missing")),
+        ("cycle", 200., 1., Some("cycle")),
+    ] {
+        let mut visual = json!({"name":name,"visual":{"visualType":"card"},"position":{"x":x,"y":y,"width":10,"height":10}});
+        if let Some(parent) = parent {
+            visual["parentGroupName"] = json!(parent);
+        }
+        dir.write(
+            &format!("Test.Report/definition/pages/p/visuals/{name}/visual.json"),
+            &visual.to_string(),
+        );
+    }
+    for (name, x, parent) in [
+        ("outer", 20, None),
+        ("inner", 10, Some("outer")),
+        ("cycle", 0, Some("cycle")),
+    ] {
+        let group =
+            json!({"name":name,"visualGroup":{},"position":{"x":x,"y":0},"parentGroupName":parent});
+        dir.write(
+            &format!("Test.Report/definition/pages/p/visuals/z-{name}/visual.json"),
+            &group.to_string(),
+        );
+    }
+    dir.write(
+        "Test.Report/definition/pages/unknown/page.json",
+        r#"{"name":"unknown","height":80}"#,
+    );
+    dir.write("Test.Report/definition/pages/unknown/visuals/v/visual.json",r#"{"name":"v","position":{"x":500,"y":0,"width":10,"height":10},"visual":{"visualType":"card"}}"#);
+    dir.write(
+        "Test.Report/definition.mobile/pages/p/page.json",
+        r#"{"name":"p","width":100,"height":80}"#,
+    );
+    dir.write("Test.Report/definition.mobile/pages/p/visuals/m/visual.json",r#"{"name":"m","position":{"x":500,"y":0,"width":10,"height":10},"visual":{"visualType":"card"}}"#);
+    let args = ["Test.Report", "--enable-rule", id, "--json"];
+    let result = document(cli(&dir, &args, 1));
+    validate_result(&result);
+    let rows = result["findings"].as_array().unwrap();
+    let owners: Vec<_> = rows.iter().map(|r| r["owner"].as_str().unwrap()).collect();
+    assert_eq!(
+        owners,
+        ["p/above", "p/below", "p/left", "p/offset", "p/right"]
+    );
+    assert!(
+        rows[3]["label"]
+            .as_str()
+            .unwrap()
+            .contains("Overview · card")
+    );
+    assert!(
+        rows[3]["label"]
+            .as_str()
+            .unwrap()
+            .contains("(100, 0), 10 × 10 on a 100 × 80 canvas")
+    );
+    assert_eq!(rows[3]["location"]["pointer"], "/position");
+    let coverage = result["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["rule_id"] == id)
+        .unwrap();
+    assert_eq!(coverage["status"], "incomplete");
+    assert_eq!(coverage["unknown"], 3);
+    dir.write(
+        "ripbi.toml",
+        &format!("[lint.rules.{id}]\nignore=['p/*']\n"),
+    );
+    let ignored = document(cli(&dir, &args, 0));
+    assert_eq!(ignored["suppressed"], 5);
+    cli(&dir, &["Test.Report", "--enable-rule", id, "--strict"], 2);
+}
+
+#[test]
+fn legacy_off_canvas_visual_keeps_its_bindings() {
+    let dir = TempDir::new("canvas-layout");
+    dir.write("model.bim",r#"{"model":{"tables":[{"name":"Sales","measures":[{"name":"Profit","expression":"1"}]}]}}"#);
+    let config = json!({"name":"v","singleVisual":{"visualType":"card","prototypeQuery":{"Select":[{"Measure":{"Expression":{"SourceRef":{"Entity":"Sales"}},"Property":"Profit"}}]}}});
+    let report = |x| json!({"sections":[{"name":"p","height":80,"width":100,"visualContainers":[{"x":x,"y":5,"width":5,"height":5,"config":config.to_string()}]}]});
+    let scan = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_ripbi"))
+            .current_dir(&dir.0)
+            .args([
+                "scan",
+                "--model",
+                "model.bim",
+                "--report",
+                "Test.Report",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        document(output)
+    };
+    dir.write("Test.Report/report.json", &report(0).to_string());
+    let before = scan();
+    dir.write("Test.Report/report.json", &report(200).to_string());
+    let result = document(cli(
+        &dir,
+        &[
+            "Test.Report",
+            "--enable-rule",
+            "RIPBI_OFF_CANVAS_VISUAL",
+            "--json",
+        ],
+        1,
+    ));
+    assert_eq!(
+        result["findings"][0]["location"]["pointer"],
+        "/sections/0/visualContainers/0"
+    );
+    assert_eq!(scan()["summary"], before["summary"]);
+}
+
+#[test]
 fn implicit_aggregations_preserve_distinct_projection_sites_in_both_layouts() {
     const ID: &str = "RIPBI_IMPLICIT_AGGREGATION";
     for legacy in [false, true] {
@@ -554,7 +687,7 @@ fn profiles_select_the_pinned_catalogs_and_preserve_explicit_overrides() {
     assert_eq!(essential, documented, "give each default rule a rationale");
     assert!(essential.is_subset(&full) && essential.len() < full.len());
     assert_eq!(full, pinned);
-    assert_eq!(full.len(), 86);
+    assert_eq!(full.len(), 87);
     dir.write("personal/ripbi/lint.toml", "[lint]\nprofile='minimal'\n");
     let personal = document(cli(&dir, &["rules", "--json"], 0));
     assert_eq!(personal["profile"], "minimal");
