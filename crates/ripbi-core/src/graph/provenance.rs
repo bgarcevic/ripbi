@@ -190,6 +190,20 @@ impl Provenance {
         matches!(self, Self::Binding(edge) if matches!(edge.kind, BindingSite::Code {possible:true,..}))
     }
 
+    /// Field lineage follows references that can carry a field to a visual.
+    /// Exclude columns kept only because of how the table is defined.
+    pub(super) fn is_lineage_edge(&self) -> bool {
+        self.is_strong_pass_edge()
+            && !matches!(
+                self,
+                Self::Structural {
+                    role: StructuralEdge::ModelKey
+                        | StructuralEdge::DefaultRowLabel
+                        | StructuralEdge::EngineManaged
+                }
+            )
+    }
+
     /// True when the strong reachability pass may traverse this edge — every
     /// edge except relationship endpoints (which keep a key column alive
     /// without keeping its table alive) and inactive-relationship references
