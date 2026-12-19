@@ -25,6 +25,7 @@ use crate::cli::{AuthMode, FetchArgs, ScanArgs};
 use crate::error::ScanError;
 use crate::picker::{confirm, pick};
 use crate::progress::{self, Progress};
+use crate::render::plural;
 use crate::scan::{self, Streams};
 use crate::style::Palette;
 
@@ -328,24 +329,39 @@ pub(crate) fn coverage(
 ) -> std::io::Result<()> {
     writeln!(
         out,
-        "Workspace analysis · {} · {} artifacts",
+        "Workspace analysis · {} · {} {}",
         if analysis.complete {
             "complete"
         } else {
             "incomplete"
         },
-        analysis.artifacts.len()
+        analysis.artifacts.len(),
+        plural(analysis.artifacts.len(), "artifact")
     )?;
     for row in &analysis.artifacts {
         writeln!(
             out,
-            "  {} · {} '{}' · {} · {} field references",
+            "  {} · {} '{}' · {} · {} field {}",
             row.status.label(),
             row.kind,
             row.name.escape_debug(),
             row.discovery,
-            row.fields.len()
+            row.fields.len(),
+            plural(row.fields.len(), "reference")
         )?;
+        for field in &row.fields {
+            let id = field.id();
+            let certainty = if field.possible {
+                "possible"
+            } else {
+                "confirmed"
+            };
+            writeln!(
+                out,
+                "    {certainty} · {} {id}",
+                crate::render::kind_of(&id)
+            )?;
+        }
         if let Some(reason) = &row.reason {
             writeln!(out, "    {}", reason.escape_debug())?;
         }
