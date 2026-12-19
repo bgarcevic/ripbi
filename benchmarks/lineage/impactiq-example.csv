@@ -1,0 +1,7 @@
+case,model,kind,source,target,verdict
+pbir,Books,consumer,Cards.Report,,
+pbir,Books,field,'Sales'[Net],,confirmed
+pbir,Books,field,'Sales'[Gross],,confirmed
+pbir,Books,edge,@Cards,Sales[Net],confirmed
+pbir,Books,edge,Sales[Net],Sales[Gross],confirmed
+dynamic,Books,unsupported,,,
