@@ -75,8 +75,11 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
             };
             if let Some(containers) = section.get("visualContainers").and_then(Value::as_array) {
                 for (visual_index, container) in containers.iter().enumerate() {
-                    page.visuals
-                        .push(visual(container, path, index, visual_index, skips));
+                    let (visual, facts) = visual(container, path, index, visual_index, skips);
+                    page.metadata
+                        .visual_facts
+                        .insert(visual.name.clone(), facts);
+                    page.visuals.push(visual);
                 }
             }
             report.pages.push(page);
@@ -126,7 +129,7 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
                                     .iter()
                                     .enumerate()
                                     .map(|(index, item)| {
-                                        let parsed = visual(item, path, 0, index, skips);
+                                        let (parsed, _) = visual(item, path, 0, index, skips);
                                         BookmarkVisual {
                                             visual: parsed.name,
                                             wells: parsed.wells,
@@ -156,7 +159,7 @@ fn visual(
     page_index: usize,
     index: usize,
     skips: &mut Vec<SkipNotice>,
-) -> Visual {
+) -> (Visual, crate::report::VisualFacts) {
     let location = format!("/sections/{page_index}/visualContainers/{index}");
     let config = blob(
         container.get("config"),
@@ -241,18 +244,22 @@ fn visual(
             ),
         });
     }
-    Visual {
-        name: NameKey::new(&name),
-        visual_type: visual_type.to_string(),
-        calculations,
-        title: super::pbir::visual_title(inner.get("vcObjects")),
-        wells,
-        filters,
-        sorts,
-        conditional_formatting,
-        alt_text: Vec::new(),
-        tooltip_page: None,
-    }
+    let facts = super::aggregations::legacy(inner, &query);
+    (
+        Visual {
+            name: NameKey::new(&name),
+            visual_type: visual_type.to_string(),
+            calculations,
+            title: super::pbir::visual_title(inner.get("vcObjects")),
+            wells,
+            filters,
+            sorts,
+            conditional_formatting,
+            alt_text: Vec::new(),
+            tooltip_page: None,
+        },
+        facts,
+    )
 }
 
 /// Power BI's built-in `visualType` names, as the Layout writes them (the

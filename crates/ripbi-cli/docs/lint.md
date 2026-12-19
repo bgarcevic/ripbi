@@ -39,6 +39,26 @@ selection. Add `--verbose` (or `-v`) for rule IDs and locations such as line
 numbers, archive members and JSON pointers. The summary counts distinct
 rules across all inputs.
 
+## Find implicit aggregations
+
+```sh
+ripbi lint "samples/Store Sales.pbip" --enable-rule RIPBI_IMPLICIT_AGGREGATION --verbose
+```
+
+Enable **Visual aggregates a column directly** in desktop **Rules**, or choose
+the Full profile. Each warning names the page, visual, field well when known,
+aggregation and column. Replace the projection with an explicit DAX measure
+when you want a common definition across reports. To keep an intentional
+aggregation, add the visual ID pair (for example `"p1/v1"`) to
+`ignore` for this rule or suppress just the printed projection owner.
+
+The check reads PBIR field wells and legacy Layout query selections on desktop
+pages. Repeated query encodings and sorts add no warnings. Grouping columns
+and explicit measures do not trigger it. Unsupported aggregation shapes or
+missing query evidence can leave coverage incomplete. JSON and SARIF point
+to the projection or the enclosing legacy JSON string. Scan usage stays the
+same. Custom rules can test `has_implicit_aggregation` once per visual.
+
 ## Browse the rules
 
 `ripbi lint rules` lists the effective catalog in severity order (error, warning, info), then by rule ID within each severity. Pass a project path to use its settings. The desktop **Rules** tab uses the same order and filters.
@@ -57,7 +77,7 @@ Combine `--severity` with `--enabled` or `--disabled` to narrow the list. Severi
 | --- | --- |
 | **Minimal** (3) | Debugging calls in measures, empty calculation groups and visible tooltip or drillthrough pages. |
 | **Essential** (default, 22) | Includes Minimal and adds checks for model definitions, DAX maintenance, relationship and row-security behavior, and unused custom visuals. |
-| **Full** (85) | All 71 Microsoft model BPA rules, the 11 executable rules in Fab Inspector's Power BI base catalog and three ripbi rules for the report page budget, unused DAX variables and model-internal orphans. |
+| **Full** (86) | All 71 Microsoft model BPA rules, the 11 executable rules in Fab Inspector's Power BI base catalog and four ripbi rules for implicit aggregations, the report page budget, unused DAX variables and model-internal orphans. |
 
 ```sh
 ripbi lint "samples/Revenue Opportunities.pbip" --profile minimal
@@ -197,7 +217,7 @@ Each native ripbi `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule 
 | `model.calculation_group` | `name`, `hidden`, `item_count` |
 | `report` | `name`, `desktop_page_count` |
 | `report.page` | `name` (page ID), `display_name`, `hidden`, `role`, `height`, `visible_visual_count`, `top_n_visual_count`, `advanced_filter_visual_count` |
-| `report.visual` | `name`, `visual_type`, `hidden`, `projection_count`, `has_alt_text`, `has_hex_colour`, `show_all_categories` |
+| `report.visual` | `name`, `visual_type`, `hidden`, `projection_count`, `has_alt_text`, `has_hex_colour`, `has_implicit_aggregation`, `show_all_categories` |
 | `report.custom_visual` | `name`, `used` (desktop pages) |
 | `model.dax_object` | `name`, `expression`, and the boolean BPA expression checks enumerated in the rule schema |
 

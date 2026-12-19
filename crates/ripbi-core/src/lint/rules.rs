@@ -371,6 +371,15 @@ pub fn curated_rules() -> Vec<Rule> {
             "ripbi",
         ),
         (
+            "RIPBI_IMPLICIT_AGGREGATION",
+            "Visual aggregates a column directly",
+            Scope::Visual,
+            Severity::Warning,
+            Predicate::boolean(super::Field::HasImplicitAggregation, true),
+            "Create an explicit DAX measure for this aggregation and use it in the visual.",
+            "ripbi",
+        ),
+        (
             "RIPBI_MODEL_INTERNAL_ORPHAN",
             "Hidden object with no references within the semantic model",
             Scope::GraphObject,

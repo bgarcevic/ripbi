@@ -689,7 +689,7 @@ impl LintSession {
 
 fn report_location(path: &Path, report: &ReportModel, owner: &Owner, rule_id: &str) -> Location {
     let page = match owner {
-        Owner::Page(id) | Owner::Visual { page: id, .. } => {
+        Owner::Page(id) | Owner::Visual { page: id, .. } | Owner::Projection { page: id, .. } => {
             report.pages.iter().enumerate().find(|(_, p)| &p.name == id)
         }
         _ => None,
@@ -700,13 +700,19 @@ fn report_location(path: &Path, report: &ReportModel, owner: &Owner, rule_id: &s
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pbix") || ext.eq_ignore_ascii_case("pbit"));
     let (entry, pointer) = if report.kind == ripbi_core::report::ReportKind::Legacy {
         let pointer = page.map(|(i, p)| match owner {
-            Owner::Visual { visual, .. } => p
+            Owner::Visual { visual, .. } | Owner::Projection { visual, .. } => p
                 .visuals
                 .iter()
                 .position(|v| &v.name == visual)
                 .map_or_else(
                     || format!("/sections/{i}"),
-                    |j| format!("/sections/{i}/visualContainers/{j}"),
+                    |j| {
+                        let suffix = match owner {
+                            Owner::Projection { pointer, .. } => pointer.as_str(),
+                            _ => "",
+                        };
+                        format!("/sections/{i}/visualContainers/{j}{suffix}")
+                    },
                 ),
             _ if rule_id == "ENSURE_PAGES_DO_NOT_SCROLL_VERTICALLY" => {
                 format!("/sections/{i}/height")
@@ -737,15 +743,16 @@ fn report_location(path: &Path, report: &ReportModel, owner: &Owner, rule_id: &s
                     format!("/entities/{entity}/measures/{measure}/expression")
                 }),
             ),
-            (Owner::Visual { visual, .. }, Some((_, p))) => (
+            (Owner::Visual { visual, .. } | Owner::Projection { visual, .. }, Some((_, p))) => (
                 format!(
                     "{prefix}pages/{}/visuals/{}/visual.json",
                     p.source_folder(),
                     p.visual_source_folder(visual)
                 ),
                 Some(
-                    match rule_id {
-                        "AVOID_SHOW_ITEMS_WITH_NO_DATA" => {
+                    match (owner, rule_id) {
+                        (Owner::Projection { pointer, .. }, _) => pointer.as_str(),
+                        (_, "AVOID_SHOW_ITEMS_WITH_NO_DATA") => {
                             "/visual/query/queryState/Category/showAll"
                         }
                         _ => "/visual",
@@ -895,7 +902,10 @@ impl LintOutcome {
             let owner = hit.owner.to_string();
             let mut suppressions = hit.suppressions;
             for pattern in ignore_objects {
-                if crate::glob::matches(pattern, &owner) {
+                if crate::glob::matches(pattern, &owner)
+                    || matches!(&hit.owner, Owner::Projection { page, visual, .. }
+                    if crate::glob::matches(pattern, &format!("{}/{}", page.as_str(), visual.as_str())))
+                {
                     suppressions.push(format!("object pattern {pattern}"));
                 }
             }

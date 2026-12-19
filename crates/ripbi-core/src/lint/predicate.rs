@@ -26,6 +26,7 @@ pub(super) enum Field {
     HasAltText,
     ShowAllCategories,
     HasHexColour,
+    HasImplicitAggregation,
     DisplayName,
     Role,
     #[serde(untagged)]
@@ -75,6 +76,7 @@ impl Field {
             | Self::ProjectionCount
             | Self::HasAltText
             | Self::ShowAllCategories
+            | Self::HasImplicitAggregation
             | Self::HasHexColour => scope == Scope::Visual,
             Self::Used => scope == Scope::CustomVisual,
         }
@@ -91,6 +93,7 @@ impl Field {
             | Self::Used
             | Self::HasAltText
             | Self::ShowAllCategories
+            | Self::HasImplicitAggregation
             | Self::HasHexColour => ScalarType::Boolean,
             Self::ItemCount
             | Self::DesktopPageCount
