@@ -178,9 +178,87 @@ pub struct ImplicitAggregation {
     pub pointer: String,
 }
 
+/// Location of a visual relative to its page's canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// All of the visual is on the page.
+    Inside,
+    /// Part of the visual overlaps the page.
+    Clipped,
+    /// No positive-area intersection with the page.
+    Outside,
+}
+
+/// A finite page-relative visual rectangle and its canvas, in authored pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CanvasBounds {
+    rect: [f64; 4],
+    canvas: [f64; 2],
+}
+
+// The only constructor rejects NaN, so equality is reflexive.
+impl Eq for CanvasBounds {}
+
+impl CanvasBounds {
+    /// Build bounds from [x, y, width, height] and [page width, page height].
+    /// Invalid or empty dimensions cannot establish whether a visual is visible.
+    #[must_use]
+    pub fn new(rect: [f64; 4], canvas: [f64; 2]) -> Option<Self> {
+        let [x, y, w, h] = rect;
+        (rect.iter().chain(&canvas).all(|n| n.is_finite())
+            && w > 0.0
+            && h > 0.0
+            && canvas.iter().all(|n| *n > 0.0)
+            && (x + w).is_finite()
+            && (y + h).is_finite())
+        .then_some(Self { rect, canvas })
+    }
+
+    /// Check for overlap without rounding fractional coordinates.
+    #[must_use]
+    pub fn placement(self) -> Placement {
+        let [x, y, w, h] = self.rect;
+        let [width, height] = self.canvas;
+        if x >= width || y >= height || x + w <= 0.0 || y + h <= 0.0 {
+            Placement::Outside
+        } else if x < 0.0 || y < 0.0 || x + w > width || y + h > height {
+            Placement::Clipped
+        } else {
+            Placement::Inside
+        }
+    }
+}
+
+impl fmt::Display for CanvasBounds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [x, y, w, h] = self.rect;
+        let [width, height] = self.canvas;
+        write!(f, "({x}, {y}), {w} × {h} on a {width} × {height} canvas")
+    }
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::{CanvasBounds, Placement};
+
+    #[test]
+    fn fractional_clipping_and_invalid_bounds_remain_distinct() {
+        let on_page = |rect| CanvasBounds::new(rect, [100., 80.]).map(CanvasBounds::placement);
+        assert_eq!(on_page([-0.25, 0., 1., 1.]), Some(Placement::Clipped));
+        assert_eq!(on_page([0., 0., 100., 80.]), Some(Placement::Inside));
+        assert_eq!(on_page([0., -1., 1., 1.]), Some(Placement::Outside));
+        assert_eq!(on_page([0., 0., 0., 1.]), None);
+        assert_eq!(on_page([f64::NAN, 0., 1., 1.]), None);
+    }
+}
+
 /// Facts retained from the authored visual container for canvas rules.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VisualFacts {
+    /// Page-relative position after applying group translations.
+    pub bounds: Option<CanvasBounds>,
+    /// A legacy group container rather than a child visual.
+    pub is_group: bool,
     /// Distinct implicit aggregations in field wells.
     pub aggregations: Vec<ImplicitAggregation>,
     /// Some projection evidence could not be classified.
