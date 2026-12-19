@@ -609,3 +609,51 @@ fn cleanup_filters_and_retains_a_choice_without_editing_the_sample() {
     harness.run_ok();
     harness.get_by_label("0 to remove · 0 to keep");
 }
+
+#[test]
+#[ignore = "uses the installed tomix CLI with batch removal and annotation support"]
+fn cleanup_previews_kept_dependencies_and_discards_the_copy() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+    let table = samples.join("AdventureWorks Sales.SemanticModel/definition/tables/Sales.tmdl");
+    let original = fs::read(&table).unwrap();
+    let mut harness = analyze_model(&samples.join("AdventureWorks Sales.pbip"));
+    harness
+        .get_by_role_and_label(Role::Button, "Cleanup preview")
+        .click();
+    harness.run_ok();
+    for (query, action) in [("Sales MTD", "Remove"), ("Order Quantity]", "Keep")] {
+        let filter = harness.get_by_role_and_label(Role::TextInput, "Filter candidates");
+        filter.focus();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        filter.type_text(query);
+        harness.run_ok();
+        harness.get_by_label(action).click();
+        harness.run_ok();
+    }
+    let reason = harness.get_by_role_and_label(Role::TextInput, "Reason for keeping");
+    reason.focus();
+    reason.type_text("Finance");
+    harness.run_ok();
+    harness.get_by_label("1 to remove · 1 to keep");
+    harness.get_by_label("Preview changes").click();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while harness.query_by_label("Discard preview").is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the tomix preview"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    harness.run_ok();
+    harness.get_by_label("1 report · 1 removal · 0 new broken references · coverage gaps 0 → 0");
+    harness.get_by_label("Keep 'Sales'[Order Quantity] · Finance");
+    harness.get_by_label("Retained · 'Sales'[Order Quantity (base)]");
+    harness.get_by_label("Remove · 'Sales'[Sales MTD]");
+    harness.get_by_label("Export patch…");
+    harness.get_by_label("Export project copy…");
+    harness.get_by_label("Discard preview").click();
+    harness.run_ok();
+    harness.get_by_label("0 to remove · 0 to keep");
+    assert_eq!(fs::read(table).unwrap(), original);
+}
