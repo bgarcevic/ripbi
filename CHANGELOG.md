@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scan --html-file review.html` creates an interactive, offline report with searchable findings, coverage, sizes, comparison status and dependency evidence (#268).
 - `ripbi lint --compare-root` distinguishes new, existing and fixed findings.
   The severity threshold applies to new findings. `--strict` still fails
   when a comparison is incomplete.

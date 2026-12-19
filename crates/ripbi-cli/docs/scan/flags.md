@@ -56,7 +56,7 @@ Choose one of the following formats for stdout.
 | `--emit tx-rm` | A list that [tomix can preview and remove](tx-rm.md). |
 
 To save additional outputs from the same run, add `--sarif-file <PATH>`,
-`--json-file <PATH>`, or `--markdown-file <PATH>`. These also work with
+`--json-file <PATH>`, `--markdown-file <PATH>`, or [**`--html-file <PATH>`**](ci-formats.md#offline-html). These also work with
 `--quiet`. See [Several outputs from one scan](ci-formats.md#several-outputs-from-one-scan).
 
 ## Control the terminal
