@@ -83,7 +83,7 @@ impl Explorer {
             if let Some(id) = &trace.model_column {
                 let routes = paths.entry(id).or_insert_with(|| {
                     self.graph()
-                        .visual_impact(id)
+                        .visual_lineage(id)
                         .into_iter()
                         .filter_map(|(_, edge, ids)| {
                             let name = edge.visual.as_ref()?.as_str();
