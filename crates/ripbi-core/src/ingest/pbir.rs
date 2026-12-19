@@ -389,7 +389,7 @@ fn pages(
             skips,
         };
         let mut page = page(&value, folder_name(&folder), &mut ctx);
-        page.visuals = visuals(&folder, &mut page.metadata, ctx.skips, source)?;
+        page.visuals = visuals(&folder, &value, &mut page.metadata, ctx.skips, source)?;
         out.push(page);
     }
     Ok((out, incomplete))
@@ -649,9 +649,10 @@ fn page_binding(value: &Value, ctx: &mut Ctx, location: &str) -> PageBinding {
 }
 
 /// Parses every visual folder of a page, in folder-name order. Group
-/// containers (`visualGroup`, which carry no query) are skipped.
+/// containers supply offsets but are never binding roots.
 fn visuals(
     folder: &Path,
+    page: &Value,
     metadata: &mut crate::report::PageMetadata,
     skips: &mut Vec<SkipNotice>,
     source: &Source<'_>,
@@ -659,6 +660,7 @@ fn visuals(
     let mut folders = child_folders(&folder.join("visuals"), source)?;
     folders.sort_by_key(|folder| folder.file_name().unwrap_or_default().to_os_string());
 
+    let mut layout = super::canvas::Layout::default();
     let mut out = Vec::new();
     for visual_folder in folders {
         let visual_path = visual_folder.join("visual.json");
@@ -680,7 +682,10 @@ fn visuals(
             skips,
         };
         let folder_name = folder_name(&visual_folder);
+        let parent = value.get("parentGroupName");
+        let position = value.get("position").unwrap_or(&Value::Null);
         if let Some(visual) = visual(&value, folder_name, &mut ctx) {
+            layout.add(&visual.name, position, parent, false);
             let mut facts = lint_facts::visual_facts(&value, &visual, folder_name);
             super::aggregations::pbir(&value, &mut facts);
             if metadata
@@ -691,10 +696,17 @@ fn visuals(
                 metadata.incomplete_visuals = true;
             }
             out.push(visual);
-        } else if value.get("visualGroup").is_none() {
+        } else if value.get("visualGroup").is_some() {
+            let id = value
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(folder_name);
+            layout.add(&NameKey::new(id), position, parent, true);
+        } else {
             metadata.incomplete_visuals = true;
         }
     }
+    layout.apply(page, metadata);
     Ok(out)
 }
 
@@ -2201,20 +2213,24 @@ const PAGE_KEYS: Keys = Keys {
         "type",
         "visibility",
         "objects",
+        "width",
+        "height",
     ],
-    ignored: &["displayOption", "height", "visualInteractions", "width"],
+    ignored: &["displayOption", "visualInteractions"],
 };
 
 /// `visual.json` (the visual container; position and grouping are layout).
 const VISUAL_KEYS: Keys = Keys {
-    known: &["$schema", "name", "visual", "filterConfig"],
-    ignored: &[
-        "howCreated",
-        "isHidden",
+    known: &[
+        "$schema",
+        "name",
+        "visual",
+        "filterConfig",
         "parentGroupName",
         "position",
         "visualGroup",
     ],
+    ignored: &["howCreated", "isHidden"],
 };
 
 /// `visual.json` under `visual` (the visual configuration).

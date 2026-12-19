@@ -371,6 +371,15 @@ pub fn curated_rules() -> Vec<Rule> {
             "ripbi",
         ),
         (
+            "RIPBI_OFF_CANVAS_VISUAL",
+            "Visual lies outside the page canvas",
+            Scope::Visual,
+            Severity::Warning,
+            Predicate::boolean(super::Field::OffCanvas, true),
+            "Move the visual onto the page or review whether it can be removed. Its fields still count as used.",
+            "ripbi",
+        ),
+        (
             "RIPBI_IMPLICIT_AGGREGATION",
             "Visual aggregates a column directly",
             Scope::Visual,
