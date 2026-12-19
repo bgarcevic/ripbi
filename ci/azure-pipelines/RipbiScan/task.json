@@ -1,0 +1,116 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/azure-pipelines-task-lib/master/tasks.schema.json",
+  "id": "9d21b575-f28d-4a87-b30c-7d7e1b3a5b82",
+  "name": "RipbiScan",
+  "friendlyName": "ripbi scan",
+  "description": "Find unused Power BI objects and broken references with a pull request comparison.",
+  "helpMarkDown": "[Inputs and examples](https://github.com/bgarcevic/ripbi/tree/main/ci/azure-pipelines)",
+  "category": "Utility",
+  "author": "Boris Garcevic",
+  "version": {
+    "Major": 1,
+    "Minor": 0,
+    "Patch": 0
+  },
+  "minimumAgentVersion": "4.265.1",
+  "instanceNameFormat": "ripbi scan $(path)",
+  "inputs": [
+    {
+      "name": "path",
+      "type": "string",
+      "label": "Project or model",
+      "defaultValue": "",
+      "required": false,
+      "helpMarkDown": "Use a relative project, model or report path. Leave empty for discovery."
+    },
+    {
+      "name": "compare",
+      "type": "string",
+      "label": "Compare against",
+      "defaultValue": "auto",
+      "required": false,
+      "helpMarkDown": "Use auto for the target branch on pull requests, none to disable comparison, or a Git ref."
+    },
+    {
+      "name": "failOn",
+      "type": "pickList",
+      "label": "Fail on",
+      "defaultValue": "auto",
+      "required": false,
+      "helpMarkDown": "Auto gates new findings on pull requests and every finding without a comparison. Scan errors always fail.",
+      "options": {
+        "auto": "Automatic",
+        "new": "New findings",
+        "any": "Any findings",
+        "never": "Report only"
+      }
+    },
+    {
+      "name": "version",
+      "type": "string",
+      "label": "ripbi release",
+      "defaultValue": "latest",
+      "required": false,
+      "helpMarkDown": "Use latest or a release version such as 0.18.2."
+    },
+    {
+      "name": "logIssues",
+      "type": "boolean",
+      "label": "Log issues",
+      "defaultValue": "true",
+      "required": false,
+      "helpMarkDown": "Report individual findings as Azure Pipelines warnings or errors."
+    },
+    {
+      "name": "publishSarif",
+      "type": "boolean",
+      "label": "Publish SARIF",
+      "defaultValue": "true",
+      "required": false,
+      "helpMarkDown": "Upload the CodeAnalysisLogs build artifact before gating."
+    },
+    {
+      "name": "args",
+      "type": "string",
+      "label": "Additional scan arguments",
+      "defaultValue": "",
+      "required": false,
+      "helpMarkDown": "Separate flags and values with spaces. For example, --type measure --strict."
+    }
+  ],
+  "outputVariables": [
+    {
+      "name": "newFindings",
+      "description": "Number of findings reported by the scan"
+    },
+    {
+      "name": "existingFindings",
+      "description": "Number already present in the compared checkout"
+    },
+    {
+      "name": "fixedFindings",
+      "description": "Number resolved since the comparison"
+    },
+    {
+      "name": "sarifFile",
+      "description": "Local SARIF path"
+    },
+    {
+      "name": "jsonFile",
+      "description": "Local JSON path"
+    },
+    {
+      "name": "markdownFile",
+      "description": "Local summary path"
+    },
+    {
+      "name": "verdict",
+      "description": "pass, fail or error"
+    }
+  ],
+  "execution": {
+    "Node24": {
+      "target": "index.js"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "ripbi-azure-pipelines",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/task.test.js",
+    "test:e2e": "node test/e2e.js",
+    "package": "node package.js"
+  },
+  "dependencies": {
+    "azure-pipelines-task-lib": "5.283.3",
+    "azure-pipelines-tool-lib": "2.284.0"
+  },
+  "devDependencies": {
+    "tfx-cli": "0.24.2"
+  },
+  "overrides": {
+    "tfx-cli": {
+      "glob": "15.0.9"
+    }
+  }
+}
