@@ -163,9 +163,28 @@ pub struct PageMetadata {
     pub(crate) unknown_visibility: bool,
 }
 
+/// One directly projected column aggregation, retained for lint only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImplicitAggregation {
+    /// Aggregation name, decoded from the semantic query function code.
+    pub function: &'static str,
+    /// Resolved source table.
+    pub table: NameKey,
+    /// Source column.
+    pub column: NameKey,
+    /// Authored field well, when available.
+    pub role: Option<String>,
+    /// Pointer relative to the visual container.
+    pub pointer: String,
+}
+
 /// Facts retained from the authored visual container for canvas rules.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VisualFacts {
+    /// Distinct implicit aggregations in field wells.
+    pub aggregations: Vec<ImplicitAggregation>,
+    /// Some projection evidence could not be classified.
+    pub incomplete_aggregations: bool,
     /// Actual folder when it differs from the authored visual ID.
     pub alternate_folder: Option<String>,
     /// Visibility setting on the visual container.

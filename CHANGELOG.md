@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lint can flag implicit column aggregations in PBIR and legacy report visuals.
+  Enable `RIPBI_IMPLICIT_AGGREGATION` or select the Full profile.
 - `ripbi similarity` compares local models by distinct DAX measure formulas.
   See which measures match and how each pair's overlap was calculated.
 - `ripbi scan --compare-root` shows which visuals to test after a measure
