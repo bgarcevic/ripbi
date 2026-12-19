@@ -79,6 +79,24 @@ impl Item {
             || self.row.visuals.iter().any(|v| v.path.contains(&name))
     }
 
+    fn show(&self, ui: &mut egui::Ui, index: usize, selected: &mut Option<String>) {
+        // CollapsingHeader extends past the viewport for long source names.
+        // Keep the entire route clickable, even beside the object browser.
+        let id = ui.make_persistent_id(("column", index));
+        let mut clicked = false;
+        let mut header =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                .show_header(ui, |ui| {
+                    clicked = ui
+                        .add(egui::Button::new(&self.heading).frame(false).wrap())
+                        .clicked();
+                });
+        if clicked {
+            header.toggle();
+        }
+        header.body(|ui| self.ui(ui, selected));
+    }
+
     fn ui(&self, ui: &mut egui::Ui, selected: &mut Option<String>) {
         let trace = &self.row.trace;
         if let Some(reason) = &trace.stopped {
@@ -111,8 +129,8 @@ impl Item {
                     ui.weak("→");
                 }
                 ui.label(visual.title.as_deref().unwrap_or(&visual.visual));
-                ui.weak(&visual.site);
             });
+            ui.add(egui::Label::new(egui::RichText::new(&visual.site).small().weak()).wrap());
         }
     }
 }
@@ -197,8 +215,8 @@ impl Columns {
                 })
                 .collect();
             ui.weak(format!(
-                "{} paths · Preparation steps alone do not count as report usage.",
-                matches.len()
+                "{} · Preparation steps alone do not count as report usage.",
+                crate::count_label(matches.len(), "path")
             ));
             let pages = matches.len().div_ceil(50);
             self.page = self.page.min(pages.saturating_sub(1));
@@ -219,14 +237,15 @@ impl Columns {
                     }
                 });
             }
+            // Leave room for the graph when the reviewer follows a link.
+            let fraction = if focus.is_some() { 0.4 } else { 0.85 };
             egui::ScrollArea::vertical()
                 .id_salt(("m-column-paths", self.page))
-                .max_height(240.0)
+                .auto_shrink([false, true])
+                .max_height((ui.available_height() * fraction).clamp(84.0, 320.0))
                 .show(ui, |ui| {
                     for (i, item) in matches.iter().skip(self.page * 50).take(50) {
-                        egui::CollapsingHeader::new(&item.heading)
-                            .id_salt(("column", i))
-                            .show(ui, |ui| item.ui(ui, &mut selected));
+                        item.show(ui, *i, &mut selected);
                     }
                 });
         });
@@ -246,18 +265,22 @@ mod tests {
         let request =
             crate::analysis::deps_request(&root.join("Mini.SemanticModel"), &[root]).unwrap();
         let explorer = super::super::load(&request).unwrap();
-        let rows: Vec<_> = explorer
+        let mut rows: Vec<_> = explorer
             .column_lineage(None, None, None)
             .into_iter()
             .map(Item::new)
             .collect();
         let item = rows
-            .iter()
+            .iter_mut()
             .find(|row| row.keywords.contains("amount") && row.keywords.contains("v1"))
             .expect("visual path");
         assert!(item.keywords.contains("total"));
         assert!(item.includes(item.row.trace.model_column.as_ref().expect("target")));
+        // A qualified physical source can exceed the remaining width when
+        // the inventory is open. The heading and binding still need to fit.
+        item.heading = format!("{} · {}", "Warehouse.".repeat(7), item.heading);
         let heading = item.heading.clone();
+        let site = item.row.visuals[0].site.clone();
 
         use egui_kittest::{Harness, kittest::Queryable};
         let mut lineage = super::super::Lineage::new(Default::default());
@@ -267,8 +290,9 @@ mod tests {
             .collect();
         lineage.explorer = Some(Arc::new(explorer));
         lineage.columns.rows = Some(rows);
+        lineage.columns.search = "V1".into();
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(1100.0, 720.0))
+            .with_size(egui::vec2(460.0, 900.0))
             .with_context_setup(|ctx| {
                 ctx.add_font_provider(Arc::new(
                     egui_system_font_provider::SystemFontProvider::new(),
@@ -280,8 +304,15 @@ mod tests {
             );
         harness.get_by_label("Power Query column lineage").click();
         harness.run_ok();
-        harness.get_by_label(&heading).click();
+        let header = harness.get_by_label(&heading);
+        assert!(header.rect().right() <= 460.0, "source heading is clipped");
+        header.click();
         harness.run_ok();
+        assert!(
+            harness.get_by_label(&site).rect().right() <= 460.0,
+            "report location is clipped"
+        );
+        harness.get_by_label_contains("1 path ·");
         harness
             .get_by_label("Show lineage for 'Sales'[Amount]")
             .click();
