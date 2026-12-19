@@ -20,6 +20,7 @@ pub mod render;
 pub mod report;
 pub mod scan;
 pub mod search;
+pub mod similarity;
 pub mod stub;
 pub mod style;
 pub mod update;
