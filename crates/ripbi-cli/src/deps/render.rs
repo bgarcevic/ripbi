@@ -13,7 +13,6 @@ use super::tree::{Node, Orientation, TreeBuilder};
 
 use crate::render::kind_of;
 use crate::style::Palette;
-pub(crate) use ripbi_app::deps::json::write as json;
 pub(crate) use ripbi_app::deps::{DepsOutput, FocusedOut, OverviewOut};
 
 /// The closing line of the human and `--graph` views, last because a

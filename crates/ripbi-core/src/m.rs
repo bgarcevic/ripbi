@@ -49,6 +49,9 @@
 
 pub mod lexer;
 pub mod refs;
+pub mod sources;
+mod sql;
+mod syntax;
 
 pub use lexer::{Token, TokenKind, tokenize};
 pub use refs::{RawRef, references, unescape_name};

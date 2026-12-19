@@ -1,0 +1,11 @@
+table Native
+	column Amount
+		dataType: double
+		sourceColumn: Amount
+
+	partition Native = m
+		mode: import
+		source =
+				Value.NativeQuery(
+				    Sql.Database(ServerName, "Warehouse"),
+				    "SELECT s.Amount FROM dbo.FactSales s JOIN dbo.DimProduct p ON s.ProductId = p.Id")

@@ -226,6 +226,10 @@ pub struct DepsArgs {
     #[arg(long, value_name = "NAME")]
     pub on_page: Option<String>,
 
+    /// Include observed physical sources of the selected model tables.
+    #[arg(long, conflicts_with_all = ["plain", "graph"])]
+    pub sources: bool,
+
     /// Draw the slice as a topology diagram instead of a tree.
     #[arg(long, conflicts_with_all = ["plain", "json"])]
     pub graph: bool,
@@ -742,6 +746,10 @@ pub struct ScanArgs {
     /// Only broken artifacts and visual bindings; the only mode where they gate.
     #[arg(long)]
     pub broken: bool,
+
+    /// Include physical source paths and model-scoped usage (informational).
+    #[arg(long, conflicts_with_all = ["plain", "summary", "sarif", "azure_devops", "emit"])]
+    pub sources: bool,
 
     /// Also print the "Power Query also names it" annotations.
     #[arg(long)]

@@ -15,7 +15,20 @@ use crate::output::{AutoDateTimeRow, Finding, ScanOutput};
 /// # Errors
 /// Propagates stream write failures.
 pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
+    write_with_sources(out, report, None)
+}
+
+/// Write the v1 contract with an optional, model-scoped physical source index.
+///
+/// # Errors
+/// Propagates serialization and stream write failures.
+pub fn write_with_sources(
+    out: &mut dyn io::Write,
+    report: &ScanOutput,
+    sources: Option<&[ripbi_core::m::sources::Usage]>,
+) -> io::Result<()> {
     let payload = JsonReport {
+        sources,
         schema_version: 1,
         target: report.target.clone(),
         reports: report.reports.clone(),
@@ -139,6 +152,8 @@ pub fn write(out: &mut dyn io::Write, report: &ScanOutput) -> io::Result<()> {
 #[derive(Serialize)]
 struct JsonReport<'a> {
     schema_version: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sources: Option<&'a [ripbi_core::m::sources::Usage]>,
     target: String,
     reports: Vec<String>,
     summary: JsonSummary,

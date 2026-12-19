@@ -142,3 +142,22 @@ candidates so that a scan can avoid flagging a live dependency.
   are split to recover query expressions, but their bodies still use this lexer.
   The `RawRef` surface is the seam a fuller parser could replace without
   touching the graph.
+
+## Physical paths
+
+`Partition::physical_sources()` derives connector evidence on demand from
+the normalized partition. `m::sources::index` joins these rows to the
+graph's raw unreachable table set. The graph never reads this index.
+
+- `Sql.Database` accepts literal server and database names. Direct
+  `{[Schema="dbo", Item="Sales"]}[Data]` navigation supplies the relation.
+  A variable or expression leaves its component unresolved.
+- `Value.NativeQuery`, `Odbc.Query`, the `Query` option of `Sql.Database`
+  and legacy native partitions expose best-effort SQL identifiers.
+  The scanner skips comments and string values, preserves quoted names
+  and recognizes one to three parts after `FROM` and `JOIN`. It avoids
+  CTEs, table functions and dynamic names. It cannot establish complete
+  dependencies for a dialect, view or subquery.
+- A parameter, opaque query or incomplete scan blocks negative usage claims.
+  The CLI's [physical source index](https://bgarcevic.github.io/ripbi/scan/json.html#physical-sources)
+  describes the model-scoped status and its limits.
