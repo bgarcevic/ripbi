@@ -54,6 +54,7 @@ for f in \
   crates/ripbi-cli/docs/scan/tx-rm.md \
   crates/ripbi-cli/docs/deps.md \
   crates/ripbi-cli/docs/inventory.md \
+  crates/ripbi-cli/docs/similarity.md \
   crates/ripbi-cli/docs/filter-paths.md \
   crates/ripbi-cli/docs/lint.md \
   crates/ripbi-cli/docs/output.md \
