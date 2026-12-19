@@ -12,6 +12,7 @@
 
 mod consumers;
 pub mod layout;
+pub mod workspace;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -217,6 +218,16 @@ pub fn run(
     observer.signed_in(&service.auth_description(), tenant.as_deref())?;
 
     let model = resolve_model(request, service, observer)?;
+    run_selected(request, service, observer, tenant, model)
+}
+
+fn run_selected(
+    request: &FetchRequest,
+    service: &Service,
+    observer: &mut dyn Observer,
+    tenant: Option<String>,
+    model: ModelRef,
+) -> Result<FetchOutcome, ScanError> {
     let mut found = downstream::discover(service, &model).map_err(service_error)?;
     let expanded = consumers::Plan::discover(request, service, &mut found);
     service.check_cancelled().map_err(service_error)?;
