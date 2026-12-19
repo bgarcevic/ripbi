@@ -19,6 +19,22 @@
     "profile"
   ],
   "properties": {
+    "compare": {
+      "type": "object",
+      "required": ["root", "label", "new", "existing", "unverified", "fixed", "unverified_before", "gaps", "disabled_rules"],
+      "additionalProperties": false,
+      "properties": {
+        "root": {"type": "string"},
+        "label": {"type": ["string", "null"]},
+        "new": {"type": "integer", "minimum": 0},
+        "existing": {"type": "integer", "minimum": 0},
+        "unverified": {"type": "integer", "minimum": 0},
+        "fixed": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "unverified_before": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "gaps": {"type": "array", "items": {"type": "string"}},
+        "disabled_rules": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "schema_version": {
       "const": 1
     },
@@ -332,6 +348,7 @@
             "basis": {"enum": ["files", "lower_bound", "engine"]}
           }
         },
+        "baseline_state": {"enum": ["new", "existing", "fixed", "unverified"]},
         "duplicate_group": {
           "description": "Zero-based index into duplicate_groups for a measure sharing a DAX expression.",
           "type": "integer",

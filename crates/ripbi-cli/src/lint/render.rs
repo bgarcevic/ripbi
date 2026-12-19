@@ -7,7 +7,11 @@ use ripbi_app::lint::{CoverageStatus, DuplicateGroup, Finding, LintOutcome, Loca
 use crate::{render::plural, style::Palette};
 
 pub(super) fn plain(out: &mut dyn Write, result: &LintOutcome) -> io::Result<()> {
-    for f in &result.findings {
+    let before = result
+        .compare
+        .iter()
+        .flat_map(|c| c.fixed.iter().chain(&c.unverified_before));
+    for f in result.findings.iter().chain(before) {
         let mut location = f.location.path.display().to_string();
         if let Some(member) = &f.location.member {
             location.push('!');
@@ -32,7 +36,11 @@ pub(super) fn plain(out: &mut dyn Write, result: &LintOutcome) -> io::Result<()>
             &suppressed,
         ];
         let row = cells.map(|s| s.replace(['\n', '\r', '\t'], " ")).join("\t");
-        writeln!(out, "{row}")?;
+        if let Some(state) = f.baseline_state {
+            writeln!(out, "{row}\t{}", state.as_str())?;
+        } else {
+            writeln!(out, "{row}")?;
+        }
     }
     Ok(())
 }
@@ -59,6 +67,9 @@ pub(super) fn human(
             Severity::Warning => palette.warn("Warning"),
             Severity::Error => palette.alert("Error"),
         };
+        if let Some(state) = f.baseline_state {
+            write!(out, "[{}] ", state.as_str())?;
+        }
         writeln!(out, "{severity}  {}", palette.bold(title))?;
         let group = f
             .duplicate_group
@@ -112,6 +123,9 @@ fn write_duplicate_group(
             writeln!(out, " (suppressed)")?;
             continue;
         };
+        if let Some(state) = row.baseline_state {
+            write!(out, " [{}]", state.as_str())?;
+        }
         writeln!(out)?;
         if verbose {
             write_source(out, &row.location, cwd)?;
@@ -169,6 +183,39 @@ fn write_source(out: &mut dyn Write, location: &Location, cwd: &Path) -> io::Res
 }
 
 fn write_summary(out: &mut dyn Write, result: &LintOutcome, palette: &Palette) -> io::Result<()> {
+    if let Some(compare) = &result.compare {
+        let baseline = compare
+            .label
+            .clone()
+            .unwrap_or_else(|| compare.root.display().to_string());
+        for row in compare.fixed.iter().chain(&compare.unverified_before) {
+            if let Some(state) = row.baseline_state {
+                writeln!(
+                    out,
+                    "[{} in {baseline}] {}  {}  {}",
+                    state.as_str(),
+                    row.rule_id,
+                    row.owner,
+                    row.artifact.display()
+                )?;
+            }
+        }
+        writeln!(
+            out,
+            "Compared with {baseline} · {} new · {} existing · {} fixed · {} unverified",
+            compare.new,
+            compare.existing,
+            compare.fixed.len(),
+            compare.unverified + compare.unverified_before.len()
+        )?;
+        writeln!(
+            out,
+            "Only new findings at or above {} gate lint. {} disabled rules excluded from both checks.",
+            result.fail_on,
+            compare.disabled_rules.len()
+        )?;
+        return Ok(());
+    }
     let active = result
         .findings
         .iter()

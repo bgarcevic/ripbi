@@ -5,7 +5,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Finding, LintOutcome, Severity};
+use super::{BaselineState, Finding, LintOutcome, Severity};
 use crate::sarif;
 
 fn level(severity: Severity) -> &'static str {
@@ -41,12 +41,12 @@ impl LintOutcome {
                 })
             })
             .collect();
-        let results: Vec<_> = self
+        let mut results: Vec<_> = self
             .findings
             .iter()
             .map(|f| sarif_result(f, &self.root))
             .collect();
-        let notifications: Vec<_> = self
+        let mut notifications: Vec<_> = self
             .coverage
             .iter()
             .filter(|item| item.status == super::CoverageStatus::Incomplete)
@@ -60,11 +60,19 @@ impl LintOutcome {
                 json!({"level": "warning", "message": {"text": message}})
             })
             .collect();
+        if let Some(compare) = &self.compare {
+            results.extend(compare.fixed.iter().map(|f| sarif_result(f, &self.root)));
+            notifications = compare
+                .gaps
+                .iter()
+                .map(|gap| json!({"level":"warning","message":{"text":gap}}))
+                .collect();
+        }
         let base = format!(
             "{}/",
             sarif::absolute_uri(&self.root, &self.root).trim_end_matches('/')
         );
-        let log = json!({
+        let mut log = json!({
             "version": "2.1.0",
             "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
             "runs": [{
@@ -84,6 +92,9 @@ impl LintOutcome {
                 "results": results
             }]
         });
+        if let Some(compare) = &self.compare {
+            log["runs"][0]["properties"]["compare"] = json!(compare);
+        }
         serde_json::to_writer_pretty(&mut writer, &log)?;
         writeln!(writer)
     }
@@ -109,6 +120,18 @@ fn sarif_result(f: &Finding, root: &Path) -> Value {
         }],
         "properties": {"member": f.location.member, "jsonPointer": f.location.pointer}
     });
+    if let Some(state) = f.baseline_state {
+        row["properties"]["comparison"] = json!(state);
+        match state {
+            BaselineState::New => row["baselineState"] = json!("new"),
+            BaselineState::Existing => row["baselineState"] = json!("unchanged"),
+            BaselineState::Fixed => {
+                row["baselineState"] = json!("absent");
+                row["level"] = json!("none");
+            }
+            BaselineState::Unverified => {}
+        }
+    }
     if let Some(size) = f.reclaimable {
         row["properties"]["reclaimable"] = json!(size);
     }

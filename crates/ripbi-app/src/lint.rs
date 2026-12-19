@@ -1,4 +1,6 @@
 //! Offline best-practice analysis shared by the CLI and desktop.
+mod compare;
+pub use compare::{BaselineState, Comparison, compare};
 mod duplicates;
 mod export;
 mod policy;
@@ -174,6 +176,9 @@ pub struct Location {
 /// A rule violation on one object.
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
+    /// Comparison status, present only for a baseline run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_state: Option<BaselineState>,
     /// Rule ID.
     pub rule_id: String,
     /// Effective severity.
@@ -259,6 +264,12 @@ pub struct Coverage {
 /// Versioned lint result for rendering and CI.
 #[derive(Debug, Clone, Serialize)]
 pub struct LintOutcome {
+    /// Baseline evidence, when requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compare: Option<Comparison>,
+    // Hidden suppressions still count as detections when comparing checkouts.
+    #[serde(skip)]
+    hidden: Vec<(PathBuf, String, String)>,
     #[serde(skip)]
     root: PathBuf,
     /// JSON result contract version.
@@ -537,7 +548,7 @@ pub fn run(request: &LintRequest, observer: &mut dyn Observer) -> Result<LintOut
     let policy = policy::Policy::read(request)?;
     let session = load_inputs(request, observer)?;
     observer.stage(Stage::Findings);
-    session.with_policy(request, policy)
+    session.with_policy(request, &policy, None)
 }
 
 impl LintSession {
@@ -545,17 +556,20 @@ impl LintSession {
     /// # Errors
     /// Returns configuration and rule validation errors.
     pub fn evaluate(&self, request: &LintRequest) -> Result<LintOutcome, ScanError> {
-        self.with_policy(request, policy::Policy::read(request)?)
+        self.with_policy(request, &policy::Policy::read(request)?, None)
     }
 
     fn with_policy(
         &self,
         request: &LintRequest,
-        policy: policy::Policy,
+        policy: &policy::Policy,
+        ignore_model: Option<&Path>,
     ) -> Result<LintOutcome, ScanError> {
         let model = self.model.as_ref().map(|(p, _)| p.clone());
-        let ignores = policy.ignores_for(model.as_deref());
+        let ignores = policy.ignores_for(ignore_model.or(model.as_deref()));
         let mut out = LintOutcome {
+            compare: None,
+            hidden: Vec::new(),
             root: settings::config_path(request, &IgnoreScope::Project)?
                 .parent()
                 .unwrap_or(&request.cwd)
@@ -927,10 +941,12 @@ impl LintOutcome {
             if !suppressions.is_empty() {
                 self.suppressed += 1;
                 if !req.show_suppressed {
+                    self.hidden.push((artifact.into(), rule.id.clone(), owner));
                     continue;
                 }
             }
             self.findings.push(Finding {
+                baseline_state: None,
                 rule_id: rule.id.clone(),
                 severity: rule.severity,
                 artifact: artifact.into(),
