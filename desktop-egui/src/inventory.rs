@@ -340,8 +340,8 @@ impl Inventory {
             ui.selectable_value(&mut self.mode, Mode::Reports, "Report fields");
             if let Some(mode) = &self.default_mode {
                 ui.small(format!(
-                    "{} tables · Default mode {mode}",
-                    self.tables.len()
+                    "{} · Default mode {mode}",
+                    crate::count_label(self.tables.len(), "table")
                 ));
             }
         });

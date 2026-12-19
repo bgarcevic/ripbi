@@ -21,10 +21,11 @@ pub(super) fn render(out: &mut dyn Write, summary: &Summary) -> io::Result<()> {
     };
     writeln!(
         out,
-        "{mode} · {} ({}) · {} models",
+        "{mode} · {} ({}) · {} {}",
         summary.workspace.escape_debug(),
         summary.workspace_id,
-        totals.selected
+        totals.selected,
+        crate::render::plural(totals.selected, "model")
     )?;
     if summary.include_downstream {
         writeln!(out, "  Includes downstream models and code")?;
@@ -69,8 +70,13 @@ pub(super) fn render(out: &mut dyn Write, summary: &Summary) -> io::Result<()> {
     } else {
         writeln!(
             out,
-            "{} scanned · {} unused · {} broken · {} with gaps · {} failed",
-            totals.scanned, totals.unused, totals.broken, totals.with_gaps, totals.failed
+            "{} scanned · {} unused · {} broken · {} without reports · {} with gaps · {} failed",
+            totals.scanned,
+            totals.unused,
+            totals.broken,
+            totals.no_reports,
+            totals.with_gaps,
+            totals.failed
         )?;
         writeln!(out, "{}", summary.index.display())
     }
