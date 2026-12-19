@@ -192,7 +192,13 @@ pub fn discover(service: &Service, model: &ModelRef) -> Result<Downstream> {
     let mut other_items = Vec::new();
     let mut reports = Vec::new();
     for item in &relations.items {
-        if item.id.eq_ignore_ascii_case(&model.id) || !seen.insert(item.id.to_ascii_lowercase()) {
+        if (item.id.eq_ignore_ascii_case(&model.id)
+            && item.workspace_id.eq_ignore_ascii_case(&model.workspace_id))
+            || !seen.insert((
+                item.workspace_id.to_ascii_lowercase(),
+                item.id.to_ascii_lowercase(),
+            ))
+        {
             continue;
         }
         let bound = direct

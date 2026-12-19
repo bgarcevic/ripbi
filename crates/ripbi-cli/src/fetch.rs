@@ -24,6 +24,7 @@ use crate::cli::{AuthMode, FetchArgs, ScanArgs};
 use crate::error::ScanError;
 use crate::picker::{confirm, pick};
 use crate::progress::{self, Progress};
+use crate::render::plural;
 use crate::scan::{self, Streams};
 use crate::style::Palette;
 
@@ -121,6 +122,9 @@ fn fetch(
         model_name: args.model_name.clone(),
         out: args.out.clone(),
         verify: args.verify,
+        include_downstream: args.include_downstream,
+        inventory: args.inventory,
+        inventory_workspaces: args.inventory_workspaces.clone(),
         dry_run: args.dry_run,
         allow_incomplete: args.allow_incomplete,
         force: args.force,
@@ -130,6 +134,9 @@ fn fetch(
         streams: &mut *streams,
         palette,
         quiet: args.quiet,
+        expanded: args.include_downstream
+            || args.inventory
+            || !args.inventory_workspaces.is_empty(),
         progress: None,
     };
     let outcome = ripbi_app::fetch::run(&request, service, &mut observer)?;
@@ -166,7 +173,14 @@ fn fetch(
                 )
             )?;
         }
-        writeln!(streams.out, "{}", display_path(cwd, &root))?;
+        if !args.scan
+            && let Some(analysis) = &written.manifest.analysis
+        {
+            coverage(streams.err, analysis)?;
+        }
+        if !args.json {
+            writeln!(streams.out, "{}", display_path(cwd, &root))?;
+        }
     }
     Ok(Fetched::Written { root, exit })
 }
@@ -177,6 +191,7 @@ struct CliObserver<'s, 'a> {
     streams: &'s mut Streams<'a>,
     palette: &'s Palette,
     quiet: bool,
+    expanded: bool,
     /// Started at the first export: most of the wall time is the service
     /// preparing the exports, so the ticker keeps the wait visible.
     progress: Option<Progress>,
@@ -208,7 +223,13 @@ impl Observer for CliObserver<'_, '_> {
         verification: Option<&Verification>,
     ) -> Result<(), ScanError> {
         if !self.quiet {
-            render::forecast(self.streams.err, self.palette, found, verification)?;
+            render::forecast(
+                self.streams.err,
+                self.palette,
+                found,
+                verification,
+                self.expanded,
+            )?;
         }
         Ok(())
     }
@@ -239,6 +260,8 @@ impl Observer for CliObserver<'_, '_> {
 /// the fetched folder so its `ripbi.toml` supplies the model and reports.
 fn scan_fetched(args: &FetchArgs, root: &Path, streams: &mut Streams<'_>) -> i32 {
     let scan_args = ScanArgs {
+        strict: args.strict,
+        json: args.json,
         quiet: args.quiet,
         no_color: args.no_color,
         no_input: true,
@@ -272,4 +295,53 @@ fn report_error(
         }
     }
     EXIT_ERROR
+}
+
+pub(crate) fn coverage(
+    out: &mut dyn std::io::Write,
+    analysis: &ripbi_app::manifest::Analysis,
+) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "Workspace analysis · {} · {} {}",
+        if analysis.complete {
+            "complete"
+        } else {
+            "incomplete"
+        },
+        analysis.artifacts.len(),
+        plural(analysis.artifacts.len(), "artifact")
+    )?;
+    for row in &analysis.artifacts {
+        writeln!(
+            out,
+            "  {} · {} '{}' · {} · {} field {}",
+            row.status.label(),
+            row.kind,
+            row.name.escape_debug(),
+            row.discovery,
+            row.fields.len(),
+            plural(row.fields.len(), "reference")
+        )?;
+        for field in &row.fields {
+            let id = field.id();
+            let certainty = if field.possible {
+                "possible"
+            } else {
+                "confirmed"
+            };
+            writeln!(
+                out,
+                "    {certainty} · {} {id}",
+                crate::render::kind_of(&id)
+            )?;
+        }
+        if let Some(reason) = &row.reason {
+            writeln!(out, "    {}", reason.escape_debug())?;
+        }
+        for path in &row.paths {
+            writeln!(out, "    {}", path.join(" → "))?;
+        }
+    }
+    Ok(())
 }

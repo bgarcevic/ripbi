@@ -68,6 +68,13 @@ finishes. Choose **Lint** to return to your lint findings.
 A standalone model or thin report can run checks for its own metadata.
 **Coverage** shows which rules could be checked for each input.
 
+In the tenant form, **Advanced settings** lets you inspect downstream models,
+dashboards and code. Inventory adds an independent listing of the model
+workspace and each additional workspace you enter, one per line. Review
+the preview again after changing scope. Open **Coverage** to inspect how
+each artifact was discovered, its evidence path and any gaps. These rows
+also appear when reopening an expanded CLI download offline.
+
 For a project saved by `ripbi fetch`, open the downloaded folder. **Lint
 project** and **Analyze model** both use the model and reports listed in
 `ripbi.toml`. You can start **Analyze model** directly from the Lint sidebar.

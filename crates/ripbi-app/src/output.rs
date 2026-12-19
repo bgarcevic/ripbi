@@ -13,6 +13,8 @@ use crate::compare::{Coverage, Entry};
 /// Everything a scan wants to say on stdout, as presentation-ready data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanOutput {
+    /// Expanded workspace discovery evidence from the matching fetched model.
+    pub consumer_coverage: Option<crate::manifest::Analysis>,
     /// The scanned model, as given.
     pub target: String,
     /// The reports scanned against, as given.

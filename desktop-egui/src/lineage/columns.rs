@@ -79,24 +79,6 @@ impl Item {
             || self.row.visuals.iter().any(|v| v.path.contains(&name))
     }
 
-    fn show(&self, ui: &mut egui::Ui, index: usize, selected: &mut Option<String>) {
-        // CollapsingHeader extends past the viewport for long source names.
-        // Keep the entire route clickable, even beside the object browser.
-        let id = ui.make_persistent_id(("column", index));
-        let mut clicked = false;
-        let mut header =
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
-                .show_header(ui, |ui| {
-                    clicked = ui
-                        .add(egui::Button::new(&self.heading).frame(false).wrap())
-                        .clicked();
-                });
-        if clicked {
-            header.toggle();
-        }
-        header.body(|ui| self.ui(ui, selected));
-    }
-
     fn ui(&self, ui: &mut egui::Ui, selected: &mut Option<String>) {
         let trace = &self.row.trace;
         if let Some(reason) = &trace.stopped {
@@ -245,7 +227,10 @@ impl Columns {
                 .max_height((ui.available_height() * fraction).clamp(84.0, 320.0))
                 .show(ui, |ui| {
                     for (i, item) in matches.iter().skip(self.page * 50).take(50) {
-                        item.show(ui, *i, &mut selected);
+                        let id = ui.make_persistent_id(("column", i));
+                        crate::wrapping_section(ui, id, &item.heading, |ui| {
+                            item.ui(ui, &mut selected);
+                        });
                     }
                 });
         });
