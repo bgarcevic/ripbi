@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without `ripbi_keep` annotations. In desktop, select **Ignore ripbi_keep
   annotations** under **Comparison and evidence**. The model stays unchanged.
 
+### Fixed
+
+- A DAX query's `DEFINE MEASURE` names stay local to that query. App scans
+  no longer flag these names as missing or count a shadowed model measure
+  as used. The definition's own dependencies are still traced.
+
 ## [0.18.2] - 2026-12-14
 
 ### Fixed

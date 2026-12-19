@@ -969,6 +969,26 @@ mod tests {
     }
 
     #[test]
+    fn local_measures_shadow_only_the_query_and_keep_their_dependencies() {
+        let found = ids(
+            "DEFINE MEASURE 'Sales'[Total] = SUM('Date'[Day]) \
+             MEASURE Sales[Local] = [Total] + 1 \
+             EVALUATE ROW(\"x\", [Local], \"y\", Sales[TOTAL])",
+            QueryLanguage::Dax,
+        );
+        assert_eq!(found, ["'Date'[Day]"]);
+        assert_eq!(
+            ids("EVALUATE ROW(\"x\", [Total])", QueryLanguage::Dax),
+            ["'Sales'[Total]"]
+        );
+        let other_table = ids(
+            "DEFINE MEASURE Sales[Day] = 1 EVALUATE VALUES('Date'[Day])",
+            QueryLanguage::Dax,
+        );
+        assert_eq!(other_table, ["'Date'[Day]"]);
+    }
+
+    #[test]
     fn dax_hierarchy_reference_is_found() {
         let found = ids(
             "EVALUATE ROW(\"x\", ISINSCOPE('Date'[Calendar]))",
