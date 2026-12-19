@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ripbi lint --compare-root` distinguishes new, existing and fixed findings.
+  The severity threshold applies to new findings. `--strict` still fails
+  when a comparison is incomplete.
 - Lint can locate visuals entirely outside a report's desktop canvas,
   including visuals inside translated groups. Enable `RIPBI_OFF_CANVAS_VISUAL`
   or select the Full profile.
