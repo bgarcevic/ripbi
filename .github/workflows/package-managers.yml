@@ -88,7 +88,9 @@ jobs:
         run: |
           $env:SCOOP = "$pwd\scoop"
           $scoop = "$env:SCOOP\apps\scoop\current\bin\scoop.ps1"
-          & $scoop install "$pwd\packages\bucket\ripbi.json"
+          New-Item -ItemType Directory -Path "$env:SCOOP\shims","$env:SCOOP\buckets","$env:SCOOP\cache" | Out-Null
+          & $scoop install --no-update-scoop "$pwd\packages\bucket\ripbi.json"
+          if ($LASTEXITCODE) { throw 'Scoop install failed' }
           foreach ($name in 'ripbi','rib') {
             $version = & "$env:SCOOP\shims\$name.exe" --version
             if ($version -ne "ripbi $($env:TEST_TAG.Substring(1))") { throw "Unexpected $name version $version" }
@@ -106,10 +108,13 @@ jobs:
       - name: Validate and install from the local three-file manifest
         shell: pwsh
         run: |
-          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+          # The Server 2025 inbox client can predate our 1.12 schema.
+          if (!(Get-Command winget -ErrorAction SilentlyContinue) -or
+              [version]((winget --version).TrimStart('v')) -lt [version]'1.12.0') {
             Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
-            Repair-WinGetPackageManager -AllUsers
+            Repair-WinGetPackageManager -AllUsers -Latest
           }
+          winget --version
           $version = $env:TEST_TAG.Substring(1)
           $source = Resolve-Path "packages/manifests/b/bgarcevic/ripbi/$version"
           winget validate $source
