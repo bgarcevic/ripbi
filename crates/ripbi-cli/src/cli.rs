@@ -40,6 +40,10 @@ pub enum Command {
     )]
     Inventory(InventoryArgs),
 
+    /// Compare distinct DAX measure expressions across two or more local models.
+    #[command(after_help = "Example: ripbi similarity Sales.pbip Archive.SemanticModel --json")]
+    Similarity(SimilarityArgs),
+
     /// Print what ripbi sees in a report: pages → visuals → fields.
     #[command(after_help = REPORT_EXAMPLES)]
     Report(ReportArgs),
@@ -74,6 +78,23 @@ pub enum Command {
     /// Internal: refresh the cached update state. Not for direct use.
     #[command(name = "__update-check", hide = true)]
     __UpdateCheck(UpdateCheckArgs),
+}
+
+/// Local inputs for pairwise DAX comparison.
+#[derive(Args)]
+pub struct SimilarityArgs {
+    /// Local semantic models or PBIP projects.
+    #[arg(value_name = "PATH", num_args = 2.., required = true)]
+    pub paths: Vec<PathBuf>,
+    /// Write versioned JSON with the expression evidence.
+    #[arg(long, conflicts_with = "plain")]
+    pub json: bool,
+    /// Write tab-separated model, measure and pair records.
+    #[arg(long)]
+    pub plain: bool,
+    /// Suppress all output.
+    #[arg(short, long)]
+    pub quiet: bool,
 }
 
 /// Trailing examples for both `-h` and `--help` (clap falls back).
