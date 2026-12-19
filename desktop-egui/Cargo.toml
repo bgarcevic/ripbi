@@ -14,6 +14,7 @@ path = "src/main.rs"
 eframe = { version = "0.37", features = ["persistence"] }
 egui_extras = "0.37"
 rfd = "0.17"
+tempfile = "3"
 ripbi-app = { path = "../crates/ripbi-app" }
 ripbi-core = { path = "../crates/ripbi-core" }
 ripbi-service = { path = "../crates/ripbi-service", features = ["desktop-auth"] }
@@ -40,7 +41,6 @@ color_quant = "1.1"
 image = { version = "0.25", default-features = false }
 # Encodes the generated icon files; see brand.rs.
 png = "0.18"
-tempfile = "3"
 
 # `cargo bundle --release` on macOS builds ripbi.app with this icon.
 [package.metadata.bundle]

@@ -22,6 +22,7 @@ mod navigation;
 #[cfg(test)]
 mod results_tests;
 mod search;
+mod session;
 mod setup;
 mod startup;
 mod tenant;
@@ -88,11 +89,11 @@ fn main() -> eframe::Result {
             {
                 cc.egui_ctx.set_theme(theme);
             }
-            let mut app = App {
-                updates: update::spawn(cc.egui_ctx.clone()),
-                ..App::default()
-            };
+            let mut app = App::default();
             startup::open_model(&mut app, &cc.egui_ctx, std::env::args_os().skip(1));
+            if app.saved.is_none() && app.error.is_none() {
+                app.updates = update::spawn(cc.egui_ctx.clone());
+            }
             Ok(Box::new(app))
         }),
     )
@@ -254,6 +255,7 @@ struct App {
     tab: Tab,
     unused: UnusedView,
     cleanup: cleanup::View,
+    saved: Option<session::Opened>,
     /// The Lineage tab for the current analysis.
     lineage: Option<lineage::Lineage>,
     /// The Search tab for the current analysis.
@@ -278,6 +280,9 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.saved.is_some() && self.job.is_none() {
+            return;
+        }
         self.poll_sign_in(ctx);
         self.poll_fetch();
         self.sync_lint_inputs();
@@ -372,7 +377,9 @@ impl eframe::App for App {
             {
                 self.notice = None;
             }
-            if self.job.is_some() && (self.analysis.is_none() || self.editing_inputs) {
+            if self.saved.is_some() {
+                self.saved_review(ui);
+            } else if self.job.is_some() && (self.analysis.is_none() || self.editing_inputs) {
                 waiting(
                     ui,
                     "Discovering connected reports and tracing dependencies…",
@@ -413,6 +420,7 @@ impl App {
             brand::paint(ui.painter(), logo);
             response.on_hover_text("Read-only model analysis");
             ui.label(theme::emphasis("ripbi").size(18.0));
+            self.session_menu(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 theme_toggle(ui);
                 if self.tab == Tab::Lint && !self.editing_inputs {
@@ -953,6 +961,7 @@ impl App {
     }
 
     fn set_model(&mut self, path: PathBuf) {
+        self.saved = None;
         self.setup_preview = None;
         self.scan_options = analysis::ScanOptions::default();
         self.model = Some(path);
@@ -981,6 +990,9 @@ impl App {
             collapsed: analysis.unused_tables.clone(),
             ..Default::default()
         };
+        if let Some(saved) = self.saved.take() {
+            saved.restore_selection(&mut self.unused, &analysis);
+        }
         self.analysis = Some(analysis);
         self.editing_inputs = false;
         self.tab = match self.pending_scan_destination.take() {
@@ -1054,7 +1066,13 @@ impl App {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        self.add_dropped_paths(dropped);
+        if let [path] = dropped.as_slice()
+            && session::is_session(path)
+        {
+            self.open_session(path, ctx);
+        } else if self.saved.is_none() {
+            self.add_dropped_paths(dropped);
+        }
     }
 
     fn add_dropped_paths(&mut self, mut paths: Vec<PathBuf>) {
@@ -1401,24 +1419,53 @@ fn unused_tab(
     kinds: &[&str],
     view: &mut UnusedView,
 ) -> Option<String> {
-    let output = &analysis.output;
-    let unused = &output.findings;
+    let data = FindingData {
+        findings: &analysis.output.findings,
+        comparison: analysis.output.compare.is_some(),
+        unused_storage: analysis.output.unused_storage,
+        model_bytes: analysis.output.model_bytes,
+        unused_tables: &analysis.unused_tables,
+        member_totals: &analysis.member_totals,
+        offline: false,
+    };
+    finding_rows(ui, &data, kinds, view)
+}
+
+/// The offline review shares filtering, stable selection and grouping with
+/// live results. It has no graph or connection to a tenant.
+struct FindingData<'a> {
+    findings: &'a [Finding],
+    comparison: bool,
+    unused_storage: Option<ripbi_app::output::UnusedStorage>,
+    model_bytes: Option<u64>,
+    unused_tables: &'a HashSet<NameKey>,
+    member_totals: &'a std::collections::HashMap<NameKey, analysis::MemberTotals>,
+    offline: bool,
+}
+
+fn finding_rows(
+    ui: &mut egui::Ui,
+    data: &FindingData<'_>,
+    kinds: &[&str],
+    view: &mut UnusedView,
+) -> Option<String> {
+    let unused = data.findings;
     if unused.is_empty() {
         view.selected = None;
-        ui.label(if output.compare.is_some() {
+        ui.label(if data.comparison {
             "No new unused objects reported."
         } else {
             "No unused objects found in this scan."
         });
         return None;
     }
-    if let Some(storage) = output.unused_storage {
+    if let Some(storage) = data.unused_storage {
         let estimate = if storage.lower_bound {
             "at least"
         } else {
             "≈"
         };
-        let of = output
+        let of = data
             .model_bytes
             .map(|bytes| format!(" of {}", format_bytes(bytes)))
             .unwrap_or_default();
@@ -1487,7 +1534,7 @@ fn unused_tab(
             .response;
         ui.ctx()
             .accesskit_node_builder(picker.id, |node| node.set_label("Object type"));
-        if output.unused_storage.is_some() {
+        if data.unused_storage.is_some() {
             changed |= ui
                 .checkbox(largest_first, "Largest first")
                 .on_hover_text("Rank individual findings across all tables by size")
@@ -1499,7 +1546,7 @@ fn unused_tab(
     if changed {
         collapsed.clear();
         if query.is_empty() && kind.is_none() && !*largest_first {
-            collapsed.clone_from(&analysis.unused_tables);
+            collapsed.clone_from(data.unused_tables);
             if let Some(name) = selected
                 .and_then(|i| unused.get(i))
                 .and_then(|f| f.table.as_ref())
@@ -1547,7 +1594,7 @@ fn unused_tab(
                 changed = true;
             }
         });
-        grouped_findings(unused, &analysis.unused_tables, &rows, collapsed)
+        grouped_findings(unused, data.unused_tables, &rows, collapsed)
     } else {
         rows.into_iter()
             .map(|index| UnusedRow::object(index, false))
@@ -1581,7 +1628,7 @@ fn unused_tab(
             });
             ui.separator();
             ScrollArea::vertical().id_salt(index).show(ui, |ui| {
-                if finding_detail(ui, finding) {
+                if finding_detail(ui, finding, !data.offline) {
                     trace = Some(finding.id.clone());
                 }
             });
@@ -1611,7 +1658,7 @@ fn unused_tab(
         .column(Column::exact((table_width * 0.24).clamp(72.0, 200.0)))
         .column(Column::exact((table_width * 0.18).clamp(100.0, 140.0)))
         .column(Column::exact(38.0));
-    let has_sizes = output.unused_storage.is_some();
+    let has_sizes = data.unused_storage.is_some();
     let table = if has_sizes {
         table.column(Column::exact(85.0))
     } else {
@@ -1678,7 +1725,7 @@ fn unused_tab(
                 let finding = entry.index.map(|index| &unused[index]);
                 let table_unused = entry
                     .group
-                    .is_some_and(|name| analysis.unused_tables.contains(name));
+                    .is_some_and(|name| data.unused_tables.contains(name));
                 let is_selected = finding.is_some() && *selected == entry.index;
                 row.set_selected(is_selected);
                 let mut arrow = false;
@@ -1730,7 +1777,7 @@ fn unused_tab(
                 if let Some(name) = entry.group
                     && !table_unused
                 {
-                    let breakdown = entry.breakdown(analysis.member_totals.get(name));
+                    let breakdown = entry.breakdown(data.member_totals.get(name));
                     row.col(|ui| {
                         let space = clip.right() - ui.min_rect().left() - 8.0;
                         ui.set_clip_rect(clip);
@@ -1806,7 +1853,7 @@ fn unused_tab(
                     if clicked || response.clicked() {
                         *selected = entry.index;
                     }
-                    if double || response.double_clicked() {
+                    if !data.offline && (double || response.double_clicked()) {
                         trace = Some(f.id.clone());
                     }
                 }
@@ -1831,17 +1878,18 @@ fn finding_size(finding: &Finding) -> Option<String> {
 }
 
 /// True when "Show lineage" was clicked.
-fn finding_detail(ui: &mut egui::Ui, f: &Finding) -> bool {
+fn finding_detail(ui: &mut egui::Ui, f: &Finding, live: bool) -> bool {
     ui.label(RichText::new(label(f.kind)).small().weak());
     ui.label(RichText::new(&f.id).strong().size(16.0));
     if let Some(table) = &f.table {
         ui.label(RichText::new(format!("in {table}")).weak());
     }
     ui.add_space(4.0);
-    let trace = ui
-        .button("Show lineage  →")
-        .on_hover_text("See what this object uses and what uses it, as a graph")
-        .clicked();
+    let trace = live
+        && ui
+            .button("Show lineage  →")
+            .on_hover_text("See what this object uses and what uses it, as a graph")
+            .clicked();
     ui.add_space(8.0);
     ui.label(RichText::new("Referenced by").strong());
     if f.used_by.is_empty() {

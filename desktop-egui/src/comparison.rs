@@ -69,7 +69,7 @@ pub(super) fn show(ui: &mut egui::Ui, scan: &ScanOutput, compare: &CompareOut) {
     }
 }
 
-fn entry_text(status: &str, entry: &Entry) -> String {
+pub(super) fn entry_text(status: &str, entry: &Entry) -> String {
     let mut row = format!("{status} · {} · {}", label(&entry.kind), entry.id);
     for detail in [
         &entry.report,
