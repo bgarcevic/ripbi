@@ -231,6 +231,10 @@ fn sort_cascade_requires_review_and_changed_report_bytes_invalidate_the_plan() {
             "review.json",
         ],
     ));
+    assert!(
+        output.contains("Cleanup preview · 1 report · 2 removals"),
+        "{output}"
+    );
     assert!(output.contains("sort-by") && output.contains("--accept-cascade"));
     let mut export = vec!["Mini.pbip", "--export", "review.json", "--copy", "copy"];
     refused(cleanup(&dir.0, &export), "separate approval");
