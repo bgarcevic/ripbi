@@ -160,7 +160,7 @@ struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    fn kind(self) -> &'static str {
+    fn kind(self) -> &'a str {
         self.n.kind()
     }
     fn field(self, k: &str) -> Option<Self> {
@@ -168,7 +168,11 @@ impl<'a> Site<'a> {
     }
     fn children(self) -> impl Iterator<Item = Self> {
         (0..self.n.named_child_count())
-            .filter_map(move |i| self.n.named_child(i).map(|n| Self { n, ..self }))
+            .filter_map(move |i| {
+                self.n
+                    .named_child(u32::try_from(i).ok()?)
+                    .map(|n| Self { n, ..self })
+            })
             .filter(|n| n.kind() != "comment")
     }
     fn first(self) -> Option<Self> {

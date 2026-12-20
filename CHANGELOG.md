@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI and desktop app now use Tree-sitter 0.27 to parse Fabric app
+  sources and rusqlite 0.44 to read Power BI model metadata.
+
 ### Added
 
 - `ripbi scan --compare-root` shows which visuals to test after a measure

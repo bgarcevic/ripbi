@@ -31,7 +31,9 @@ impl<'a> Site<'a> {
         self.node.child_by_field_name(name).map(|n| self.at(n))
     }
     fn child(self, index: usize) -> Option<Self> {
-        self.node.named_child(index).map(|n| self.at(n))
+        self.node
+            .named_child(u32::try_from(index).ok()?)
+            .map(|n| self.at(n))
     }
     fn children(self) -> impl DoubleEndedIterator<Item = Self> {
         (0..self.node.named_child_count()).filter_map(move |i| self.child(i))
@@ -39,7 +41,7 @@ impl<'a> Site<'a> {
     fn parents(self) -> impl Iterator<Item = Self> {
         std::iter::successors(self.node.parent(), |n| n.parent()).map(move |n| self.at(n))
     }
-    fn kind(self) -> &'static str {
+    fn kind(self) -> &'a str {
         self.node.kind()
     }
     fn arg(self, index: usize) -> Option<Self> {
