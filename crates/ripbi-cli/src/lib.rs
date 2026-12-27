@@ -14,6 +14,7 @@ pub mod filter_paths;
 pub mod inventory;
 pub mod lint;
 pub mod notify;
+mod pager;
 pub mod picker;
 pub mod progress;
 pub mod render;

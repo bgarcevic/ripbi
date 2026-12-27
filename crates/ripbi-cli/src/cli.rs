@@ -41,7 +41,11 @@ pub enum Command {
     Inventory(InventoryArgs),
 
     /// Compare distinct DAX measure expressions across two or more local models.
-    #[command(after_help = "Example: ripbi similarity Sales.pbip Archive.SemanticModel --json")]
+    #[command(
+        arg_required_else_help = true,
+        before_help = SIMILARITY_EXAMPLES,
+        after_long_help = SIMILARITY_HELP
+    )]
     Similarity(SimilarityArgs),
 
     /// Print what ripbi sees in a report: pages → visuals → fields.
@@ -80,21 +84,42 @@ pub enum Command {
     __UpdateCheck(UpdateCheckArgs),
 }
 
+const SIMILARITY_EXAMPLES: &str = "\
+Examples:
+  ripbi similarity Current.bim Archive.bim
+  ripbi similarity Sales.pbip Archive.SemanticModel --verbose";
+
+const SIMILARITY_HELP: &str = "\
+Each pair shows how many distinct measure formulas the models share.
+Start with high scores, then check measures with the same name and different DAX.
+
+Returns 0 on success or 2 for invalid arguments or unreadable inputs.
+See https://bgarcevic.github.io/ripbi/similarity.html";
+
 /// Local inputs for pairwise DAX comparison.
 #[derive(Args)]
 pub struct SimilarityArgs {
     /// Local semantic models or PBIP projects.
     #[arg(value_name = "PATH", num_args = 2.., required = true)]
     pub paths: Vec<PathBuf>,
+    /// Show every measure, formula ID and pairwise match.
+    #[arg(short, long)]
+    pub verbose: bool,
     /// Write versioned JSON with the expression evidence.
     #[arg(long, conflicts_with = "plain")]
     pub json: bool,
     /// Write tab-separated model, measure and pair records.
     #[arg(long)]
     pub plain: bool,
-    /// Suppress all output.
+    /// Print nothing. The exit code indicates success or error.
     #[arg(short, long)]
     pub quiet: bool,
+    /// Never color output (also honors NO_COLOR, TERM=dumb).
+    #[arg(long)]
+    pub no_color: bool,
+    /// Never open a pager for long comparisons.
+    #[arg(long)]
+    pub no_input: bool,
 }
 
 /// Trailing examples for both `-h` and `--help` (clap falls back).
