@@ -77,6 +77,7 @@ fn report_binding(table: &str, column: &str) -> ReportModel {
         measures: Vec::new(),
         measure_positions: Default::default(),
         code: Vec::new(),
+        external_fields: Vec::new(),
         queries: Vec::new(),
         stub: false,
     }

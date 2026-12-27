@@ -68,6 +68,29 @@ pub(in crate::graph) fn build(db: &TabularDatabase, reports: &[&ReportModel]) ->
         builder.add_paginated_objects(report);
         builder.add_roots(db, &index, report, report_index);
         builder.add_code_roots(db, &index, report, report_index);
+        for field in &report.external_fields {
+            let target = field.id();
+            if !builder.nodes.contains_key(&target) {
+                continue;
+            }
+            let provenance = Provenance::Binding(Box::new(BindingEdge {
+                report: report.name.as_ref().map(NameKey::new),
+                kind: BindingSite::Code {
+                    file: field.evidence.clone(),
+                    line: 1,
+                    connector: None,
+                    inferred: false,
+                    possible: field.possible,
+                },
+                page: None,
+                visual: None,
+                bookmark: None,
+                mobile: false,
+                labels: SiteLabels::default(),
+            }));
+            builder.root(target.clone(), provenance.clone());
+            builder.add_selection_edges(db, &target, provenance);
+        }
         builder.add_query_roots(db, &index, report);
         builder.add_stale_bookmark_edges(db, &index, report, report_index);
     }

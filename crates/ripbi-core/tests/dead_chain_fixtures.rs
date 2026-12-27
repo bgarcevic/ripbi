@@ -154,6 +154,7 @@ fn dead_chain() -> (TabularDatabase, ReportModel) {
             format_string: None,
         }],
         code: Vec::new(),
+        external_fields: Vec::new(),
         queries: Vec::new(),
         stub: false,
     };

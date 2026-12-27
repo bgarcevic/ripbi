@@ -269,6 +269,12 @@ impl App {
                 ui.weak(auth_hint(self.form.auth));
             }
             ui.checkbox(&mut self.form.verify, "Cross-check workspace listings");
+            ui.checkbox(&mut self.form.include_downstream, "Inspect downstream models, dashboards and code");
+            ui.checkbox(&mut self.form.inventory, "Also inventory the model’s workspace");
+            if self.form.inventory {
+                ui.weak("Inventory includes downstream analysis. Additional workspace names or IDs, one per line");
+                ui.add(egui::TextEdit::multiline(&mut self.form.inventory_workspaces).desired_rows(2));
+            }
             ui.checkbox(
                 &mut self.form.force,
                 "Allow replacing an existing download folder",

@@ -3,6 +3,9 @@
 //! be downloaded. `scan` reads it to flag an incomplete report set.
 //! Schema documented in `crates/ripbi-cli/docs/fetch.md`.
 
+mod consumers;
+pub use consumers::{Analysis, Artifact, Status};
+
 use std::fs;
 use std::path::Path;
 
@@ -45,6 +48,9 @@ pub struct Manifest {
     pub model: ManifestModel,
     /// True when every downstream report was downloaded.
     pub complete: bool,
+    /// Optional expanded workspace and downstream evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<Analysis>,
     /// Every workspace report bound to the model, downloaded or not.
     pub reports: Vec<ManifestReport>,
     /// Org-app copies, skipped.

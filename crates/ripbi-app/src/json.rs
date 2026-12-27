@@ -28,6 +28,7 @@ pub fn write_with_sources(
     sources: Option<&[ripbi_core::m::sources::Usage]>,
 ) -> io::Result<()> {
     let payload = JsonReport {
+        consumer_coverage: report.consumer_coverage.as_ref(),
         sources,
         schema_version: 1,
         target: report.target.clone(),
@@ -152,6 +153,8 @@ pub fn write_with_sources(
 #[derive(Serialize)]
 struct JsonReport<'a> {
     schema_version: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    consumer_coverage: Option<&'a crate::manifest::Analysis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sources: Option<&'a [ripbi_core::m::sources::Usage]>,
     target: String,
