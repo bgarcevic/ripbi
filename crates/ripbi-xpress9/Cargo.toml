@@ -8,6 +8,8 @@ description = "Safe, statically linked XPress9 chunk decoder for Power BI ABF ba
 keywords = ["powerbi", "xpress9", "decompression", "abf"]
 categories = ["compression"]
 links = "ripbi_xpress9"
+# Dependabot resolves the desktop lockfile without build.rs on disk.
+build = "build.rs"
 include = ["src/**", "csrc/**", "vendor/**", "build.rs", "Cargo.toml", "NOTICE.md"]
 
 [features]
