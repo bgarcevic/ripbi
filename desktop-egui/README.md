@@ -57,6 +57,29 @@ are available.
 
 ![AdventureWorks walkthrough showing lint findings, rule coverage, the Essential profile, an unused measure, and the inactive ShipDateKey relationship](../docs/media/ripbi-desktop.gif)
 
+### Save and reopen a review
+
+After a scan, select a finding and choose **Session → Save session…**. To
+return to that review, choose **Session → Open session…**, drop the
+`.ripbi-session` file onto the window, or pass its path to `ripbi-desktop`.
+**Saved results** shows when the scan finished in UTC. The unused-object
+filter, type, sort order, collapsed tables and selected object are restored.
+You can also inspect broken references, date tables and coverage offline.
+
+The file is JSON. It includes object names, dependency references, coverage
+categories and locations, report selections, local paths and fingerprints
+of the inputs. Treat it as sensitive project metadata. It excludes sign-in
+state, model expressions, raw query rows and the diagnostic log. It does
+not embed the project or a live dependency graph.
+
+Opening a review checks local files without signing in or changing the
+model. **Inputs** identifies missing, changed or unverifiable paths. Choose
+**Locate…** to point to a moved file or folder, then save again to remember
+the new location. A moved report can be scanned explicitly even if the PBIP
+still references its old path. **Check inputs** refreshes the warnings.
+**Analyze local files** or **Analyze changed inputs** starts a fresh scan
+after a final check. The saved results remain visible if the new scan fails.
+
 ### Lint a project
 
 Open a PBIP, a model file, or a report folder and choose **Lint project** in
