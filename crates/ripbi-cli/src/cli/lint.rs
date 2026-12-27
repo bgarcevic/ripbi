@@ -19,6 +19,14 @@ pub struct LintArgs {
     #[arg(long = "report", value_name = "PATH")]
     pub reports: Vec<PathBuf>,
 
+    /// Compare with another checkout and gate only new findings.
+    #[arg(long, value_name = "DIR")]
+    pub compare_root: Option<PathBuf>,
+
+    /// Label the baseline checkout in output.
+    #[arg(long, value_name = "LABEL", requires = "compare_root")]
+    pub compare_label: Option<String>,
+
     /// Attach storage sizes from an ABF, PBIX or VPAX. Use none to disable discovery.
     #[arg(long, value_name = "PATH")]
     pub stats_from: Option<PathBuf>,

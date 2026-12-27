@@ -288,6 +288,51 @@ project's `.gitignore`.
 
 The semantic model reader also recognizes the Tabular Editor model or object annotation `BestPracticeAnalyzer_IgnoreRules`, including its historical spelling `BestPractizeAnalyzer_IgnoreRules` when the canonical spelling is absent. Its value is JSON, for example `{"RuleIDs":["EVALUATEANDLOG_SHOULD_NOT_BE_USED_IN_PRODUCTION_MODELS"]}`. A model annotation applies to semantic findings throughout that model. An object annotation applies to findings on that owner. The rule ID matches without case. Existing scan ignore patterns and `ripbi_keep` apply to the unused-object analysis.
 
+## Compare with a baseline checkout
+
+Run from the root of your current checkout. The baseline uses the same
+relative project, model and report paths under its own root. Absolute paths
+are shared inputs, as with [scan comparisons](scan/compare.md).
+
+```sh
+git worktree add --detach ../base origin/main
+ripbi lint Sales.pbip --compare-root ../base --compare-label main --no-user-config
+```
+
+Both sides use the **current** rule catalog, packs, profile, severity,
+overrides and external exceptions. This works even if a new pack exists only
+on the pull request. Each checkout supplies its own model annotations,
+discovered inputs and storage evidence. Enabling a rule checks both versions.
+A disabled rule runs on neither side and cannot produce a fix.
+
+Findings match by rule ID, relative artifact and case-insensitive owner, such
+as a measure or a page and visual ID. Changing a line number or display title
+preserves the match. Renaming an owner can produce a new and a fixed finding.
+Suppression changes alone never establish a fix.
+
+| State | Evidence |
+| --- | --- |
+| New | Detected only here, with comparable coverage. |
+| Existing | Detected on both checkouts. |
+| Fixed | Detected only on the baseline, with comparable coverage. |
+| Unverified | An input or check is missing, inapplicable on one side or incomplete. |
+
+Only active **new** findings at or above `--fail-on` cause exit 1. Use
+`--strict` to return 2 for comparison gaps on either side. An unreadable
+checkout or explicitly requested input is an error (exit 2). Review the
+[output fields](output.md#baseline-results) before treating an empty diff
+as evidence that every check ran.
+
+For a pull request job with the base commit available locally, use a fresh
+worktree next to the repository. Preserve the command's exit code when you
+upload the SARIF artifact.
+
+```sh
+git worktree add --detach ../lint-base "$BASE_SHA"
+ripbi lint Sales.pbip --compare-root ../lint-base --no-input --no-user-config \
+  --strict --sarif > lint.sarif
+```
+
 ## Automation
 
 Run this from a project folder to publish SARIF using only the project's

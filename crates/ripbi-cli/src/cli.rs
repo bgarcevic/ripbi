@@ -28,7 +28,7 @@ pub enum Command {
 
     /// Lint a Power BI project using curated or custom best-practice rules.
     #[command(
-        after_help = "Examples:\n  ripbi lint Sales.pbip\n  ripbi lint --pack quality/team.yaml --json\n  ripbi lint validate --pack quality/team.yaml\n  ripbi lint rules\n  ripbi lint ignore TEAM_RULE --model Sales.SemanticModel"
+        after_help = "Examples:\n  ripbi lint Sales.pbip\n  ripbi lint Sales.pbip --compare-root ../base --compare-label main\n  ripbi lint --pack quality/team.yaml --json\n  ripbi lint validate --pack quality/team.yaml\n  ripbi lint rules\n  ripbi lint ignore TEAM_RULE --model Sales.SemanticModel"
     )]
     Lint(LintArgs),
 

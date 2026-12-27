@@ -49,6 +49,129 @@ fn validate_result(doc: &Value) {
 }
 
 #[test]
+fn lint_baseline_uses_current_policy_and_stable_owners_and_gates_only_new() {
+    let dir = project("lint-current");
+    let base = project("lint-before");
+    let root = base.0.to_str().unwrap();
+    // Only the current checkout contains this pack and severity override.
+    dir.write("team.yaml","version: 1\nrules:\n  - id: TEAM\n    title: Page count\n    severity: info\n    scope: report\n    when: {field: desktop_page_count, gt: 2}\n    message: Review pages.\n");
+    dir.write("ripbi.toml",&format!("[lint]\nprofile='minimal'\npacks=['team.yaml']\n[lint.rules.TEAM]\nseverity='warning'\n[lint.rules.{DAX}]\nseverity='warning'\n[lint.rules.{PAGE}]\nenabled=false\n"));
+    let file = "Lint.SemanticModel/definition/tables/Sales.tmdl";
+    let original = std::fs::read_to_string(dir.0.join(file)).unwrap();
+    let args = [
+        "Lint.pbip",
+        "--compare-root",
+        root,
+        "--compare-label",
+        "main",
+        "--json",
+    ];
+    for pad in ["", "\n\n\n"] {
+        dir.write(file, &format!("{pad}{original}"));
+        let result = document(cli(&dir, &args, 0));
+        validate_result(&result);
+        assert_eq!(result["compare"]["label"], "main");
+        assert_eq!(result["compare"]["new"], 0);
+        assert_eq!(result["compare"]["existing"], 2);
+        assert_eq!(result["compare"]["fixed"], json!([]));
+        assert!(
+            result["compare"]["disabled_rules"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(PAGE))
+        );
+        assert!(
+            result["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["baseline_state"] == "existing" && f["severity"] == "warning")
+        );
+    }
+    dir.write(file, &original.replace("Debug Margin", "New Debug"));
+    let result = document(cli(&dir, &args, 1));
+    validate_result(&result);
+    assert_eq!(result["compare"]["new"], 1);
+    assert_eq!(result["compare"]["existing"], 1);
+    assert_eq!(
+        result["compare"]["fixed"][0]["owner"],
+        "'Sales'[Debug Margin]"
+    );
+    let sarif = document(cli(
+        &dir,
+        &["Lint.pbip", "--compare-root", root, "--sarif"],
+        1,
+    ));
+    let schema: Value =
+        serde_json::from_str(include_str!("fixtures/sarif-schema-2.1.0.json")).unwrap();
+    jsonschema::draft4::new(&schema)
+        .unwrap()
+        .validate(&sarif)
+        .unwrap();
+    let mut states: Vec<_> = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["baselineState"].as_str())
+        .collect();
+    states.sort();
+    assert_eq!(states, ["absent", "new", "unchanged"]);
+    let text = cli(
+        &dir,
+        &["Lint.pbip", "--compare-root", root, "--fail-on", "error"],
+        0,
+    );
+    assert!(String::from_utf8_lossy(&text.stdout).contains("1 new · 1 existing · 1 fixed"));
+    let ignored = document(cli(
+        &dir,
+        &[
+            "Lint.pbip",
+            "--compare-root",
+            root,
+            "--ignore-rule",
+            DAX,
+            "--json",
+        ],
+        0,
+    ));
+    assert_eq!(ignored["compare"]["new"], 0);
+    assert_eq!(ignored["compare"]["fixed"], json!([]));
+}
+
+#[test]
+fn lint_baseline_incomplete_checks_never_count_as_fixes() {
+    let dir = project("lint-gaps");
+    let base = project("lint-gaps-base");
+    let root = base.0.to_str().unwrap();
+    let path = "Lint.Report/definition/pages/Tip/page.json";
+    let valid = std::fs::read_to_string(dir.0.join(path)).unwrap();
+    let args = [
+        "Lint.pbip",
+        "--profile",
+        "minimal",
+        "--compare-root",
+        root,
+        "--strict",
+        "--json",
+    ];
+    dir.write(path, "{");
+    let result = document(cli(&dir, &args, 2));
+    assert_eq!(result["verdict"], "incomplete");
+    assert_eq!(result["compare"]["fixed"], json!([]));
+    assert_eq!(result["compare"]["unverified_before"][0]["owner"], "Tip");
+    dir.write(path, &valid);
+    base.write(path, "{");
+    let result = document(cli(&dir, &args, 2));
+    assert_eq!(result["compare"]["new"], 0);
+    assert_eq!(result["compare"]["unverified"], 1);
+    assert!(result["compare"]["gaps"].to_string().contains("baseline"));
+    let err = cli(&dir, &["Lint.pbip", "--compare-root", "missing"], 2);
+    assert!(String::from_utf8_lossy(&err.stderr).contains("baseline"));
+    cli(&dir, &["--compare-label", "main"], 2);
+    cli(&dir, &["--compare-root", root, "rules"], 2);
+}
+
+#[test]
 fn canvas_edges_groups_missing_geometry_and_mobile_layouts_are_distinct() {
     let dir = TempDir::new("canvas");
     let id = "RIPBI_OFF_CANVAS_VISUAL";

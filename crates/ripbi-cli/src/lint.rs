@@ -47,35 +47,46 @@ fn execute(args: &LintArgs, cwd: &Path, streams: &mut Streams<'_>) -> Result<i32
         no_input: args.no_input || args.quiet,
     };
     if let Some(action) = &args.action {
+        if args.compare_root.is_some() {
+            return Err(ScanError::new("--compare-root applies only to lint runs"));
+        }
         return configure(args, action, &mut request, streams.out);
     }
     let palette = Palette::detect(streams.stderr_is_tty, args.no_color);
-    let outcome = lint::run(
-        &request,
-        &mut CliObserver {
-            streams,
-            palette: &palette,
-            progress: None,
-            quiet: args.quiet,
-            verbose: None,
-        },
-    )?;
+    let mut observer = CliObserver {
+        streams,
+        palette: &palette,
+        progress: None,
+        quiet: args.quiet,
+        verbose: None,
+    };
+    let outcome = if let Some(root) = &args.compare_root {
+        lint::compare(&request, root, args.compare_label.clone(), &mut observer)?
+    } else {
+        lint::run(&request, &mut observer)?
+    };
     if args.quiet {
         return Ok(outcome.exit_code());
     }
     scan::write_skip_notices(streams.err, &outcome.notices)?;
-    for item in &outcome.coverage {
-        if item.status == CoverageStatus::Incomplete {
-            writeln!(
-                streams.err,
-                "Incomplete coverage for {} in {} ({}). {}",
-                item.rule_id,
-                item.artifact.display(),
-                item.artifact_kind,
-                item.reason
-                    .as_deref()
-                    .unwrap_or("Some required facts were unavailable.")
-            )?;
+    if let Some(comparison) = &outcome.compare {
+        for gap in &comparison.gaps {
+            writeln!(streams.err, "Incomplete comparison — {gap}")?;
+        }
+    } else {
+        for item in &outcome.coverage {
+            if item.status == CoverageStatus::Incomplete {
+                writeln!(
+                    streams.err,
+                    "Incomplete coverage for {} in {} ({}). {}",
+                    item.rule_id,
+                    item.artifact.display(),
+                    item.artifact_kind,
+                    item.reason
+                        .as_deref()
+                        .unwrap_or("Some required facts were unavailable.")
+                )?;
+            }
         }
     }
     if args.json {
