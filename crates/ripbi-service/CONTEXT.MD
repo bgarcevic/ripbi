@@ -13,6 +13,11 @@ Reconciliation, temporary parsing and retained evidence live in
 `ripbi-app/src/fetch/consumers/`. Test fixtures use the scripted tenant in
 `ripbi-cli/tests/fetch/expanded.rs`.
 
+Workspace reviews wrap their work in `Service::batch`. Only successful GET
+metadata and definitions are reused, keyed by audience and URL or by item
+type, workspace, ID and format. The in-memory cache is bounded and scoped
+to one review. Never cache long-running operation polls or failed responses.
+
 ## Rules
 
 - This crate owns communication with the tenant. It returns typed
