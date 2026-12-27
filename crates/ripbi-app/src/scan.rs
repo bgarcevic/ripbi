@@ -423,8 +423,16 @@ pub fn run(request: &ScanRequest, observer: &mut dyn Observer) -> Result<Scan, S
         Some(compare) => Some(baseline(compare, observer)?),
         None => None,
     };
-    analyze(request, config, before, observer, None)?
+    analyze(request, config, before, observer, None, None)?
         .ok_or_else(|| ScanError::new("scan completed without a result"))
+}
+
+/// Re-read an isolated TMDL copy with the original model's identity, report
+/// discovery, fetched evidence, configuration, statistics and query log.
+pub(crate) fn rescan_copy(request: &ScanRequest, edited: &Path) -> Result<Scan, ScanError> {
+    let config = config::find_in(&request.cwd)?.map(|loaded| loaded.config);
+    analyze(request, config, None, &mut (), None, Some(edited))?
+        .ok_or_else(|| ScanError::new("cleanup rescan completed without a result"))
 }
 
 // Only the comparison needs the base graph, to locate consumers of deletions.
@@ -460,6 +468,7 @@ fn baseline(compare: &CompareRequest, observer: &mut dyn Observer) -> Result<Sca
             None,
             &mut (),
             Some(&mut baseline),
+            None,
         )
     });
     if let Err(error) = result {
@@ -541,6 +550,7 @@ fn analyze(
     before: Option<ScanBase>,
     observer: &mut dyn Observer,
     probe: Option<&mut ScanBase>,
+    replacement: Option<&Path>,
 ) -> Result<Option<Scan>, ScanError> {
     let cwd = request.cwd.as_path();
 
@@ -597,7 +607,11 @@ fn analyze(
     }
 
     resolved.announce(observer)?;
-    let mut model = resolved.anchor.read_model()?;
+    let mut model = if let Some(edited) = replacement {
+        ingest::semantic_model(edited)?
+    } else {
+        resolved.anchor.read_model()?
+    };
     let setting = match &request.stats_from {
         // Like `--model`, a relative flag path is taken as written.
         Some(written) => Some(config::StatsSetting::parse(Path::new(""), written)),

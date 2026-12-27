@@ -51,11 +51,17 @@ findings that match a naming pattern, use `[scan].ignore` in
 ## 5. Preview the changes
 
 You can edit your own model in Power BI Desktop, Tabular Editor or TMDL.
-For a batch preview, use [tomix](https://github.com/bgarcevic/tomix).
+To try a [selected cleanup](scan/tx-rm.md#preview-a-selected-cleanup), use
+`ripbi cleanup` or open **Cleanup preview** in the desktop app. Choose the
+objects to remove and give a reason for each measure you keep. Review the
+diff and rescan results, then discard the preview or export a patch or
+project copy. The original project stays unchanged.
+
+Both the selected and batch previews use [tomix](https://github.com/bgarcevic/tomix).
 Run `tx rm --help` and check for `--from` first. The example below works
 with [tomix 0.15.1](https://github.com/bgarcevic/tomix/releases/tag/v0.15.1).
 
-Export the sample's unused measures.
+For a batch preview, export the sample's unused measures.
 
 ```sh
 ripbi scan "samples/AdventureWorks Sales.pbip" --strict --type measure --emit tx-rm > removals.jsonl

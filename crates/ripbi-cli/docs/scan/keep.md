@@ -1,5 +1,8 @@
 # Keeping objects on purpose
 
+To try a keep reason in a temporary copy before editing the project, see
+[Preview a selected cleanup](tx-rm.md#preview-a-selected-cleanup).
+
 Suppose Finance uses a measure in an Excel workbook that you cannot include
 in the scan. Add a `ripbi_keep` annotation to the measure and record who
 needs it. The same approach works for a field reserved for an upcoming report.

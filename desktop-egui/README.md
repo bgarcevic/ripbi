@@ -209,6 +209,22 @@ Model requirements such as security roles can keep an object in use even without
 a visual. Check reports and other consumers outside the analysis before removing
 an unused object.
 
+### Preview cleanup
+
+Analyze a local TMDL project, then open **Cleanup preview**. Use **Remove**
+on unused measures, columns or tables. Use **Keep** on a measure to give a
+reason and protect its dependencies. Install tomix with `tx rm --from` on
+PATH before choosing **Preview changes**. The worker edits a temporary
+model and rescans it against the same reports and evidence.
+
+Review the new breakage count, coverage, dependent changes and patch.
+Complete coverage is required by default. Approve cascades separately.
+**Export patch** writes a new file. **Export project copy** creates a new
+`cleaned-project` folder under the chosen parent. External reports and
+supplementary data stay at their original paths. If inputs changed, refresh
+the scan and preview again. **Discard preview** clears the choices. See the
+[CLI example](../crates/ripbi-cli/docs/scan/tx-rm.md) for a repeatable review.
+
 ### Follow a filter path
 
 In the AdventureWorks sample, choose **Date** as **From** and **Sales** as

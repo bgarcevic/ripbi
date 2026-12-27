@@ -141,6 +141,7 @@ fn sidebar_keeps_scan_context_visible_across_results_views() {
     let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, MIN_WINDOW);
     let destinations = [
         Tab::Unused,
+        Tab::Cleanup,
         Tab::Broken,
         Tab::Dates,
         Tab::Coverage,
@@ -622,4 +623,80 @@ fn coverage_shows_the_charts_reports_notices_and_logs_without_scan_details() {
     harness.run_ok();
     harness.get_by_label_contains("Product details");
     assert!(harness.query_all_by_label("shape").next().is_some());
+}
+
+#[test]
+fn cleanup_filters_and_retains_a_choice_without_editing_the_sample() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/AdventureWorks Sales.pbip");
+    let mut harness = analyze_model(&model);
+    harness
+        .get_by_role_and_label(Role::Button, "Cleanup preview")
+        .click();
+    harness.run_ok();
+    let filter = harness.get_by_role_and_label(Role::TextInput, "Filter candidates");
+    filter.focus();
+    filter.type_text("Sales MTD");
+    harness.run_ok();
+    harness.get_by_label("'Sales'[Sales MTD]");
+    harness.get_by_label("Remove").click();
+    harness.run_ok();
+    harness.get_by_label("1 to remove · 0 to keep");
+    harness.get_by_label("Keep").click();
+    harness.run_ok();
+    let reason = harness.get_by_role_and_label(Role::TextInput, "Reason for keeping");
+    reason.focus();
+    reason.type_text("Finance");
+    harness.run_ok();
+    harness.get_by_label("0 to remove · 1 to keep");
+    harness.get_by_label("Clear selection").click();
+    harness.run_ok();
+    harness.get_by_label("0 to remove · 0 to keep");
+}
+
+#[test]
+#[ignore = "uses the installed tomix CLI with batch removal and annotation support"]
+fn cleanup_previews_kept_dependencies_and_discards_the_copy() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples");
+    let table = samples.join("AdventureWorks Sales.SemanticModel/definition/tables/Sales.tmdl");
+    let original = fs::read(&table).unwrap();
+    let mut harness = analyze_model(&samples.join("AdventureWorks Sales.pbip"));
+    harness
+        .get_by_role_and_label(Role::Button, "Cleanup preview")
+        .click();
+    harness.run_ok();
+    for (query, action) in [("Sales MTD", "Remove"), ("Order Quantity]", "Keep")] {
+        let filter = harness.get_by_role_and_label(Role::TextInput, "Filter candidates");
+        filter.focus();
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        filter.type_text(query);
+        harness.run_ok();
+        harness.get_by_label(action).click();
+        harness.run_ok();
+    }
+    let reason = harness.get_by_role_and_label(Role::TextInput, "Reason for keeping");
+    reason.focus();
+    reason.type_text("Finance");
+    harness.run_ok();
+    harness.get_by_label("1 to remove · 1 to keep");
+    harness.get_by_label("Preview changes").click();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while harness.query_by_label("Discard preview").is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the tomix preview"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    harness.run_ok();
+    harness.get_by_label("1 report · 1 removal · 0 new broken references · coverage gaps 0 → 0");
+    harness.get_by_label("Keep 'Sales'[Order Quantity] · Finance");
+    harness.get_by_label("Retained · 'Sales'[Order Quantity (base)]");
+    harness.get_by_label("Remove · 'Sales'[Sales MTD]");
+    harness.get_by_label("Export patch…");
+    harness.get_by_label("Export project copy…");
+    harness.get_by_label("Discard preview").click();
+    harness.run_ok();
+    harness.get_by_label("0 to remove · 0 to keep");
+    assert_eq!(fs::read(table).unwrap(), original);
 }
