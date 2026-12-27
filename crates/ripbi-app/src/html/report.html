@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@script-hash@'; style-src 'sha256-@style-hash@'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan review · ripbi</title>
+<style>@style@</style>
+</head>
+<body>
+<header><div class="wrap bar">
+    <strong class="brand"><svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#25844c"/>
+        <g stroke="white" stroke-width="4" fill="none"><path d="M32 17L19 46"/><path opacity=".6" d="M32 17L36 27M39 33L44 43"/><circle cx="45" cy="46" r="6"/></g>
+        <circle cx="32" cy="17" r="6" fill="white"/><circle cx="19" cy="46" r="6" fill="white"/>
+    </svg> ripbi</strong>
+    <div>Scan review</div>
+    <button id="print" type="button">Print</button>
+</div></header>
+<main class="wrap">
+    <noscript>Enable JavaScript in your browser to explore this offline report.</noscript>
+    <div class="heading"><h1 id="model">Semantic model</h1><span id="verdict"></span></div>
+    <div id="metrics"></div>
+    <details id="scope"><summary>Scan scope</summary><div id="evidence"></div></details>
+    <aside id="warning" hidden></aside>
+    <section aria-labelledby="heading">
+        <div class="heading"><h2 id="heading">Findings</h2><span id="matches" role="status"></span></div>
+        <p id="comparison" hidden></p>
+        <form id="filters">
+            <label>Search<input type="search" id="search" placeholder="Object or reference"></label>
+            <label>Type<select id="type"><option value="">All types</option></select></label>
+            <label>Table<select id="table"><option value="">All tables</option></select></label>
+            <label id="state-filter" hidden>Status<select id="state"><option value="">All statuses</option></select></label>
+            <button type="reset">Reset</button>
+        </form>
+        <div id="results"></div>
+        <nav aria-label="Results pages" hidden><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></nav>
+    </section>
+    <footer>Review external consumers, including Excel and thin reports, before removing objects. This file contains model and report names. Share it only with authorized reviewers.</footer>
+</main>
+<script type="application/json" id="scan-data">@data@</script>
+<script>@script@</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+* { box-sizing: border-box }
+:root { color-scheme: light; --ink: #172f29; --muted: #526961; --line: #d3ded7; --green: #196b44; --soft: #edf5f0 }
+body { margin: 0; background: #f6f8f6; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; overflow-wrap: anywhere }
+[hidden] { display: none !important }
+.wrap { width: min(1060px, 92%); margin: auto }
+header, #metrics, .finding, input, select, button { background: white }
+header { border-bottom: 1px solid var(--line) }
+.bar, .brand, .heading, #metrics, form, nav, .finding > summary { display: flex; align-items: center }
+.bar { gap: 18px; color: var(--muted); font-size: .9rem; min-height: 66px }
+.brand { color: var(--ink); gap: 9px; font-size: 1.27rem; letter-spacing: -.05em; padding-right: 18px; border-right: 1px solid var(--line) }
+.bar button { margin-left: auto }
+.heading { justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 34px 0 16px }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: clamp(1.7rem, 3.6vw, 2.4rem); line-height: 1.16; letter-spacing: -.045em }
+h2 { font-size: 1.45rem; letter-spacing: -.03em }
+h3 { font-size: .9rem }
+#verdict, .tag { border-radius: 6px; background: var(--soft); color: var(--green); font-size: .82rem; padding: 5px 10px; font-weight: 600 }
+#verdict.findings, #verdict.incomplete, #warning { background: #fff2d6; color: #774400 }
+.tag.broken { color: #922f25; background: #fcece9 }
+#metrics { border: 1px solid var(--line); border-radius: 12px; flex-wrap: wrap; gap: 16px 0; padding: 22px 0 }
+#metrics div { flex: 1 1 160px; padding: 0 22px; border-left: 1px solid var(--line) }
+#metrics div:first-child { border: none }
+#metrics span, #matches, small, footer, #comparison, #evidence { color: var(--muted); font-size: .9rem }
+#metrics strong { display: block; font-size: 1.6rem; letter-spacing: -.03em; font-variant-numeric: tabular-nums }
+#scope { margin: 14px 0; font-size: .92rem }
+#scope summary { color: var(--green); font-weight: 600 }
+#evidence { padding: 8px 18px }
+#warning { border-left: 4px solid #ca800f; border-radius: 4px; padding: 13px 18px }
+#warning p:first-child { font-weight: 600 }
+#comparison { margin: -4px 0 12px }
+form { align-items: end; gap: 12px; flex-wrap: wrap; margin: 0 0 16px }
+label { min-width: 0; flex: 1 1 145px; color: var(--muted); font-size: .86rem; font-weight: 550 }
+label:first-child { flex: 2 1 210px }
+input, select, button { color: var(--ink); font: 400 .96rem system-ui, sans-serif; border: 1px solid #aebfb4; border-radius: 7px; padding: 8px 12px; height: 42px }
+input, select { margin-top: 5px; width: 100% }
+button, summary { cursor: pointer }
+button { font-weight: 550; color: var(--green) }
+button:disabled { opacity: .48; cursor: default }
+button:hover:not(:disabled), .finding > summary:hover, .finding[open] > summary { background: var(--soft) }
+:focus-visible { outline: 3px solid #427ac1; outline-offset: 2px }
+.finding { border: 1px solid var(--line); border-bottom: none }
+.finding:first-child { border-radius: 10px 10px 0 0 }
+.finding:last-child { border-bottom: 1px solid var(--line); border-radius: 0 0 10px 10px }
+.finding > summary { border-radius: inherit; gap: 16px; padding: 13px 18px }
+.finding > summary::-webkit-details-marker { display: none }
+.finding > summary::before { content: ""; flex: 0 0 7px; height: 7px; transform: rotate(45deg); border: solid var(--green); border-width: 2px 2px 0 0 }
+.finding[open] > summary::before { transform: rotate(135deg) }
+.group { flex: 1; min-width: 0 }
+.group strong { font-weight: 600 }
+small { display: block }
+.finding > p, .finding > h3, .finding > ul { margin: 16px 22px 16px 42px }
+ul { padding-left: 20px; margin: 5px 0 }
+li { margin: .4em 0; font-size: .92rem }
+li::marker, li summary { color: var(--green) }
+.empty { padding: 36px 12px; text-align: center; color: var(--muted) }
+nav { justify-content: center; gap: 20px; margin: 20px 0 }
+footer { margin: 24px 0; padding: 20px 0; border-top: 1px solid var(--line) }
+@media (max-width: 600px) {
+    #metrics div { flex-basis: 50%; border: none; padding: 0 14px }
+    #metrics strong { font-size: 1.25rem }
+    label:first-child { flex-basis: 100% }
+    .tag { max-width: 36%; padding: 4px 6px; text-align: center }
+    .finding > summary { padding: 12px; gap: 10px }
+    .finding > p, .finding > h3, .finding > ul { margin-left: 20px }
+    .bar { gap: 10px }
+}
+@media print {
+    form, button, nav { display: none }
+    .finding { break-inside: avoid }
+}

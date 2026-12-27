@@ -1716,6 +1716,7 @@ dependencies = [
 name = "ripbi-app"
 version = "0.18.2"
 dependencies = [
+ "base64 0.23.1",
  "regex",
  "ripbi-core",
  "ripbi-service",
