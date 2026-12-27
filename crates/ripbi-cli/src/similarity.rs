@@ -1,9 +1,13 @@
 //! Render model comparisons without changing the scan verdict.
+mod summary;
+
 use std::io::{self, Write};
 
 use ripbi_app::similarity::{Comparison, compare};
 
-use crate::{Streams, cli::SimilarityArgs, render::plural, scan::write_skip_notices};
+use crate::{
+    Streams, cli::SimilarityArgs, render::plural, scan::write_skip_notices, style::Palette,
+};
 
 /// Compare all readable pairs and report any input errors.
 pub fn run(args: &SimilarityArgs, streams: &mut Streams<'_>) -> i32 {
@@ -21,32 +25,48 @@ pub fn run(args: &SimilarityArgs, streams: &mut Streams<'_>) -> i32 {
 
 fn inspect(args: &SimilarityArgs, streams: &mut Streams<'_>) -> Result<bool, ripbi_app::ScanError> {
     let result = compare(&std::env::current_dir()?, &args.paths);
-    if !args.quiet {
-        if args.json {
-            serde_json::to_writer_pretty(&mut *streams.out, &result).map_err(io::Error::from)?;
-            writeln!(streams.out)?;
-        } else {
-            for model in &result.models {
-                if let Some(error) = &model.error {
-                    writeln!(streams.err, "error: {} — {error}", model.path.display())?;
-                }
-                write_skip_notices(streams.err, &model.skips)?;
-                if !model.excluded.is_empty() {
-                    writeln!(
-                        streams.err,
-                        "{} — skipped empty or incomplete measures: {}",
-                        model.path.display(),
-                        model.excluded.join(", ")
-                    )?;
-                }
-            }
-            render(streams.out, &result, args.plain)?;
+    let failed = result.models.iter().any(|m| m.error.is_some());
+    if args.quiet {
+        return Ok(failed);
+    }
+    if args.json {
+        serde_json::to_writer_pretty(&mut *streams.out, &result).map_err(io::Error::from)?;
+        writeln!(streams.out)?;
+        return Ok(failed);
+    }
+    for model in &result.models {
+        if let Some(error) = &model.error {
+            writeln!(streams.err, "error: {} — {error}", model.path.display())?;
+        }
+        write_skip_notices(streams.err, &model.skips)?;
+        if !model.excluded.is_empty() {
+            writeln!(
+                streams.err,
+                "{} — skipped empty or incomplete measures: {}",
+                model.path.display(),
+                model.excluded.join(", ")
+            )?;
         }
     }
-    Ok(result.models.iter().any(|m| m.error.is_some()))
+
+    if args.plain {
+        detail(streams.out, &result, true)?;
+    } else {
+        let ink = Palette::detect(streams.stdout_is_tty, args.no_color);
+        crate::pager::write(streams, args.no_input, |out| {
+            if args.verbose {
+                detail(out, &result, false)
+            } else {
+                summary::write(out, &result, &ink)
+            }
+        })?;
+    }
+    Ok(failed)
 }
 
-fn render(out: &mut dyn Write, result: &Comparison, plain: bool) -> io::Result<()> {
+// Keep the full expression inventory and pair evidence in input order for
+// --verbose and the tab-separated records, regardless of summary ranking.
+fn detail(out: &mut dyn Write, result: &Comparison, plain: bool) -> io::Result<()> {
     for (id, model) in result.models.iter().enumerate() {
         if model.error.is_some() {
             continue;
