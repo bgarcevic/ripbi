@@ -18,6 +18,26 @@ is omitted when empty. These objects count as reachable. They never increase
 the finding count or appear in removal output. For incomplete app coverage,
 check `skips.notices` and use `--strict` to fail the scan.
 
+## Declaration locations
+
+Use `ripbi scan --json --declarations` or add `--declarations` to a
+`--json-file` scan to include the optional `declarations` array. The list
+includes live and unused objects. Each record contains `type`, `id`, `path`
+and a one-based `line` pointing to the declaration header. Resolve relative
+paths from the working directory used for the scan. Use both type and ID
+when matching against `unused`.
+
+For example, the miniature PBIP's Total measure is used by a visual and
+still has a declaration entry.
+
+```json
+{"type":"measure","id":"'Sales'[Total]","path":"Mini.SemanticModel/definition/tables/Sales.tmdl","line":5}
+```
+
+The list includes known TMDL and paginated declaration sites. It omits
+objects without an authored location. Source-less formats can return an
+empty list. This option never changes findings or exit status.
+
 ## Workspace consumers
 
 A model saved with [expanded fetch](../fetch.md#expanded-analysis) has an

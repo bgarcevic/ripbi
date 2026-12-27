@@ -1,0 +1,90 @@
+name: VS Code preview
+
+on:
+  pull_request:
+    paths:
+      - "editors/vscode/**"
+      - "crates/ripbi-app/src/json.rs"
+      - "crates/ripbi-app/src/locate.rs"
+      - "crates/ripbi-cli/src/scan.rs"
+      - "crates/ripbi-cli/src/deps.rs"
+      - "crates/ripbi-cli/tests/fixtures/mini-pbip/**"
+      - ".github/workflows/vscode.yml"
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Publish after QA from main only
+        type: choice
+        default: none
+        options: [none, vscode, open-vsx]
+
+permissions:
+  contents: read
+
+jobs:
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --bin rib
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - name: Test the CLI integration and editor host
+        working-directory: editors/vscode
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run package
+          unzip -q ripbi.vsix -d "$RUNNER_TEMP/editor-preview"
+          RIPBI_EXTENSION_PATH="$RUNNER_TEMP/editor-preview/extension" xvfb-run -a npm run test:host
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ripbi-vscode
+          path: editors/vscode/ripbi.vsix
+          if-no-files-found: error
+
+  publish:
+    needs: editor
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.registry != 'none'
+    runs-on: ubuntu-latest
+    environment: vscode-marketplaces
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ripbi-vscode
+          path: editors/vscode
+      - name: Prepare Marketplace CLI
+        if: inputs.registry == 'vscode'
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts
+      - name: Publish reviewed VSIX to VS Code Marketplace
+        if: inputs.registry == 'vscode'
+        working-directory: editors/vscode
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          test -n "$VSCE_PAT"
+          ./node_modules/.bin/vsce publish --packagePath ripbi.vsix
+      - name: Prepare Open VSX CLI
+        if: inputs.registry == 'open-vsx'
+        run: npm install --prefix "$RUNNER_TEMP/registry" --ignore-scripts --no-audit --no-fund ovsx@1.5.0
+      - name: Publish reviewed VSIX to Open VSX
+        if: inputs.registry == 'open-vsx'
+        working-directory: editors/vscode
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          test -n "$OVSX_PAT"
+          "$RUNNER_TEMP/registry/node_modules/.bin/ovsx" publish ripbi.vsix

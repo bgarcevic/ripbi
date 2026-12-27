@@ -108,6 +108,11 @@ fn scan(
     streams: &mut Streams<'_>,
     palette_err: &Palette,
 ) -> Result<i32, ScanError> {
+    if args.declarations && !args.json && args.json_file.is_none() {
+        return Err(ScanError::new(
+            "--declarations requires --json or --json-file.",
+        ));
+    }
     let palette_out = Palette::detect(streams.stdout_is_tty, args.no_color);
     // The stage ticker (human mode on a terminal only), started before
     // target resolution so a slow discovery walk has motion too. For the
@@ -224,8 +229,13 @@ fn scan(
             writeln!(streams.err).map_err(ScanError::from)?;
         }
         if args.json {
-            ripbi_app::json::write_with_sources(streams.out, &output, sources.as_deref())
-                .map_err(ScanError::from)?;
+            ripbi_app::json::write_with_evidence(
+                streams.out,
+                &output,
+                sources.as_deref(),
+                locator.as_ref().filter(|_| args.declarations),
+            )
+            .map_err(ScanError::from)?;
         } else if let Some(locator) = locator.as_ref().filter(|_| args.sarif || args.azure_devops) {
             if args.azure_devops {
                 vso::write(streams.out, &output, locator, cwd)
@@ -315,7 +325,7 @@ fn request(args: &ScanArgs, cwd: &Path) -> ScanRequest {
         // `--sarif` (and `--sarif-file`) and `--azure-devops` need every
         // finding's source file; SARIF also keeps what already existed as
         // suppressed results (issue #142).
-        locate: wants_sarif || args.azure_devops,
+        locate: wants_sarif || args.azure_devops || args.declarations,
         keep_existing: wants_sarif || args.html_file.is_some(),
         compare: None,
     };
@@ -709,7 +719,12 @@ fn write_side_outputs(
     }
     if let Some(path) = &args.json_file {
         write_file("--json-file", path, cwd, |out| {
-            ripbi_app::json::write_with_sources(out, output, sources)
+            ripbi_app::json::write_with_evidence(
+                out,
+                output,
+                sources,
+                locator.filter(|_| args.declarations),
+            )
         })?;
     }
     if let Some(path) = &args.markdown_file {

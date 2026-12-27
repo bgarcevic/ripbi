@@ -27,7 +27,32 @@ pub fn write_with_sources(
     report: &ScanOutput,
     sources: Option<&[ripbi_core::m::sources::Usage]>,
 ) -> io::Result<()> {
+    write_with_evidence(out, report, sources, None)
+}
+
+/// Include optional source and declaration evidence in the version 1 contract.
+///
+/// # Errors
+/// Propagates serialization and stream write failures.
+pub fn write_with_evidence(
+    out: &mut dyn io::Write,
+    report: &ScanOutput,
+    sources: Option<&[ripbi_core::m::sources::Usage]>,
+    locations: Option<&crate::locate::Locator>,
+) -> io::Result<()> {
     let payload = JsonReport {
+        declarations: locations.map(|locator| {
+            locator
+                .declarations()
+                .into_iter()
+                .map(|site| JsonDeclaration {
+                    kind: crate::output::kind_of(&site.id),
+                    id: site.id.to_string(),
+                    path: &site.path,
+                    line: site.line,
+                })
+                .collect()
+        }),
         consumer_coverage: report.consumer_coverage.as_ref(),
         sources,
         schema_version: 1,
@@ -151,7 +176,18 @@ pub fn write_with_sources(
 }
 
 #[derive(Serialize)]
+struct JsonDeclaration<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    id: String,
+    path: &'a std::path::Path,
+    line: usize,
+}
+
+#[derive(Serialize)]
 struct JsonReport<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    declarations: Option<Vec<JsonDeclaration<'a>>>,
     schema_version: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     consumer_coverage: Option<&'a crate::manifest::Analysis>,

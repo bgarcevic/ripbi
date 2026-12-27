@@ -227,6 +227,13 @@ To find model or report measures that repeat a DAX expression, run `ripbi lint`.
 The **Duplicate measures** finding groups the matching names
 with their shared formula so you can review whether to consolidate them.
 
+## VS Code extension (preview)
+
+The [VS Code extension](editors/vscode/README.md) marks unused declarations
+in TMDL files after a save. Click a measure or column's visual count to
+inspect dependencies. The preview requires the matching CLI and a locally
+installed VSIX.
+
 ## Desktop app (experimental)
 
 Open a local model or fetch one from your Power BI tenant. Review the reports

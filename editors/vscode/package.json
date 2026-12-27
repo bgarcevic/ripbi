@@ -1,0 +1,127 @@
+{
+  "name": "ripbi",
+  "displayName": "ripbi for Power BI",
+  "description": "Inspect unused TMDL declarations, visual bindings and model dependencies in Power BI projects.",
+  "version": "0.1.0",
+  "publisher": "bgarcevic",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bgarcevic/ripbi.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://github.com/bgarcevic/ripbi/tree/main/editors/vscode",
+  "bugs": {
+    "url": "https://github.com/bgarcevic/ripbi/issues"
+  },
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Linters",
+    "Visualization"
+  ],
+  "keywords": [
+    "TMDL",
+    "Power BI",
+    "Fabric",
+    "DAX",
+    "PBIR"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "ripbi runs a locally installed executable in the project."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "activationEvents": [
+    "workspaceContains:**/*.SemanticModel/definition/model.tmdl",
+    "onLanguage:tmdl",
+    "workspaceContains:**/*.pbip"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ripbi.scan",
+        "title": "Scan project",
+        "category": "ripbi"
+      },
+      {
+        "command": "ripbi.dependencies",
+        "title": "Show dependencies",
+        "category": "ripbi"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "ripbi.dependencies",
+          "when": "resourceExtname == .tmdl",
+          "group": "navigation@10"
+        },
+        {
+          "command": "ripbi.scan",
+          "when": "resourceExtname == .tmdl || resourceExtname == .pbip || resourceExtname == .pbir",
+          "group": "navigation@11"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ripbi",
+      "properties": {
+        "ripbi.executable": {
+          "type": "string",
+          "scope": "machine",
+          "default": "rib",
+          "description": "Use rib or ripbi from PATH, or an absolute path to the executable."
+        },
+        "ripbi.scanOnSave": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "description": "Refresh diagnostics after saving model and report files."
+        },
+        "ripbi.codeLens": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "description": "Show distinct direct visual and page counts above measures and columns."
+        },
+        "ripbi.debounceMs": {
+          "type": "number",
+          "scope": "resource",
+          "minimum": 100,
+          "maximum": 10000,
+          "default": 500,
+          "description": "Delay before scanning after an edit, in milliseconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p . && node -e \"require('node:fs').copyFileSync('../../LICENSE-MIT', 'LICENSE.txt')\"",
+    "test": "npm run compile && node --test test/results.test.cjs",
+    "test:host": "npm run compile && node test/run.cjs",
+    "package": "vsce package --no-dependencies --out ripbi.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.95.0",
+    "@vscode/test-electron": "2.5.2",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    }
+  }
+}
