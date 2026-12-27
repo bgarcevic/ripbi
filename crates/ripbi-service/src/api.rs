@@ -217,6 +217,50 @@ pub fn is_guid(text: &str) -> bool {
             .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// A workspace dashboard from the Power BI listing.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Dashboard {
+    /// Dashboard ID.
+    pub id: String,
+    /// Dashboard title.
+    pub display_name: String,
+}
+
+/// A pinned tile is a link. The normal response rarely identifies a visual.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Tile {
+    /// Tile ID.
+    pub id: String,
+    /// Model bound by this tile, if exposed.
+    pub dataset_id: Option<String>,
+    /// Report from which the tile was pinned.
+    pub report_id: Option<String>,
+    /// Optional visual identity, when the response supplies it.
+    pub visual_id: Option<String>,
+}
+
+/// Data source metadata returned for a Power BI dataset.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DataSource {
+    /// Connection type.
+    pub datasource_type: String,
+    /// Only the Analysis Services endpoint and catalog, never credentials.
+    pub connection_details: Option<ConnectionDetails>,
+}
+
+/// The endpoint of a composite model source.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConnectionDetails {
+    /// Server, including the workspace path for an XMLA endpoint.
+    pub server: Option<String>,
+    /// Database name or model ID.
+    pub database: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,48 +319,4 @@ mod tests {
         assert!(!is_guid("Sales"));
         assert!(!is_guid("0a1b2c3d-0000-41a4-9808-ABCDEF01234"));
     }
-}
-
-/// A workspace dashboard from the Power BI listing.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Dashboard {
-    /// Dashboard ID.
-    pub id: String,
-    /// Dashboard title.
-    pub display_name: String,
-}
-
-/// A pinned tile is a link. The normal response rarely identifies a visual.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Tile {
-    /// Tile ID.
-    pub id: String,
-    /// Model bound by this tile, if exposed.
-    pub dataset_id: Option<String>,
-    /// Report from which the tile was pinned.
-    pub report_id: Option<String>,
-    /// Optional visual identity, when the response supplies it.
-    pub visual_id: Option<String>,
-}
-
-/// Data source metadata returned for a Power BI dataset.
-#[derive(Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct DataSource {
-    /// Connection type.
-    pub datasource_type: String,
-    /// Only the Analysis Services endpoint and catalog, never credentials.
-    pub connection_details: Option<ConnectionDetails>,
-}
-
-/// The endpoint of a composite model source.
-#[derive(Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ConnectionDetails {
-    /// Server, including the workspace path for an XMLA endpoint.
-    pub server: Option<String>,
-    /// Database name or model ID.
-    pub database: Option<String>,
 }
