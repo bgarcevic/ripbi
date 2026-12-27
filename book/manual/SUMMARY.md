@@ -34,6 +34,7 @@
   - [Validation and known boundaries](scan/boundaries.md)
 - [ripbi lint — check best practices](lint.md)
   - [Lint JSON output](lint-output.md)
+- [ripbi similarity — compare measure expressions](similarity.md)
 - [ripbi inventory — inspect model objects and settings](inventory.md)
 - [ripbi deps — trace dependencies](deps.md)
 - [ripbi filter-paths — follow a filter between tables](filter-paths.md)

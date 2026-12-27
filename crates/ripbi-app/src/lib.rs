@@ -32,6 +32,7 @@ pub mod report;
 pub mod sarif;
 pub mod scan;
 pub mod search;
+pub mod similarity;
 pub mod tx_rm;
 pub mod vso;
 
