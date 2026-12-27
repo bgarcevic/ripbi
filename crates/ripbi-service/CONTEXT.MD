@@ -6,6 +6,13 @@ three steps here: sign-in (`auth.rs`), the downstream and access checks
 and CLI use `ripbi-app::fetch` to coordinate these operations.
 See the [fetch guide](../ripbi-cli/docs/fetch.md) for what the user sees.
 
+The opt-in inventory uses `Service::items`, `group_reports`, `data_sources`,
+`dashboards` and `dashboard_tiles`. Notebook and function exports share the
+definition queue. The workspace and item ID together identify a candidate.
+Reconciliation, temporary parsing and retained evidence live in
+`ripbi-app/src/fetch/consumers/`. Test fixtures use the scripted tenant in
+`ripbi-cli/tests/fetch/expanded.rs`.
+
 ## Rules
 
 - This crate owns communication with the tenant. It returns typed

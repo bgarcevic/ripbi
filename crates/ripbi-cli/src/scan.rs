@@ -205,7 +205,12 @@ fn scan(
             if human && !output.possibly_used.is_empty() {
                 writeln!(
                     streams.err,
-                    "Possibly used by app code ({} retained)",
+                    "Possibly used by {} ({} retained)",
+                    if output.consumer_coverage.is_some() {
+                        "workspace consumers"
+                    } else {
+                        "app code"
+                    },
                     output.possibly_used.len()
                 )?;
                 if !args.summary {
@@ -243,6 +248,9 @@ fn scan(
             render::human_summary(streams.out, &palette_out, &output, broken_only)
                 .map_err(ScanError::from)?;
         } else {
+            if let Some(coverage) = &output.consumer_coverage {
+                crate::fetch::coverage(streams.out, coverage)?;
+            }
             if let Some(rows) = &sources {
                 crate::sources::human(streams.out, rows)?;
             }

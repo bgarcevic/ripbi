@@ -1382,9 +1382,25 @@ fn parse_bool(value: Option<&str>) -> Option<bool> {
     }
 }
 
+fn lineage_tags(node: &Node) -> crate::model::LineageTags {
+    let get = |key| {
+        node.children
+            .iter()
+            .find(|c| c.key == key)
+            .and_then(Node::text)
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+    };
+    crate::model::LineageTags {
+        tag: get("lineageTag"),
+        source: get("sourceLineageTag"),
+    }
+}
+
 fn map_table(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Table {
     let name = unquote(node.name.as_deref().unwrap_or_default());
     let mut table = Table {
+        lineage: lineage_tags(node),
         bpa_ignored_rules: bpa_ignores(node.children.iter(), path, &name, skips),
         name,
         ..Default::default()
@@ -1475,6 +1491,7 @@ fn map_measure(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Measure
         );
     }
     let mut measure = Measure {
+        lineage: lineage_tags(node),
         is_change_detection_measure: node.children.iter().any(|child| {
             child.key == "extendedProperty"
                 && child
@@ -1561,6 +1578,7 @@ fn map_column(node: &Node, path: &Path, skips: &mut Vec<SkipNotice>) -> Column {
         None => ColumnKind::Data,
     };
     let mut column = Column {
+        lineage: lineage_tags(node),
         name: unquote(node.name.as_deref().unwrap_or_default()),
         kind,
         ..Default::default()

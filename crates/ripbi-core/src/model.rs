@@ -99,6 +99,15 @@ impl Default for TabularDatabase {
     }
 }
 
+/// Stable identities used to follow renamed composite-model fields.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LineageTags {
+    /// TOM lineageTag of this object.
+    pub tag: Option<String>,
+    /// TOM sourceLineageTag on a downstream projection.
+    pub source: Option<String>,
+}
+
 /// A table and everything defined on it.
 ///
 /// A calculation-group table carries its synthetic columns (the group's field column
@@ -106,6 +115,8 @@ impl Default for TabularDatabase {
 /// them structurally from data columns.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Table {
+    /// Stable identity of this object and any upstream composite-model source.
+    pub lineage: LineageTags,
     /// A visibility value was supplied but could not be decoded.
     pub unknown_visibility: bool,
     /// Best Practice Analyzer rule IDs suppressed at this exact TOM owner.
@@ -207,6 +218,8 @@ impl Table {
 /// A column of a table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Column {
+    /// Stable identity of this object and any upstream composite-model source.
+    pub lineage: LineageTags,
     /// Column name.
     pub name: String,
     /// Field exposed by the partition query before any model-level rename.
@@ -323,6 +336,8 @@ pub enum ColumnKind {
 /// A DAX measure.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Measure {
+    /// Stable identity of this object and any upstream composite-model source.
+    pub lineage: LineageTags,
     /// Designated polling measure for pages using automatic change detection.
     pub is_change_detection_measure: bool,
     /// The reader recovered only part of the authored expression.
@@ -1623,6 +1638,7 @@ mod tests {
                         },
                     ],
                     measures: vec![Measure {
+                        lineage: Default::default(),
                         is_change_detection_measure: false,
                         incomplete_expression: false,
                         unknown_visibility: false,

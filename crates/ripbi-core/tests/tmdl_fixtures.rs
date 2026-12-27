@@ -42,9 +42,11 @@ fn golden_database() -> TabularDatabase {
         tables: vec![
             Table {
                 name: "Sales".to_string(),
+                lineage: ripbi_core::model::LineageTags { tag: Some("11111111-1111-1111-1111-111111111111".into()), source:None },
                 columns: vec![
                     Column {
                         name: "SalesOrderLineKey".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("33333333-3333-3333-3333-333333333333".into()), source:None },
                         source_column: Some("SalesOrderLineKey".to_owned()),
                         kind: ColumnKind::Data,
                         is_hidden: true,
@@ -52,6 +54,7 @@ fn golden_database() -> TabularDatabase {
                     },
                     Column {
                         name: "Sales Amount".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("44444444-4444-4444-4444-444444444444".into()), source:None },
                         source_column: Some("Sales Amount".to_owned()),
                         kind: ColumnKind::Data,
                         group_by_columns: vec!["SalesOrderLineKey".to_string()],
@@ -59,6 +62,7 @@ fn golden_database() -> TabularDatabase {
                     },
                     Column {
                         name: "Margin %".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("55555555-5555-5555-5555-555555555555".into()), source:None },
                         kind: ColumnKind::Calculated {
                             expression: "DIVIDE([Sales Amount], 10)".to_string(),
                         },
@@ -67,12 +71,14 @@ fn golden_database() -> TabularDatabase {
                     },
                     Column {
                         name: "Supplier Phone".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee".into()), source:None },
                         source_column: Some("Supplier Phone".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
                     Column {
                         name: "DueDateKey".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb".into()), source:None },
                         source_column: Some("DueDateKey".to_owned()),
                         kind: ColumnKind::Data,
                         is_hidden: true,
@@ -80,12 +86,14 @@ fn golden_database() -> TabularDatabase {
                     },
                     Column {
                         name: "YearNum".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("cccccccc-cccc-cccc-cccc-cccccccccccc".into()), source:None },
                         source_column: Some("YearNum".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
                     Column {
                         name: "Month Name".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("dddddddd-dddd-dddd-dddd-dddddddddddd".into()), source:None },
                         source_column: Some("Month Name".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
@@ -94,10 +102,12 @@ fn golden_database() -> TabularDatabase {
                 measures: vec![
                     Measure {
                         name: "Sales".to_string(),
+                        lineage: ripbi_core::model::LineageTags { tag: Some("22222222-2222-2222-2222-222222222222".into()), source:None },
                         expression: "SUM('Sales'[Sales Amount])".to_string(),
                         ..Default::default()
                     },
                     Measure {
+                        lineage: Default::default(),
                         is_change_detection_measure: false,
                         incomplete_expression: false,
                         unknown_visibility: false,
@@ -146,6 +156,7 @@ fn golden_database() -> TabularDatabase {
             },
             Table {
                 name: "Sales Order".to_string(),
+                lineage: ripbi_core::model::LineageTags { tag: Some("88888888-8888-8888-8888-888888888888".into()), source:None },
                 columns: vec![
                     Column {
                         name: "SalesOrder".to_string(),
@@ -185,8 +196,10 @@ fn golden_database() -> TabularDatabase {
             },
             Table {
                 name: "Time Intelligence".to_string(),
+                lineage: ripbi_core::model::LineageTags { tag: Some("99999999-9999-9999-9999-999999999999".into()), source:None },
                 columns: vec![Column {
                     name: "Time Intelligence".to_string(),
+                    lineage: ripbi_core::model::LineageTags { tag: Some("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".into()), source:None },
                     kind: ColumnKind::Data,
                     ..Default::default()
                 }],

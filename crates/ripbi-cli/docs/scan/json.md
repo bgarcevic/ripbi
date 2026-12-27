@@ -13,10 +13,25 @@ Start with `target` and `reports` to confirm what was scanned. Read
 objects. Check `skips.count` and `skips.notices` before treating a result as complete.
 
 The optional top-level `possibly_used` array lists display IDs retained only
-through uncertain app references. It includes transitive dependencies and
+through uncertain app or workspace references. It includes transitive dependencies and
 is omitted when empty. These objects count as reachable. They never increase
 the finding count or appear in removal output. For incomplete app coverage,
 check `skips.notices` and use `--strict` to fail the scan.
+
+## Workspace consumers
+
+A model saved with [expanded fetch](../fetch.md#expanded-analysis) has an
+optional `consumer_coverage` object. Its `workspaces` array lists independently
+inventoried IDs. Each entry in `artifacts` includes the workspace, item,
+type, discovery source (`lineage`, `inventory`, or `both`), status
+(`analyzed`, `inaccessible`, `unsupported`, or `unresolved`), an optional
+reason, and dependency paths back to the selected model. `fields` records
+the additional typed field roots and whether each is only possible. Ordinary
+report fields still come from the downloaded reports. A coverage gap makes
+`consumer_coverage.complete` false and adds an `incomplete_consumer_analysis`
+notice. A successful download can still have gaps.
+
+## Example
 
 The example below illustrates schema version 1. Its field order is stable,
 and later releases can add fields.
