@@ -32,6 +32,7 @@ pub(super) fn visual_facts(container: &Value, visual: &Visual, folder: &str) -> 
         advanced: uses_filter(container, "Advanced"),
         show_all_categories: category_show_all(container),
         hex_colour,
+        ..Default::default()
     }
 }
 

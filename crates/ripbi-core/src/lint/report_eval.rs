@@ -48,11 +48,19 @@ fn page_fact(page: &Page, pbir: bool, field: Field) -> Option<Fact<'_>> {
 fn visual_fact<'a>(
     visual: &'a Visual,
     facts: Option<&VisualFacts>,
+    kind: ReportKind,
     field: Field,
 ) -> Option<Fact<'a>> {
     match field {
         Field::Name => Some(Fact::Text(visual.name.as_str())),
         Field::VisualType => Some(Fact::Text(&visual.visual_type)),
+        Field::HasImplicitAggregation => {
+            let facts = facts?;
+            (!facts.incomplete_aggregations || !facts.aggregations.is_empty())
+                .then_some(Fact::Boolean(!facts.aggregations.is_empty()))
+        }
+        // Legacy layouts only supply the projection facts above.
+        _ if kind == ReportKind::Legacy => None,
         Field::Hidden => facts?.hidden.map(Fact::Boolean),
         Field::ProjectionCount => facts?.projection_count.map(Fact::Count),
         Field::HasAltText => facts?.has_alt_text.map(Fact::Boolean),
@@ -155,15 +163,8 @@ pub fn evaluate_report(rule: &Rule, report: &ReportModel) -> Evaluation {
             }
             for (visual_index, visual) in page.visuals.iter().enumerate() {
                 let facts = page.metadata.visual_facts.get(&visual.name);
-                let matched = rule
-                    .when
-                    .evaluate(&|field| visual_fact(visual, facts, field));
-                result.record(matched, || Hit {
-                    owner: Owner::Visual {
-                        page: page.name.clone(),
-                        visual: visual.name.clone(),
-                    },
-                    label: format!(
+                let label = || {
+                    format!(
                         "{} · {}",
                         page_label(),
                         visual.title.clone().unwrap_or_else(|| format!(
@@ -171,7 +172,49 @@ pub fn evaluate_report(rule: &Rule, report: &ReportModel) -> Evaluation {
                             visual.visual_type,
                             visual_index + 1
                         ))
-                    ),
+                    )
+                };
+                if rule.source() == Some("ripbi") && rule.id == "RIPBI_IMPLICIT_AGGREGATION" {
+                    if facts.is_none_or(|f| f.incomplete_aggregations) {
+                        result.status = CoverageStatus::Incomplete;
+                        result.unknown += 1;
+                        result.reason = Some("A visual has unreadable query projections or an unsupported aggregation. Check its field wells.".into());
+                    } else {
+                        result.checked += 1;
+                    }
+                    for agg in facts.into_iter().flat_map(|f| &f.aggregations) {
+                        let column = crate::ObjectId::Column {
+                            table: agg.table.clone(),
+                            column: agg.column.clone(),
+                        };
+                        let field = format!(
+                            "{} · {}({column})",
+                            agg.role.as_deref().unwrap_or("Unknown well"),
+                            agg.function
+                        );
+                        result.findings.push(Hit {
+                            owner: Owner::Projection {
+                                page: page.name.clone(),
+                                visual: visual.name.clone(),
+                                field: field.clone(),
+                                pointer: agg.pointer.clone(),
+                            },
+                            label: format!("{} · {field}", label()),
+                            suppressions: Vec::new(),
+                            duplicate_group: None,
+                        });
+                    }
+                    continue;
+                }
+                let matched = rule
+                    .when
+                    .evaluate(&|field| visual_fact(visual, facts, report.kind, field));
+                result.record(matched, || Hit {
+                    owner: Owner::Visual {
+                        page: page.name.clone(),
+                        visual: visual.name.clone(),
+                    },
+                    label: label(),
                     suppressions: Vec::new(),
                     duplicate_group: None,
                 });

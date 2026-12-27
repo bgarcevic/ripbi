@@ -49,6 +49,106 @@ fn validate_result(doc: &Value) {
 }
 
 #[test]
+fn implicit_aggregations_preserve_distinct_projection_sites_in_both_layouts() {
+    const ID: &str = "RIPBI_IMPLICIT_AGGREGATION";
+    for legacy in [false, true] {
+        let dir = TempDir::new("aggregation");
+        let source = if legacy {
+            json!({"Source":"s"})
+        } else {
+            json!({"Entity":"Sales"})
+        };
+        let column =
+            |name: &str| json!({"Column":{"Expression":{"SourceRef":source},"Property":name}});
+        let sum =
+            json!({"Aggregation":{"Function":0,"Expression":column("Amount")},"Name":"total"});
+        let count =
+            json!({"Aggregation":{"Function":5,"Expression":column("Order")},"Name":"orders"});
+        let explicit = json!({"Measure":{"Expression":{"SourceRef":source},"Property":"Profit"}});
+        let group = column("Category");
+        if legacy {
+            let query = json!({"From":[{"Name":"s","Entity":"Sales"}],"Select":[sum,count,explicit,group],"OrderBy":[{"Expression":sum}]});
+            let config = json!({"name":"v","singleVisual":{"visualType":"tableEx","prototypeQuery":query,"projections":{"Values":[{"queryRef":"total"},{"queryRef":"orders"}]}}});
+            let command = json!({"Commands":[{"SemanticQueryDataShapeCommand":{"Query":query}}]});
+            dir.write("Test.Report/report.json",&json!({"sections":[{"name":"p","displayName":"Overview","visualContainers":[{"config":config.to_string(),"query":command.to_string()}]}]}).to_string());
+        } else {
+            dir.write("Test.Report/definition/report.json", "{}");
+            dir.write(
+                "Test.Report/definition/pages/Page/page.json",
+                r#"{"name":"p","displayName":"Overview"}"#,
+            );
+            let visual = json!({"name":"v","visual":{"visualType":"tableEx","query":{"queryState":{"Values":{"projections":[{"field":sum},{"field":count},{"field":explicit},{"field":group}]}},"sortDefinition":{"sort":[{"field":sum,"direction":"Ascending"}]}}}});
+            dir.write(
+                "Test.Report/definition/pages/Page/visuals/Card/visual.json",
+                &visual.to_string(),
+            );
+        }
+        let args = ["Test.Report", "--enable-rule", ID, "--json"];
+        let result = document(cli(&dir, &args, 1));
+        validate_result(&result);
+        let rows = result["findings"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for (row, expected) in rows
+            .iter()
+            .zip(["Count('Sales'[Order])", "Sum('Sales'[Amount])"])
+        {
+            assert_eq!(row["rule_id"], ID);
+            assert_eq!(row["owner"], format!("p/v/Values · {expected}"));
+            assert!(row["label"].as_str().unwrap().contains("Overview"));
+            let file = std::fs::read(row["location"]["path"].as_str().unwrap()).unwrap();
+            let raw: Value = serde_json::from_slice(&file).unwrap();
+            let pointer = row["location"]["pointer"].as_str().unwrap();
+            assert!(raw.pointer(pointer).is_some(), "{pointer}");
+            assert!(pointer.ends_with(if legacy {
+                "/config"
+            } else {
+                "/field/Aggregation"
+            }));
+        }
+        let sarif = document(cli(
+            &dir,
+            &["Test.Report", "--enable-rule", ID, "--sarif"],
+            1,
+        ));
+        assert_eq!(
+            sarif["runs"][0]["results"][0]["properties"]["jsonPointer"],
+            rows[0]["location"]["pointer"]
+        );
+        dir.write(
+            "ripbi.toml",
+            &format!("[lint.rules.{ID}]\nignore=['p/v']\n"),
+        );
+        let ignored = document(cli(&dir, &args, 0));
+        assert_eq!(ignored["suppressed"], 2);
+    }
+}
+
+#[test]
+fn unknown_aggregation_function_marks_coverage_incomplete_without_guessing() {
+    let dir = TempDir::new("aggregation-drift");
+    dir.write("Test.Report/definition/report.json", "{}");
+    dir.write(
+        "Test.Report/definition/pages/p/page.json",
+        r#"{"name":"p"}"#,
+    );
+    dir.write("Test.Report/definition/pages/p/visuals/v/visual.json",r#"{"name":"v","visual":{"visualType":"card","query":{"queryState":{"Y":{"projections":[{"field":{"Aggregation":{"Function":99,"Expression":{"Column":{"Expression":{"SourceRef":{"Entity":"Sales"}},"Property":"Amount"}}}}}]}}}}}"#);
+    let id = "RIPBI_IMPLICIT_AGGREGATION";
+    let result = document(cli(
+        &dir,
+        &["Test.Report", "--enable-rule", id, "--json", "--strict"],
+        2,
+    ));
+    assert_eq!(result["findings"], json!([]));
+    let coverage = result["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["rule_id"] == id)
+        .unwrap();
+    assert_eq!(coverage["status"], "incomplete");
+}
+
+#[test]
 fn cli_reports_expected_owners_source_locations_and_verdicts() {
     let dir = project("lint-owners");
     let report = document(cli(&dir, &["Lint.pbip", "--json", "--fail-on", "info"], 1));
@@ -454,7 +554,7 @@ fn profiles_select_the_pinned_catalogs_and_preserve_explicit_overrides() {
     assert_eq!(essential, documented, "give each default rule a rationale");
     assert!(essential.is_subset(&full) && essential.len() < full.len());
     assert_eq!(full, pinned);
-    assert_eq!(full.len(), 85);
+    assert_eq!(full.len(), 86);
     dir.write("personal/ripbi/lint.toml", "[lint]\nprofile='minimal'\n");
     let personal = document(cli(&dir, &["rules", "--json"], 0));
     assert_eq!(personal["profile"], "minimal");

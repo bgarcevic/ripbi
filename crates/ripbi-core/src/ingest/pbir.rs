@@ -107,7 +107,7 @@ mod lint_facts;
 /// Aggregation function names by PBIR `Function` code
 /// (`semanticQuery` `QueryAggregateFunction`). An unknown code keeps the inner
 /// reference with `function: None` — the code is diagnostics only.
-const AGGREGATION_FUNCTIONS: [&str; 9] = [
+pub(super) const AGGREGATION_FUNCTIONS: [&str; 9] = [
     "Sum",
     "Average",
     "DistinctCount",
@@ -681,7 +681,8 @@ fn visuals(
         };
         let folder_name = folder_name(&visual_folder);
         if let Some(visual) = visual(&value, folder_name, &mut ctx) {
-            let facts = lint_facts::visual_facts(&value, &visual, folder_name);
+            let mut facts = lint_facts::visual_facts(&value, &visual, folder_name);
+            super::aggregations::pbir(&value, &mut facts);
             if metadata
                 .visual_facts
                 .insert(visual.name.clone(), facts)

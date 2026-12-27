@@ -15,6 +15,7 @@
 //! ignore list, lives in `docs/formats.md`.
 
 mod abf;
+mod aggregations;
 mod app;
 mod archive;
 mod bpa;

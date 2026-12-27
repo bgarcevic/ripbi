@@ -63,6 +63,17 @@ pub enum Owner {
         /// Visual ID within the page.
         visual: NameKey,
     },
+    /// One projected field, keyed by its well and expression rather than its array index.
+    Projection {
+        /// Containing page ID.
+        page: NameKey,
+        /// Visual ID within the page.
+        visual: NameKey,
+        /// Stable role and field description.
+        field: String,
+        /// Location relative to the visual container.
+        pointer: String,
+    },
     /// A report's declared public custom visual identifier.
     CustomVisual(NameKey),
 }
@@ -75,6 +86,12 @@ impl fmt::Display for Owner {
             Self::Report => f.write_str("report"),
             Self::ReportMeasure(name) => write!(f, "report measure {}", name.quoted()),
             Self::Page(id) | Self::CustomVisual(id) => f.write_str(id.as_str()),
+            Self::Projection {
+                page,
+                visual,
+                field,
+                ..
+            } => write!(f, "{}/{}/{field}", page.as_str(), visual.as_str()),
             Self::Visual { page, visual } => write!(f, "{}/{}", page.as_str(), visual.as_str()),
         }
     }
