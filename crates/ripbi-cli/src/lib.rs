@@ -15,6 +15,7 @@ pub mod inventory;
 pub mod lint;
 mod mcp;
 pub mod notify;
+mod pager;
 pub mod picker;
 pub mod progress;
 pub mod render;

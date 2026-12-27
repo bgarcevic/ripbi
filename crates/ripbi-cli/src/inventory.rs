@@ -1,6 +1,5 @@
 //! Human and tab-separated views of the semantic model inventory.
 use std::io::{self, Write};
-use std::process::{Command, Stdio};
 
 use ripbi_app::ScanError;
 use ripbi_app::inventory::{self, Inventory, Metadata};
@@ -79,53 +78,25 @@ fn inspect(
     }
     writeln!(streams.err)?;
     let ink = Palette::detect(streams.stdout_is_tty, args.no_color);
-    let mut text = Vec::new();
-    human(&mut text, &result, args.summary, &ink)?;
-    if let Some(duration) = elapsed {
-        write!(text, "  {}", ink.dim(&format_elapsed(duration)))?;
-    }
-    writeln!(text)?;
-    if args.summary && streams.stdout_is_tty && !result.objects.is_empty() {
-        writeln!(
-            text,
-            "{}",
-            ink.dim("Replace --summary with --type partition,relationship to inspect settings.")
-        )?;
-    }
-    if streams.stdin_is_tty
-        && streams.stdout_is_tty
-        && !args.no_input
-        && text.iter().filter(|&&b| b == b'\n').count() > 24
-        && page(&text)?
-    {
-        return Ok(());
-    }
-    streams.out.write_all(&text)?;
+    let hint = args.summary && streams.stdout_is_tty && !result.objects.is_empty();
+    crate::pager::write(streams, args.no_input, |out| {
+        human(out, &result, args.summary, &ink)?;
+        if let Some(duration) = elapsed {
+            write!(out, "  {}", ink.dim(&format_elapsed(duration)))?;
+        }
+        writeln!(out)?;
+        if hint {
+            writeln!(
+                out,
+                "{}",
+                ink.dim(
+                    "Replace --summary with --type partition,relationship to inspect settings."
+                )
+            )?;
+        }
+        Ok(())
+    })?;
     Ok(())
-}
-
-// Keep pagination out of pipes and machine formats. Fall back to stdout
-// when less is unavailable, including on a stock Windows installation.
-fn page(text: &[u8]) -> io::Result<bool> {
-    let mut command = match std::env::var("PAGER") {
-        Ok(pager) if pager.is_empty() || pager == "cat" => return Ok(false),
-        Ok(pager) => Command::new(pager),
-        Err(_) => Command::new("less"),
-    };
-    if command.get_program() == "less" {
-        command.arg("-FIRX");
-    }
-    let Ok(mut child) = command.stdin(Stdio::piped()).spawn() else {
-        return Ok(false);
-    };
-    let result = child.stdin.take().map(|mut input| input.write_all(text));
-    let status = child.wait()?;
-    if let Some(Err(e)) = result
-        && e.kind() != io::ErrorKind::BrokenPipe
-    {
-        return Err(e);
-    }
-    Ok(status.success())
 }
 
 fn clean(s: &str) -> String {
