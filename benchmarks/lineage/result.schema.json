@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ripbi differential lineage results",
+  "type": "object",
+  "required": ["schema_version", "corpus_sha256", "labels_sha256", "environment", "tools"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "corpus_sha256": {"$ref": "#/$defs/digest"},
+    "labels_sha256": {"$ref": "#/$defs/digest"},
+    "environment": {
+      "type": "object",
+      "required": ["revision", "python", "rustc", "system", "architecture", "binary_sha256", "cargo_lock_sha256"],
+      "properties": {
+        "revision": {"type": ["string", "null"]},
+        "python": {"type": "string"},
+        "rustc": {"type": ["string", "null"]},
+        "system": {"type": "string"},
+        "architecture": {"type": "string"},
+        "binary_sha256": {"$ref": "#/$defs/digest"},
+        "cargo_lock_sha256": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "tools": {
+      "type": "object",
+      "required": ["ripbi"],
+      "properties": {"ripbi": {"$ref": "#/$defs/tool"}, "impactiq": {"$ref": "#/$defs/tool"}},
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "size": {"type": ["number", "null"], "minimum": 0},
+    "names": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "pairs": {
+      "type": "array", "uniqueItems": true,
+      "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}}
+    },
+    "metric": {
+      "type": "object",
+      "required": ["true_positive", "false_positive", "false_negative", "expected", "observed",
+                   "unsupported_expected", "missed_in_scope", "precision", "recall", "accuracy_over_union"],
+      "properties": {
+        "true_positive": {"type": "integer", "minimum": 0},
+        "false_positive": {"type": "integer", "minimum": 0},
+        "false_negative": {"type": "integer", "minimum": 0},
+        "expected": {"type": "integer", "minimum": 0},
+        "observed": {"type": "integer", "minimum": 0},
+        "unsupported_expected": {"type": "integer", "minimum": 0},
+        "missed_in_scope": {"type": "integer", "minimum": 0},
+        "precision": {"$ref": "#/$defs/rate"},
+        "recall": {"$ref": "#/$defs/rate"},
+        "accuracy_over_union": {"$ref": "#/$defs/rate"}
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "required": ["consumers", "direct", "indirect", "possible_edges", "gaps"],
+      "properties": {
+        "consumers": {"$ref": "#/$defs/metric"},
+        "direct": {"$ref": "#/$defs/metric"},
+        "indirect": {"$ref": "#/$defs/metric"},
+        "possible_edges": {"$ref": "#/$defs/metric"},
+        "gaps": {"$ref": "#/$defs/metric"},
+        "elapsed_ms": {"$ref": "#/$defs/size"},
+        "peak_bytes": {"$ref": "#/$defs/size"},
+        "unsupported_cases": {"$ref": "#/$defs/names"},
+        "usage": {
+          "type": "object",
+          "properties": {
+            "false_unused": {"type": "integer", "minimum": 0},
+            "false_usage": {"type": "integer", "minimum": 0},
+            "correct": {"type": "integer", "minimum": 0},
+            "denominator": {"type": "integer", "minimum": 0},
+            "missing": {"type": "integer", "minimum": 0},
+            "accuracy": {"$ref": "#/$defs/rate"},
+            "expected_confirmed": {"type": "integer", "minimum": 0},
+            "expected_unused": {"type": "integer", "minimum": 0},
+            "expected_unresolved": {"type": "integer", "minimum": 0},
+            "expected_possible": {"type": "integer", "minimum": 0},
+            "false_unused_rate": {"$ref": "#/$defs/rate"},
+            "false_usage_rate": {"$ref": "#/$defs/rate"},
+            "semantic_differences": {"type": "integer", "minimum": 0},
+            "unscored": {"type": "integer", "minimum": 0}
+          },
+          "required": ["false_unused", "false_usage", "correct", "denominator", "missing", "accuracy",
+                       "expected_confirmed", "expected_unused", "expected_unresolved", "expected_possible",
+                       "false_unused_rate", "false_usage_rate", "semantic_differences", "unscored"]
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": ["usage", "consumers", "direct", "indirect", "possible_edges", "gaps"],
+      "properties": {
+        "usage": {
+          "type": "object",
+          "additionalProperties": {"enum": ["confirmed", "possible", "unused", "unresolved", "unsupported"]}
+        },
+        "consumers": {"$ref": "#/$defs/names"},
+        "direct": {"$ref": "#/$defs/pairs"},
+        "indirect": {"$ref": "#/$defs/pairs"},
+        "possible_edges": {"$ref": "#/$defs/pairs"},
+        "gaps": {"$ref": "#/$defs/names"},
+        "status": {"enum": ["observed", "partial", "unsupported"]},
+        "elapsed_ms": {"$ref": "#/$defs/size"},
+        "peak_bytes": {"$ref": "#/$defs/size"}
+      }
+    },
+    "difference": {
+      "type": "object",
+      "required": ["missing", "unexpected"],
+      "properties": {
+        "missing": {"type": "array", "uniqueItems": true},
+        "unexpected": {"type": "array", "uniqueItems": true}
+      }
+    },
+    "case": {
+      "type": "object",
+      "required": ["matches_labels", "expected", "observed", "metrics", "evidence"],
+      "properties": {
+        "matches_labels": {"type": "boolean"},
+        "expected": {"$ref": "#/$defs/observation"},
+        "observed": {"$ref": "#/$defs/observation"},
+        "metrics": {"$ref": "#/$defs/metrics"},
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "mismatched": {"$ref": "#/$defs/names"},
+            "false_unused": {"$ref": "#/$defs/names"},
+            "false_usage": {"$ref": "#/$defs/names"},
+            "missing": {"$ref": "#/$defs/names"},
+            "unscored": {"$ref": "#/$defs/names"},
+            "semantic_differences": {"$ref": "#/$defs/names"},
+            "uncertain": {"$ref": "#/$defs/names"},
+            "correct": {"$ref": "#/$defs/names"},
+            "consumers": {"$ref": "#/$defs/difference"},
+            "direct": {"$ref": "#/$defs/difference"},
+            "indirect": {"$ref": "#/$defs/difference"},
+            "possible_edges": {"$ref": "#/$defs/difference"},
+            "gaps": {"$ref": "#/$defs/difference"}
+          },
+          "required": ["mismatched", "false_unused", "false_usage", "missing", "unscored",
+                       "consumers", "direct", "indirect", "possible_edges", "gaps"]
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "required": ["matches_labels", "version", "semantics", "summary", "cases"],
+      "properties": {
+        "matches_labels": {"type": "boolean"},
+        "version": {"type": "string"},
+        "semantics": {"enum": ["consumer_reachability", "any_reference", "unspecified"]},
+        "summary": {"$ref": "#/$defs/metrics"},
+        "cases": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/case"}}
+      }
+    }
+  }
+}

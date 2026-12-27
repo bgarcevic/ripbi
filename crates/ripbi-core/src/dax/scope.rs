@@ -60,6 +60,46 @@ pub(crate) fn bind_query<'s>(
     analyze_text(db, index, text, None, None, None).0
 }
 
+/// MEASURE declarations in the DEFINE block override model measures for
+/// this query alone. Reuse the extractor's decoded identities so comments,
+/// quoted table names and doubled brackets have the usual meaning.
+fn query_measures(
+    tokens: &[Token<'_>],
+    refs: &[RawRef<'_>],
+    index: &ModelIndex,
+) -> HashSet<crate::FieldRef> {
+    let declarations: HashSet<_> = tokens
+        .windows(4)
+        .take_while(|w| !w[0].text.eq_ignore_ascii_case("EVALUATE"))
+        .filter(|w| {
+            w[0].text.eq_ignore_ascii_case("MEASURE")
+                && matches!(w[1].kind, K::Identifier | K::QuotedTable)
+                && w[2].kind == K::BracketName
+                && w[3].text == "="
+        })
+        .map(|w| w[1].start)
+        .collect();
+    let mut locals = HashSet::new();
+    for raw in refs {
+        if let RawRef::Field {
+            table: Some(table),
+            span,
+            ..
+        } = raw
+            && declarations.contains(&span.start)
+            && index.resolve_table(&unescape_name(table)).is_some()
+            && let Some(field) = raw.to_field_ref()
+        {
+            locals.insert(crate::FieldRef {
+                name: field.name.clone(),
+                table: None,
+            });
+            locals.insert(field);
+        }
+    }
+    locals
+}
+
 fn analyze_text<'s>(
     db: &TabularDatabase,
     index: &ModelIndex,
@@ -71,7 +111,17 @@ fn analyze_text<'s>(
     let mut tokens = tokenize(text);
     tokens.retain(|t| t.kind != K::Comment);
     let refs = refs::extract(&tokens);
+    let locals = if kind.is_none()
+        && tokens
+            .first()
+            .is_some_and(|t| t.text.eq_ignore_ascii_case("DEFINE"))
+    {
+        query_measures(&tokens, &refs, index)
+    } else {
+        HashSet::new()
+    };
     if report_measures.is_none()
+        && locals.is_empty()
         && !refs
             .iter()
             .any(|r| matches!(r, RawRef::Field { table: None, .. }))
@@ -87,7 +137,7 @@ fn analyze_text<'s>(
         &tokens,
         matches!(kind, Some(Kind::CalculatedColumn | Kind::RlsFilter)),
     );
-    let bindings: Vec<_> =
+    let mut bindings: Vec<_> =
         refs.into_iter()
             .map(|raw| {
                 if let RawRef::Field {
@@ -130,6 +180,33 @@ fn analyze_text<'s>(
                 bind(db, index, default_table, raw)
             })
             .collect();
+    if !locals.is_empty() {
+        for binding in &mut bindings {
+            if binding
+                .raw()
+                .to_field_ref()
+                .is_some_and(|field| locals.contains(&field))
+            {
+                // In an iterator a real row column can still be a candidate.
+                // Keep those candidates when the measure name is shadowed.
+                match binding {
+                    Binding::Bound { targets, .. }
+                    | Binding::UnknownRow {
+                        candidates: targets,
+                        ..
+                    } => {
+                        targets.retain(|id| !matches!(id, crate::ObjectId::Measure { .. }));
+                    }
+                    Binding::Unresolved { .. } | Binding::Local { .. } => {}
+                }
+                if binding.targets().is_empty() {
+                    *binding = Binding::Local {
+                        raw: binding.raw().clone(),
+                    };
+                }
+            }
+        }
+    }
     let invalid = report_measures.map_or_else(Vec::new, |measures| {
         syntax.invalid_arguments(
             text,

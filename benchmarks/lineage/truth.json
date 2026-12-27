@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "columns": ["sales.amount", "sales.promo", "sales.retired"],
+  "measures": ["sales.gross", "sales.net", "sales.archive", "sales.retired rollup"],
+  "direct": [
+    ["sales.gross", "sales.amount"],
+    ["sales.net", "sales.gross"],
+    ["sales.net", "sales.promo"],
+    ["sales.archive", "sales.retired"],
+    ["sales.retired rollup", "sales.archive"]
+  ],
+  "indirect": [
+    ["sales.net", "sales.amount"],
+    ["sales.retired rollup", "sales.retired"]
+  ],
+  "cases": {
+    "pbir/books": {
+      "why": "Two cards bind Net. Neither a string nor a comment in its DAX brings the Archive chain to life.",
+      "consumers": ["@cards"],
+      "direct": [["@cards", "sales.net"]],
+      "indirect": [["@cards", "sales.gross"], ["@cards", "sales.amount"], ["@cards", "sales.promo"]],
+      "confirmed": ["sales.net", "sales.gross", "sales.amount", "sales.promo"],
+      "unused": ["sales.retired", "sales.archive", "sales.retired rollup"]
+    },
+    "legacy/books": {
+      "why": "The embedded legacy prototype query binds Gross via its source alias.",
+      "consumers": ["@overview"],
+      "direct": [["@overview", "sales.gross"]],
+      "indirect": [["@overview", "sales.amount"]],
+      "confirmed": ["sales.gross", "sales.amount"],
+      "unused": ["sales.net", "sales.promo", "sales.retired", "sales.archive", "sales.retired rollup"]
+    },
+    "paired/east": {
+      "why": "Both models use identical field names. The manifest limits the extra app to East.",
+      "consumers": ["@eastcard", "@eastonly"],
+      "direct": [["@eastcard", "sales.net"], ["@eastonly", "sales.retired"]],
+      "indirect": [["@eastcard", "sales.gross"], ["@eastcard", "sales.amount"], ["@eastcard", "sales.promo"]],
+      "confirmed": ["sales.net", "sales.gross", "sales.amount", "sales.promo", "sales.retired"],
+      "unused": ["sales.archive", "sales.retired rollup"]
+    },
+    "paired/west": {
+      "why": "Only the West card names Archive. Its downstream Retired Rollup has no consumer.",
+      "consumers": ["@westcard"],
+      "direct": [["@westcard", "sales.archive"]],
+      "indirect": [["@westcard", "sales.retired"]],
+      "confirmed": ["sales.archive", "sales.retired"],
+      "unused": ["sales.net", "sales.gross", "sales.amount", "sales.promo", "sales.retired rollup"]
+    },
+    "scopes/books": {
+      "why": "The app's query defines Local and shadows Archive. Only the reference to Net leaves this scope.",
+      "consumers": ["@static"],
+      "direct": [["@static", "sales.net"]],
+      "indirect": [["@static", "sales.gross"], ["@static", "sales.amount"], ["@static", "sales.promo"]],
+      "confirmed": ["sales.net", "sales.gross", "sales.amount", "sales.promo"],
+      "unused": ["sales.retired", "sales.archive", "sales.retired rollup"]
+    },
+    "dynamic/books": {
+      "why": "A runtime index selects Amount or Promo from a finite catalog. Neither is confirmed.",
+      "consumers": ["@chooser"],
+      "direct": [],
+      "indirect": [],
+      "possible_edges": [["@chooser", "sales.amount"], ["@chooser", "sales.promo"]],
+      "possible": ["sales.promo", "sales.amount"],
+      "unused": ["sales.net", "sales.gross", "sales.retired", "sales.archive", "sales.retired rollup"],
+      "gaps": ["dynamic:@chooser"]
+    },
+    "bundle/books": {
+      "why": "The production module passes its exported Amount query through a bracket call.",
+      "consumers": ["@build"],
+      "direct": [["@build", "sales.amount"]],
+      "indirect": [],
+      "confirmed": ["sales.amount"],
+      "unused": ["sales.net", "sales.gross", "sales.promo", "sales.retired", "sales.archive", "sales.retired rollup"]
+    },
+    "snapshot/books": {
+      "why": "A Python snapshot builder requests Gross. The saved output is never executed.",
+      "consumers": ["@publisher"],
+      "direct": [["@publisher", "sales.gross"]],
+      "indirect": [["@publisher", "sales.amount"]],
+      "confirmed": ["sales.gross", "sales.amount"],
+      "unused": ["sales.net", "sales.promo", "sales.retired", "sales.archive", "sales.retired rollup"]
+    },
+    "agent/books": {
+      "why": "Only the published Books source is in scope. Examples and instructions are possible uses.",
+      "consumers": ["@assistant.dataagent"],
+      "direct": [],
+      "indirect": [],
+      "possible_edges": [["@assistant.dataagent", "sales.gross"], ["@assistant.dataagent", "sales.promo"]],
+      "possible": ["sales.promo", "sales.gross", "sales.amount"],
+      "unused": ["sales.net", "sales.retired", "sales.archive", "sales.retired rollup"]
+    },
+    "opaque/books": {
+      "why": "Promo is literal. An additional arbitrary runtime statement makes all other usage verdicts unknowable.",
+      "consumers": ["@unknown"],
+      "direct": [["@unknown", "sales.promo"]],
+      "indirect": [],
+      "confirmed": ["sales.promo"],
+      "unresolved": ["sales.net", "sales.gross", "sales.amount", "sales.retired", "sales.archive", "sales.retired rollup"],
+      "gaps": ["dynamic:@unknown"]
+    },
+    "broken/books": {
+      "why": "One card names a non-existent measure. The other still binds Net.",
+      "consumers": ["@stale"],
+      "direct": [["@stale", "sales.net"]],
+      "indirect": [["@stale", "sales.gross"], ["@stale", "sales.amount"], ["@stale", "sales.promo"]],
+      "confirmed": ["sales.net", "sales.gross", "sales.amount", "sales.promo"],
+      "unused": ["sales.retired", "sales.archive", "sales.retired rollup"],
+      "gaps": ["missing:sales.missing"]
+    }
+  }
+}
