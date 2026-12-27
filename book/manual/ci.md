@@ -57,6 +57,22 @@ on skip notices, replace the action step with this one.
 
 ## Azure Pipelines
 
+The [RipbiScan@1 preview](https://github.com/bgarcevic/ripbi/tree/main/ci/azure-pipelines)
+packages a Node.js task for organizations that install the VSIX. It can
+compare a pull request, log issues and publish SARIF without Bash or a
+GitHub service connection to the template repository.
+
+```yaml
+steps:
+  - checkout: self
+  - task: RipbiScan@1
+    name: ripbi
+    inputs:
+      path: Sales.pbip
+```
+
+### Use the YAML template without an extension
+
 Save this as `azure-pipelines.yml`. It uses the template from this repository.
 
 ```yaml

@@ -201,6 +201,65 @@ jobs:
             --generate-notes \
             --verify-tag
 
+  # Always package the task for review. A maintainer can enable Marketplace
+  # publishing once the publisher ID and protected environment are set up.
+  azure-task:
+    name: Package Azure Pipelines task
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ci/azure-pipelines/package-lock.json
+      - working-directory: ci/azure-pipelines
+        env:
+          RIPBI_TASK_PATCH: ${{ github.run_number }}
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ripbi-azure-pipelines
+          path: ci/azure-pipelines/dist/ripbi-azure.vsix
+          if-no-files-found: error
+
+  publish-azure-task:
+    needs: azure-task
+    if: vars.RIPBI_PUBLISH_AZURE_TASK == 'true'
+    runs-on: ubuntu-latest
+    environment: azure-devops-marketplace
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ripbi-azure-pipelines
+          path: ci/azure-pipelines/dist
+      - run: npm ci --ignore-scripts
+        working-directory: ci/azure-pipelines
+      - name: Publish reviewed VSIX
+        working-directory: ci/azure-pipelines
+        env:
+          TFX_TOKEN: ${{ secrets.RIPBI_AZURE_MARKETPLACE_PAT }}
+        run: |
+          test -n "$TFX_TOKEN"
+          ./node_modules/.bin/tfx extension publish --vsix dist/ripbi-azure.vsix --token "$TFX_TOKEN" --no-prompt
+
   # Mirrors ci/github-action to bgarcevic/ripbi-action (issue #143): the
   # Marketplace wants the action alone at a repository root, with no
   # workflows, so it is developed and tested here and copied there on each
