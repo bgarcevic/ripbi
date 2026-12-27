@@ -117,6 +117,67 @@ If the model itself is not exportable, `fetch` stops with exit `2`. If some repo
 are not, an interactive run asks `Continue with the readable reports? [y/N]`; a
 non-interactive one refuses with exit `2` unless `--allow-incomplete` is given.
 
+## Reviewing a workspace
+
+Select the root workspace explicitly. You can list the roots before
+exporting anything and use a model ID to distinguish duplicate names.
+
+```sh
+ripbi fetch --workspace Finance --all-models --dry-run
+ripbi fetch --workspace Finance --all-models --model-filter 'Sales*' --dry-run --json
+ripbi fetch --workspace Finance --all-models --model-filter 'Sales*' --scan --strict --json -o reviews > finance.json
+```
+
+Repeat `--model-filter` to combine model IDs and case-insensitive name
+patterns (`*` for any sequence, `?` for one character). Each model appears
+once. An empty workspace returns a successful empty review. An explicit
+filter that matches nothing gives an error. The preview needs the workspace
+and model listings only. It writes no files and starts no exports.
+
+This uses the normal workspace access and report permissions for each
+model. It needs no tenant administrator scan. Use `--inventory` or
+`--include-downstream` to widen consumer coverage for those roots.
+A review processes one model at a time, follows service throttling, and
+reuses successful listings and definitions in a bounded in-memory cache
+that expires when the review ends.
+
+### Results and CI
+
+The review writes `<out>/<workspace-id>/workspace.json`. The output parent
+defaults to `ripbi-workspaces`. Each model has its own `<model-id>/` project
+there. With `--json`, stdout carries the same version 1 summary, suitable for
+a notebook or a CI artifact. Forecasts go to stderr. For example, read the
+file from the previous command in Python.
+
+```python
+import json
+from pathlib import Path
+
+review = json.loads(Path("finance.json").read_text())
+folder = Path(review["index"]).parent
+for model in review["models"]:
+    print(model["name"], model["id"], model["status"], model["gaps"])
+    if model["detail"]:
+        details = json.loads((folder / model["detail"]).read_text())
+        print(details["summary"]["unused"])
+```
+
+- `totals` counts selected and scanned models, models without reports,
+  failures, models with gaps and the combined unused and broken findings.
+  Broken counts include report bindings and model artifacts.
+- Each `models` row carries its name, ID, status, counts, gaps, error and
+  relative paths to the manifest and scan JSON when available. `planned`,
+  `no_reports` and `failed` rows have null finding counts. A failed rerun never
+  links to an old scan. Inspect the current index before opening older files.
+- A readable model still gets its own results when another fails. As with
+  a single fetch, `--allow-incomplete` accepts missing reports. Check the
+  resulting gaps. `--strict` makes coverage gaps, including models without
+  reports, fail the review.
+- Exit 2 (`incomplete`) takes precedence for a model failure or strict coverage
+  gap. Otherwise any unused or broken finding gives exit 1 (`findings`).
+  Exit 0 (`clean`) means no gating findings. Invalid selections or a failed
+  workspace lookup also return 2 before a review is available.
+
 ## Expanded analysis
 
 Start with the model's downstream relations. Add an independent inventory
@@ -280,4 +341,5 @@ nothing. With `--scan`, the scan's own output follows on the same streams.
 | `0` | Fetched (or forecast, with `--dry-run`), including an incomplete set that `--allow-incomplete` or the prompt accepted |
 | `2` | Usage, sign-in, network, or permission error; an incomplete set not accepted; a declined prompt |
 
-With `--scan`, a successful fetch returns the scan's exit code instead.
+With `--scan`, a successful single-model fetch returns the scan's exit code.
+For `--all-models`, see [workspace results](#results-and-ci).

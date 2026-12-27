@@ -1,6 +1,8 @@
 //! [`Service`]: authenticated, retrying, paging calls to the Fabric and
 //! Power BI REST APIs, and the fire-then-poll definition download.
 
+mod batch;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -72,7 +74,7 @@ pub enum Direction {
 }
 
 /// The item types with a definition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DefinitionKind {
     /// A Fabric notebook.
     Notebook,
@@ -91,7 +93,7 @@ pub enum DefinitionKind {
 }
 
 /// One definition to download.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DefinitionRequest {
     /// The item type.
     pub kind: DefinitionKind,
@@ -153,6 +155,7 @@ pub struct Service {
     endpoints: Endpoints,
     cancelled: Option<Arc<AtomicBool>>,
     cache: RefCell<HashMap<Audience, Secret>>,
+    batch_cache: RefCell<Option<batch::Cache>>,
 }
 
 impl Service {
@@ -166,6 +169,7 @@ impl Service {
             endpoints: Endpoints::default(),
             cancelled: None,
             cache: RefCell::default(),
+            batch_cache: RefCell::default(),
         }
     }
 
@@ -609,8 +613,16 @@ impl Service {
                 if self.check_cancelled().is_err() {
                     break 'batch;
                 }
+                let cached =
+                    self.batch_cache.borrow().as_ref().and_then(|cache| {
+                        cache.definitions.get(&requests[next].cache_key()).cloned()
+                    });
                 let now = self.clock.now();
-                slots[next] = match self.start_definition(&requests[next]) {
+                let started = cached.map_or_else(
+                    || self.start_definition(&requests[next]),
+                    |d| Ok(Started::Done(d)),
+                );
+                slots[next] = match started {
                     Ok(Started::Pending {
                         location,
                         retry_after,
@@ -689,6 +701,13 @@ impl Service {
                 }
             }
         }
+        if let Some(cache) = self.batch_cache.borrow_mut().as_mut() {
+            for (slot, request) in slots.iter().zip(requests) {
+                if let Slot::Done(Ok(definition)) = slot {
+                    cache.save(request, definition);
+                }
+            }
+        }
         slots
             .into_iter()
             .map(|slot| match slot {
@@ -755,11 +774,24 @@ impl Service {
     }
 
     fn get_json<T: DeserializeOwned>(&self, audience: Audience, url: &str) -> Result<T> {
+        self.check_cancelled()?;
+        if let Some(body) = self
+            .batch_cache
+            .borrow()
+            .as_ref()
+            .and_then(|cache| cache.pages.get(&(audience, url.to_owned())))
+        {
+            return parse_body(url, body);
+        }
         let response = self.send(audience, "GET", url, None)?;
         if !response.is_success() {
             return Err(http_error("GET", url, &response));
         }
-        parse_json(url, &response)
+        let value = parse_json(url, &response)?;
+        if let Some(cache) = self.batch_cache.borrow_mut().as_mut() {
+            cache.page(audience, url, response.body);
+        }
+        Ok(value)
     }
 
     /// Every page of a list: Fabric pages carry `continuationUri`.
@@ -779,7 +811,11 @@ impl Service {
 }
 
 fn parse_json<T: DeserializeOwned>(url: &str, response: &Response) -> Result<T> {
-    serde_json::from_slice(&response.body).map_err(|error| Error::Response {
+    parse_body(url, &response.body)
+}
+
+fn parse_body<T: DeserializeOwned>(url: &str, body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).map_err(|error| Error::Response {
         endpoint: endpoint_of(url),
         detail: format!("invalid JSON: {error}"),
     })

@@ -537,3 +537,41 @@ fn failed_operations_carry_the_service_message() {
         "{message}"
     );
 }
+
+#[test]
+fn workspace_batch_shares_only_successes_and_only_within_the_same_review_and_identity() {
+    let transport = FakeTransport::new();
+    let clock = Rc::new(FakeClock::default());
+    let client = service(&transport, &clock);
+    let primary = format!("{FABRIC}/workspaces/{MARKETING}/reports/{PRICES}/getDefinition");
+    let other = format!("{FABRIC}/workspaces/{OPERATIONS}/reports/{PRICES}/getDefinition");
+    transport.reply("POST", &primary, 403, "{}");
+    transport.reply("POST", &primary, 200, &definition_body("first.json"));
+    transport.reply("POST", &primary, 200, &definition_body("fresh.json"));
+    transport.reply("POST", &other, 200, &definition_body("other.json"));
+    let fetch = |id: &str| {
+        let request = DefinitionRequest {
+            kind: DefinitionKind::Report,
+            workspace_id: id.into(),
+            item_id: PRICES.into(),
+            format: None,
+        };
+        let mut results =
+            client.fetch_definitions(&[request], FetchOptions::default(), &mut |done, total| {
+                assert_eq!((done, total), (1, 1))
+            });
+        results.pop().unwrap().map(|d| d.parts[0].path.clone())
+    };
+    client.batch(|| {
+        assert!(fetch(MARKETING).is_err());
+        assert_eq!(fetch(MARKETING).unwrap(), "first.json");
+        assert_eq!(fetch(OPERATIONS).unwrap(), "other.json");
+        assert_eq!(
+            fetch(&MARKETING.to_ascii_uppercase()).unwrap(),
+            "first.json"
+        );
+        assert_eq!(transport.requests().len(), 3);
+    });
+    assert_eq!(fetch(MARKETING).unwrap(), "fresh.json");
+    assert_eq!(transport.requests().len(), 4);
+}
