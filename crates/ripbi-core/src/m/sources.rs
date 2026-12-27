@@ -100,7 +100,7 @@ fn record<'a>(tokens: Tokens<'a>) -> Option<Vec<Tokens<'a>>> {
     rest.is_empty().then_some(fields)
 }
 
-fn navigate(source: &mut PhysicalSource, suffix: Tokens<'_>) {
+pub(super) fn navigate(source: &mut PhysicalSource, suffix: Tokens<'_>) {
     if suffix.first().is_none_or(|t| t.kind != K::OpenBrace) {
         return;
     }

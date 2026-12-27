@@ -209,6 +209,8 @@ impl Table {
 pub struct Column {
     /// Column name.
     pub name: String,
+    /// Field exposed by the partition query before any model-level rename.
+    pub source_column: Option<String>,
     /// How the column's values are produced.
     pub kind: ColumnKind,
     /// Hidden from report authors; hidden objects are still live if referenced.

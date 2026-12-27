@@ -4,10 +4,9 @@
 //! Liveness (`reachability`) asks a global question — what does
 //! *nothing* reach? — and filters edges by what confers liveness. A slice asks
 //! a local one: starting from one object, what lies within `depth` edges
-//! upstream (what it uses) or downstream (what uses it)? Exploration wants the
-//! truth, not the liveness policy, so a slice follows **every** edge and keeps
-//! its [`Provenance`] — the strong/weak-pass predicates stay private to
-//! reachability.
+//! upstream (what it uses) or downstream (what uses it)? A slice follows
+//! **every** edge and keeps its [`Provenance`]. Column lineage instead looks
+//! for field paths to visuals, excluding relationship-only connections.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -115,7 +114,26 @@ impl DependencyGraph {
         &'a self,
         root: &ObjectId,
     ) -> Vec<(usize, &'a BindingEdge, Vec<&'a ObjectId>)> {
-        let parents = self.traverse(root, None, Direction::Incoming);
+        self.visual_paths(root, |_| true)
+    }
+
+    /// Downstream visual bindings reached by a field, with one shortest
+    /// path per binding. Relationships and table metadata can retain a key
+    /// column without any visual reading it. Explicit DAX references and
+    /// field dependencies such as sort columns still produce paths.
+    pub fn visual_lineage<'a>(
+        &'a self,
+        root: &ObjectId,
+    ) -> Vec<(usize, &'a BindingEdge, Vec<&'a ObjectId>)> {
+        self.visual_paths(root, Provenance::is_lineage_edge)
+    }
+
+    fn visual_paths<'a>(
+        &'a self,
+        root: &ObjectId,
+        follows: impl Fn(&Provenance) -> bool,
+    ) -> Vec<(usize, &'a BindingEdge, Vec<&'a ObjectId>)> {
+        let parents = self.traverse(root, None, Direction::Incoming, follows);
         let mut bindings = Vec::new();
         let mut reached: Vec<_> = parents.keys().copied().collect();
         reached.sort_unstable();
@@ -145,6 +163,7 @@ impl DependencyGraph {
         root: &ObjectId,
         depth: Option<usize>,
         direction: Direction,
+        follows: impl Fn(&Provenance) -> bool,
     ) -> HashMap<NodeIndex, Option<NodeIndex>> {
         let Some(&start) = self.nodes.get(root) else {
             return HashMap::new();
@@ -155,7 +174,14 @@ impl DependencyGraph {
             if Some(distance) == depth {
                 continue;
             }
-            for other in self.graph.neighbors_directed(index, direction) {
+            for edge in self.graph.edges_directed(index, direction) {
+                if !follows(edge.weight()) {
+                    continue;
+                }
+                let other = match direction {
+                    Direction::Incoming => edge.source(),
+                    Direction::Outgoing => edge.target(),
+                };
                 if let std::collections::hash_map::Entry::Vacant(entry) = parents.entry(other) {
                     entry.insert(Some(index));
                     queue.push_back((other, distance + 1));
@@ -166,7 +192,7 @@ impl DependencyGraph {
     }
 
     fn slice(&self, root: &ObjectId, depth: Option<usize>, direction: Direction) -> DepSlice {
-        let visited = self.traverse(root, depth, direction);
+        let visited = self.traverse(root, depth, direction, |_| true);
         let mut nodes: Vec<ObjectId> = visited
             .keys()
             .map(|index| self.graph[*index].clone())

@@ -327,8 +327,15 @@ graph already answers: `producers_of` (upstream), `consumers_of` (downstream),
 `roots_of` (the report bindings beside the graph), and — since the `deps`
 command landed — the multi-hop slices `dependencies_of`/`impact_of`
 (`graph/slice.rs`: BFS with a depth cutoff, cycle-safe, the *induced* edge
-set, every edge followed — exploration wants the truth, not the liveness
-policy, so the strong/weak-pass rules stay private to reachability).
+set, every edge followed). The visual impact query uses the same edges.
+
+Column lineage uses `visual_lineage` to find one shortest field path per
+visual binding. It follows strong-pass edges except the table metadata
+that retains model keys, default labels and engine-managed columns.
+This keeps a visual that reads a measure from appearing to read every
+relationship key on the measure’s home table. Explicit DAX references,
+sort columns, groups and hierarchy levels still supply paths.
+
 `graph/provenance.rs` carries the stable snake_case machine keys beside the
 `Display` phrases, and `lookup.rs` resolves user-written references to
 `ObjectId`s (shared, never `deps`-specific).

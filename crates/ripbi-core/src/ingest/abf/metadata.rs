@@ -459,6 +459,7 @@ impl Catalog {
                 Column {
                     name,
                     kind,
+                    source_column: row.some_text("SourceColumn"),
                     is_hidden: row.flag("IsHidden"),
                     is_key: row.flag("IsKey"),
                     is_default_label: row.flag("IsDefaultLabel"),

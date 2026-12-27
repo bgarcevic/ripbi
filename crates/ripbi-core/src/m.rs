@@ -48,6 +48,7 @@
 //! ```
 
 pub mod lexer;
+pub mod lineage;
 pub mod refs;
 pub mod sources;
 mod sql;

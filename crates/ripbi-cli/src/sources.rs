@@ -47,3 +47,49 @@ pub(crate) fn human(out: &mut dyn Write, rows: &[Usage]) -> io::Result<()> {
         "  Scope is limited to this model and scanned inputs. Check other models, Excel and thin reports before changing a source.\n"
     )
 }
+
+pub(crate) fn lineage(
+    out: &mut dyn Write,
+    rows: &[ripbi_app::deps::ColumnLineage],
+) -> io::Result<()> {
+    writeln!(out, "Power Query column lineage ({})", rows.len())?;
+    for row in rows {
+        let trace = &row.trace;
+        let target = trace
+            .model_column
+            .as_ref()
+            .map_or_else(|| "dropped".to_owned(), ToString::to_string);
+        let source = trace
+            .source
+            .as_ref()
+            .map(|s| s.path())
+            .or_else(|| trace.origin.clone())
+            .unwrap_or_else(|| "Unresolved".to_owned());
+        writeln!(
+            out,
+            "  {} [{}] → {} · partition {}",
+            source.escape_debug(),
+            trace.source_column.as_deref().unwrap_or("?").escape_debug(),
+            target,
+            trace.partition.escape_debug()
+        )?;
+        for hop in &trace.steps {
+            writeln!(
+                out,
+                "    {} / {} · {} · {} → {}",
+                hop.query.escape_debug(),
+                hop.step.escape_debug(),
+                hop.operation.escape_debug(),
+                hop.input.as_deref().unwrap_or("?").escape_debug(),
+                hop.output.as_deref().unwrap_or("dropped").escape_debug()
+            )?;
+        }
+        if let Some(reason) = &trace.stopped {
+            writeln!(out, "    Stopped at {}", reason.escape_debug())?;
+        }
+        for visual in &row.visuals {
+            writeln!(out, "    {} → {}", visual.path.join(" → "), visual.site)?;
+        }
+    }
+    writeln!(out, "  Preparation steps do not count as report usage.\n")
+}

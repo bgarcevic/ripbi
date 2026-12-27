@@ -45,12 +45,14 @@ fn golden_database() -> TabularDatabase {
                 columns: vec![
                     Column {
                         name: "SalesOrderLineKey".to_string(),
+                        source_column: Some("SalesOrderLineKey".to_owned()),
                         kind: ColumnKind::Data,
                         is_hidden: true,
                         ..Default::default()
                     },
                     Column {
                         name: "Sales Amount".to_string(),
+                        source_column: Some("Sales Amount".to_owned()),
                         kind: ColumnKind::Data,
                         group_by_columns: vec!["SalesOrderLineKey".to_string()],
                         ..Default::default()
@@ -65,22 +67,26 @@ fn golden_database() -> TabularDatabase {
                     },
                     Column {
                         name: "Supplier Phone".to_string(),
+                        source_column: Some("Supplier Phone".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
                     Column {
                         name: "DueDateKey".to_string(),
+                        source_column: Some("DueDateKey".to_owned()),
                         kind: ColumnKind::Data,
                         is_hidden: true,
                         ..Default::default()
                     },
                     Column {
                         name: "YearNum".to_string(),
+                        source_column: Some("YearNum".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
                     Column {
                         name: "Month Name".to_string(),
+                        source_column: Some("Month Name".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
@@ -143,23 +149,27 @@ fn golden_database() -> TabularDatabase {
                 columns: vec![
                     Column {
                         name: "SalesOrder".to_string(),
+                        source_column: Some("SalesOrder".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
                     Column {
                         name: "SalesOrderLineKey".to_string(),
+                        source_column: Some("SalesOrderLineKey".to_owned()),
                         kind: ColumnKind::Data,
                         is_hidden: true,
                         ..Default::default()
                     },
                     Column {
                         name: "DueDateKey".to_string(),
+                        source_column: Some("DueDateKey".to_owned()),
                         kind: ColumnKind::Data,
                         is_hidden: true,
                         ..Default::default()
                     },
                     Column {
                         name: "It's quoted".to_string(),
+                        source_column: Some("Quoted".to_owned()),
                         kind: ColumnKind::Data,
                         ..Default::default()
                     },
