@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-27
+
 ### Changed
 
 - The CLI and desktop app now use Tree-sitter 0.27 to parse Fabric app
@@ -1254,7 +1256,8 @@ that exposes it.
 - **README** — install instructions, a 30-second quickstart with real
   AdventureWorks output, the exit-code table, and CI/release/crates.io badges.
 
-[Unreleased]: https://github.com/bgarcevic/ripbi/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/bgarcevic/ripbi/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/bgarcevic/ripbi/compare/v0.18.2...v0.19.0
 [0.18.2]: https://github.com/bgarcevic/ripbi/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/bgarcevic/ripbi/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/bgarcevic/ripbi/compare/v0.17.0...v0.18.0
