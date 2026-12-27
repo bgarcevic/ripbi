@@ -53,6 +53,11 @@ By the time a filter reaches this AST, `Filter::references` holds alias-resolved
 targets. Anything the parser cannot resolve lands in `FieldTarget::Written` — kept
 rather than dropped, because a binding we cannot read is still a binding.
 
+**Placement.** The visual facts retain the page-relative rectangle and canvas
+size when available. Resolve group offsets before testing for overlap.
+The off-canvas check only inspects the desktop layout. A visual outside the
+page still contributes all its bindings.
+
 **Hidden is not dead.** Hidden pages and locked/hidden filters still apply; every flag
 here is display-only, never liveness. Inactive projections bind too — they are one
 toggle away from live.

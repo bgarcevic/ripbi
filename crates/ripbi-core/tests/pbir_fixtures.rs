@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use ripbi_core::ingest::{SkipKind, report};
 use ripbi_core::report::{
-    BindingKind, Bookmark, BookmarkSection, BookmarkVisual, DatasetReference,
+    BindingKind, Bookmark, BookmarkSection, BookmarkVisual, CanvasBounds, DatasetReference,
     DrillthroughParameter, FieldTarget, FieldWell, Filter, Page, PageBinding, PageBindingKind,
     PageMetadata, Projection, ReportMeasure, ReportModel, Visual, VisualFacts,
 };
@@ -103,6 +103,7 @@ fn golden_report() -> ReportModel {
                         (
                             "V1",
                             VisualFacts {
+                                bounds: CanvasBounds::new([100., 80., 300., 200.], [1280., 720.]),
                                 advanced: Some(true),
                                 ..visual_properties(1, true)
                             },
@@ -110,6 +111,7 @@ fn golden_report() -> ReportModel {
                         (
                             "V2",
                             VisualFacts {
+                                bounds: CanvasBounds::new([450., 80., 300., 200.], [1280., 720.]),
                                 hex_colour: true,
                                 aggregations: vec![ripbi_core::report::ImplicitAggregation {
                                     function: "Sum",
@@ -227,7 +229,7 @@ fn golden_report() -> ReportModel {
         // desktop card on P1. Report-level state — anchor, report measures,
         // bookmarks — is desktop-only and absent here.
         mobile_pages: vec![Page {
-            metadata: canvas(1280, &[("VM", visual_properties(1, false))]),
+            metadata: canvas(1280, &[("VM", VisualFacts{bounds: CanvasBounds::new([0.,0.,340.,200.], [720.,1280.]), ..visual_properties(1, false)})]),
             name: NameKey::new("P1"),
             display_name: Some("Overview".to_string()),
             is_hidden: false,

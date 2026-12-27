@@ -1,4 +1,4 @@
-use crate::report::{PageBindingKind, ReportKind, VisualFacts};
+use crate::report::{PageBindingKind, Placement, ReportKind, VisualFacts};
 use crate::{NameKey, Page, ReportModel, Visual};
 
 use super::predicate::{Fact, Field};
@@ -59,7 +59,13 @@ fn visual_fact<'a>(
             (!facts.incomplete_aggregations || !facts.aggregations.is_empty())
                 .then_some(Fact::Boolean(!facts.aggregations.is_empty()))
         }
-        // Legacy layouts only supply the projection facts above.
+        Field::OffCanvas => Some(Fact::Boolean(
+            facts?.bounds?.placement() == Placement::Outside,
+        )),
+        Field::PartiallyClipped => Some(Fact::Boolean(
+            facts?.bounds?.placement() == Placement::Clipped,
+        )),
+        // Legacy layouts only supply the projection and position facts above.
         _ if kind == ReportKind::Legacy => None,
         Field::Hidden => facts?.hidden.map(Fact::Boolean),
         Field::ProjectionCount => facts?.projection_count.map(Fact::Count),
@@ -163,6 +169,11 @@ pub fn evaluate_report(rule: &Rule, report: &ReportModel) -> Evaluation {
             }
             for (visual_index, visual) in page.visuals.iter().enumerate() {
                 let facts = page.metadata.visual_facts.get(&visual.name);
+                let off_canvas =
+                    rule.source() == Some("ripbi") && rule.id == "RIPBI_OFF_CANVAS_VISUAL";
+                if off_canvas && facts.is_some_and(|f| f.is_group) {
+                    continue;
+                }
                 let label = || {
                     format!(
                         "{} · {}",
@@ -209,12 +220,20 @@ pub fn evaluate_report(rule: &Rule, report: &ReportModel) -> Evaluation {
                 let matched = rule
                     .when
                     .evaluate(&|field| visual_fact(visual, facts, report.kind, field));
+                if off_canvas && matched.is_none() {
+                    result.reason = Some("A visual has missing or invalid bounds, page dimensions or group ancestry. Check the desktop layout.".into());
+                }
                 result.record(matched, || Hit {
                     owner: Owner::Visual {
                         page: page.name.clone(),
                         visual: visual.name.clone(),
                     },
-                    label: label(),
+                    label: match facts.and_then(|f| f.bounds) {
+                        Some(bounds) if off_canvas => {
+                            format!("{} · {} · {bounds}", label(), visual.name.as_str())
+                        }
+                        _ => label(),
+                    },
                     suppressions: Vec::new(),
                     duplicate_group: None,
                 });

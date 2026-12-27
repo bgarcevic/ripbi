@@ -39,6 +39,21 @@ selection. Add `--verbose` (or `-v`) for rule IDs and locations such as line
 numbers, archive members and JSON pointers. The summary counts distinct
 rules across all inputs.
 
+## Find off-canvas visuals
+
+Use `ripbi lint Sales.pbip --enable-rule RIPBI_OFF_CANVAS_VISUAL --verbose`
+or choose Full in desktop. The warning shows the visual's page-relative
+(x, y), size and canvas size. The rule checks desktop PBIR and legacy Layout
+rectangles, applying parent group offsets. A visual that just touches an
+edge has no visible area. Even a fractional overlap counts as visible.
+A custom `report.visual` rule can test `partially_clipped` separately.
+
+The phone layout has its own coordinates and is excluded from this check.
+Missing dimensions, invalid bounds and unresolved group chains make coverage
+incomplete. An off-page visual still keeps its field bindings live. Suppress
+an intentional layout with `ignore = ["pageId/visualId"]` under
+`[lint.rules.RIPBI_OFF_CANVAS_VISUAL]`.
+
 ## Find implicit aggregations
 
 ```sh
@@ -77,7 +92,7 @@ Combine `--severity` with `--enabled` or `--disabled` to narrow the list. Severi
 | --- | --- |
 | **Minimal** (3) | Debugging calls in measures, empty calculation groups and visible tooltip or drillthrough pages. |
 | **Essential** (default, 22) | Includes Minimal and adds checks for model definitions, DAX maintenance, relationship and row-security behavior, and unused custom visuals. |
-| **Full** (86) | All 71 Microsoft model BPA rules, the 11 executable rules in Fab Inspector's Power BI base catalog and four ripbi rules for implicit aggregations, the report page budget, unused DAX variables and model-internal orphans. |
+| **Full** (87) | All 71 Microsoft model BPA rules, the 11 executable rules in Fab Inspector's Power BI base catalog and five ripbi rules for off-canvas visuals, implicit aggregations, the report page budget, unused DAX variables and model-internal orphans. |
 
 ```sh
 ripbi lint "samples/Revenue Opportunities.pbip" --profile minimal
@@ -217,7 +232,7 @@ Each native ripbi `.yaml`, `.yml` or `.json` pack uses the same [version 1 rule 
 | `model.calculation_group` | `name`, `hidden`, `item_count` |
 | `report` | `name`, `desktop_page_count` |
 | `report.page` | `name` (page ID), `display_name`, `hidden`, `role`, `height`, `visible_visual_count`, `top_n_visual_count`, `advanced_filter_visual_count` |
-| `report.visual` | `name`, `visual_type`, `hidden`, `projection_count`, `has_alt_text`, `has_hex_colour`, `has_implicit_aggregation`, `show_all_categories` |
+| `report.visual` | `name`, `visual_type`, `hidden`, `projection_count`, `has_alt_text`, `has_hex_colour`, `has_implicit_aggregation`, `off_canvas`, `partially_clipped`, `show_all_categories` |
 | `report.custom_visual` | `name`, `used` (desktop pages) |
 | `model.dax_object` | `name`, `expression`, and the boolean BPA expression checks enumerated in the rule schema |
 

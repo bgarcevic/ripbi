@@ -19,6 +19,7 @@ mod aggregations;
 mod app;
 mod archive;
 mod bpa;
+mod canvas;
 mod legacy;
 mod pbir;
 mod rdl;

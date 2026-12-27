@@ -27,6 +27,8 @@ pub(super) enum Field {
     ShowAllCategories,
     HasHexColour,
     HasImplicitAggregation,
+    OffCanvas,
+    PartiallyClipped,
     DisplayName,
     Role,
     #[serde(untagged)]
@@ -76,6 +78,8 @@ impl Field {
             | Self::ProjectionCount
             | Self::HasAltText
             | Self::ShowAllCategories
+            | Self::OffCanvas
+            | Self::PartiallyClipped
             | Self::HasImplicitAggregation
             | Self::HasHexColour => scope == Scope::Visual,
             Self::Used => scope == Scope::CustomVisual,
@@ -93,6 +97,8 @@ impl Field {
             | Self::Used
             | Self::HasAltText
             | Self::ShowAllCategories
+            | Self::OffCanvas
+            | Self::PartiallyClipped
             | Self::HasImplicitAggregation
             | Self::HasHexColour => ScalarType::Boolean,
             Self::ItemCount

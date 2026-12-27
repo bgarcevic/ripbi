@@ -74,13 +74,22 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
                 visuals: Vec::new(),
             };
             if let Some(containers) = section.get("visualContainers").and_then(Value::as_array) {
+                let mut layout = super::canvas::Layout::default();
                 for (visual_index, container) in containers.iter().enumerate() {
-                    let (visual, facts) = visual(container, path, index, visual_index, skips);
+                    let (visual, facts) = visual(
+                        container,
+                        path,
+                        index,
+                        visual_index,
+                        skips,
+                        Some(&mut layout),
+                    );
                     page.metadata
                         .visual_facts
                         .insert(visual.name.clone(), facts);
                     page.visuals.push(visual);
                 }
+                layout.apply(section, &mut page.metadata);
             }
             report.pages.push(page);
         }
@@ -129,7 +138,7 @@ pub(super) fn load(bytes: &[u8], path: &Path, skips: &mut Vec<SkipNotice>) -> Re
                                     .iter()
                                     .enumerate()
                                     .map(|(index, item)| {
-                                        let (parsed, _) = visual(item, path, 0, index, skips);
+                                        let (parsed, _) = visual(item, path, 0, index, skips, None);
                                         BookmarkVisual {
                                             visual: parsed.name,
                                             wells: parsed.wells,
@@ -159,6 +168,7 @@ fn visual(
     page_index: usize,
     index: usize,
     skips: &mut Vec<SkipNotice>,
+    layout: Option<&mut super::canvas::Layout>,
 ) -> (Visual, crate::report::VisualFacts) {
     let location = format!("/sections/{page_index}/visualContainers/{index}");
     let config = blob(
@@ -244,7 +254,15 @@ fn visual(
             ),
         });
     }
-    let facts = super::aggregations::legacy(inner, &query);
+    let mut facts = super::aggregations::legacy(inner, &query);
+    facts.is_group =
+        config.get("singleVisualGroup").is_some() || container.get("visualGroup").is_some();
+    if let Some(layout) = layout {
+        let parent = config
+            .get("parentGroupName")
+            .or_else(|| container.get("parentGroupName"));
+        layout.add(&NameKey::new(&name), container, parent, facts.is_group);
+    }
     (
         Visual {
             name: NameKey::new(&name),
