@@ -21,6 +21,18 @@ without opening Power BI Desktop.
 
 ## Install
 
+**Package manager preview.** The WinGet listing, Scoop bucket and Homebrew
+tap are pending publication. Once the relevant channel is available, choose
+one of these commands. The script installers below are available now.
+
+| Platform | Install |
+| --- | --- |
+| Windows x64 with WinGet | `winget install ripbi` |
+| Windows x64 with Scoop | `scoop bucket add ripbi https://github.com/bgarcevic/homebrew-ripbi.git` then `scoop install ripbi` |
+| Apple silicon or Linux x64 and arm64 with Homebrew | `brew install bgarcevic/ripbi/ripbi` |
+
+### Script installers
+
 Run this command on macOS or Linux.
 
 ```sh

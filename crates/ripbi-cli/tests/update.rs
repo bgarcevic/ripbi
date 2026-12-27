@@ -435,6 +435,56 @@ fn checksum_mismatch_aborts_before_any_write() {
 }
 
 #[test]
+fn package_managers_get_guidance_without_self_replacement_or_network() {
+    let temp = TempDir::new("managed");
+    for (layout, command) in [
+        (
+            "Microsoft/WinGet/Packages/bgarcevic.ripbi_Microsoft.Winget.Source_8wekyb3d8bbwe/ripbi-0.18.2",
+            "winget upgrade --id bgarcevic.ripbi -e",
+        ),
+        ("WinGet/Links", "winget upgrade --id bgarcevic.ripbi -e"),
+        ("Scoop/Apps/ripbi/current", "scoop update ripbi"),
+        ("custom/apps/Ripbi/0.18.2", "scoop update ripbi"),
+        ("linuxbrew/Cellar/ripbi/0.18.2/bin", "brew upgrade ripbi"),
+    ] {
+        let dir = temp.mkdir(layout);
+        for name in ["rib", "ripbi"] {
+            let exe = dir.join(binary(name));
+            fs::write(&exe, b"old").expect("old binary");
+            let client = FakeClient::unreachable();
+            for (check, quiet) in [(false, false), (true, false), (true, true)] {
+                let args = UpdateArgs {
+                    check,
+                    quiet,
+                    no_color: true,
+                };
+                let (code, out, err) = run_update_with_home(&args, &client, &exe, None);
+                assert_eq!(code, 0, "{layout}: {err}");
+                assert!(out.is_empty());
+                assert_eq!(err.contains(command), !quiet, "{layout}: {err}");
+                assert_eq!(client.latest_calls.load(Ordering::SeqCst), 0);
+                assert_eq!(fs::read(&exe).expect("managed file"), b"old");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn follows_homebrew_links_before_identifying_a_self_managed_path() {
+    let temp = TempDir::new("brew-link");
+    let file = temp.mkdir("homebrew/Cellar/ripbi/0.18.2/bin").join("ripbi");
+    fs::write(&file, b"old").unwrap();
+    let link = temp.mkdir("homebrew/bin").join("ripbi");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let client = FakeClient::unreachable();
+    let (code, _, err) = run_update(&UpdateArgs::default(), &client, &link);
+    assert_eq!(code, 0);
+    assert!(err.contains("brew upgrade ripbi"));
+    assert_eq!(client.latest_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn cargo_managed_installs_get_guidance_without_any_request() {
     let temp = TempDir::new("cargo-managed");
     let home = temp.mkdir("cargo-home");

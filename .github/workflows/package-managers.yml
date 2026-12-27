@@ -1,0 +1,132 @@
+name: Package managers
+
+on:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "scripts/*package_managers.py"
+      - ".github/workflows/package-managers.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Exercise real installers against an immutable public release. PRs cannot
+# upgrade the tap, submit to WinGet, or read publishing credentials.
+env:
+  TEST_TAG: v0.18.2
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download the CLI assets and check every archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TEST_TAG" --repo bgarcevic/ripbi --dir dist \
+            --pattern sha256sums.txt --pattern "ripbi-${TEST_TAG#v}-*"
+          python3 scripts/package_managers.py "$TEST_TAG"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-manifests
+          path: target/packages
+          if-no-files-found: error
+
+  brew:
+    name: Homebrew (${{ matrix.os }})
+    needs: generate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manifests
+          path: tap
+      - name: Install and test the formula from a temporary tap
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_ANALYTICS: 1
+        run: |
+          if [[ $RUNNER_OS == Linux ]]; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          git -C tap init -q -b main
+          git -C tap add Formula/ripbi.rb
+          git -C tap -c user.email=qa@example.invalid -c user.name=QA commit -qm "Test tap"
+          brew tap bgarcevic/ripbi "file://$PWD/tap"
+          if brew command trust > /dev/null 2>&1; then
+            brew trust --formula bgarcevic/ripbi/ripbi
+          fi
+          brew install bgarcevic/ripbi/ripbi
+          brew test bgarcevic/ripbi/ripbi
+
+  scoop:
+    name: Scoop on Windows
+    needs: generate
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ScoopInstaller/Scoop
+          ref: fdd8f6a77e42e9650a53b0a6f033b92f263e6dc5
+          path: scoop/apps/scoop/current
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manifests
+          path: packages
+      - name: Install from the generated bucket and run both shims
+        shell: pwsh
+        run: |
+          $env:SCOOP = "$pwd\scoop"
+          $scoop = "$env:SCOOP\apps\scoop\current\bin\scoop.ps1"
+          New-Item -ItemType Directory -Path "$env:SCOOP\shims","$env:SCOOP\buckets","$env:SCOOP\cache" | Out-Null
+          & $scoop install --no-update-scoop "$pwd\packages\bucket\ripbi.json"
+          if ($LASTEXITCODE) { throw 'Scoop install failed' }
+          foreach ($name in 'ripbi','rib') {
+            $version = & "$env:SCOOP\shims\$name.exe" --version
+            if ($version -ne "ripbi $($env:TEST_TAG.Substring(1))") { throw "Unexpected $name version $version" }
+          }
+
+  winget:
+    name: WinGet on Windows
+    needs: generate
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-manifests
+          path: packages
+      - name: Validate and install from the local three-file manifest
+        shell: pwsh
+        run: |
+          # Exercise the inbox client. Schema 1.10 supports both aliases.
+          if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+          $version = $env:TEST_TAG.Substring(1)
+          $source = Resolve-Path "packages/manifests/b/bgarcevic/ripbi/$version"
+          winget validate $source
+          if ($LASTEXITCODE) { throw 'WinGet rejected the manifest' }
+          # Local manifest installation is enabled only on this disposable VM.
+          winget settings --enable LocalManifestFiles
+          try {
+            winget install --manifest $source --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity
+            if ($LASTEXITCODE) { throw 'WinGet install failed' }
+            $env:PATH = [Environment]::GetEnvironmentVariable('PATH','User') + ';' + $env:PATH
+            foreach ($name in 'ripbi','rib') {
+              if ((& $name --version) -ne "ripbi $version") { throw "Unexpected $name version" }
+            }
+          } finally {
+            winget settings --disable LocalManifestFiles
+          }

@@ -1,0 +1,33 @@
+class Ripbi < Formula
+  desc "Find unused objects and broken references in Power BI models and reports"
+  homepage "$repo"
+  version "$version"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    url "$mac_url"
+    sha256 "$mac_sha"
+
+    depends_on arch: :arm64
+  end
+
+  on_linux do
+    on_arm do
+      url "$linux_arm_url"
+      sha256 "$linux_arm_sha"
+    end
+    on_intel do
+      url "$linux_intel_url"
+      sha256 "$linux_intel_sha"
+    end
+  end
+
+  def install
+    bin.install "ripbi", "rib"
+  end
+
+  test do
+    assert_equal "ripbi #{version}", shell_output("#{bin}/ripbi --version").strip
+    assert_equal "ripbi #{version}", shell_output("#{bin}/rib --version").strip
+  end
+end

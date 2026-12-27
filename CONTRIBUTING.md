@@ -227,6 +227,10 @@ Releases are automated by `.github/workflows/release-pr.yml` and
   GitHub release whose body is the changelog section, then the GitHub Action
   mirror and crates.io.
 
+The tag build also verifies the CLI archives and generates WinGet, Scoop
+and Homebrew manifests. See [the package manager release guide](packaging/README.md)
+for test installs and the optional publication jobs.
+
 The release workflow also publishes the three install-tested Python wheels.
 Configure a PyPI trusted publisher for project `ripbi`, repository
 `bgarcevic/ripbi`, workflow `release.yml`, and GitHub environment `pypi`.

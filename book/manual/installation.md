@@ -4,6 +4,23 @@
 
 ## Install
 
+**Package manager preview.** The WinGet listing, Scoop bucket and Homebrew
+tap are pending publication. Once the relevant channel is available, choose
+one of these commands. The script installers below are available now.
+
+| Platform | Install |
+| --- | --- |
+| Windows x64 with WinGet | `winget install ripbi` |
+| Windows x64 with Scoop | `scoop bucket add ripbi https://github.com/bgarcevic/homebrew-ripbi.git` then `scoop install ripbi` |
+| Apple silicon or Linux x64 and arm64 with Homebrew | `brew install bgarcevic/ripbi/ripbi` |
+
+For an exact WinGet match, use `winget install --id bgarcevic.ripbi -e`.
+If Homebrew requests trust, inspect the tap and approve the specific
+`bgarcevic/ripbi/ripbi` formula only if you trust it. Confirm either
+command name with `ripbi --version` or `rib --version`.
+
+### Script installers
+
 On macOS or Linux, run this in a terminal.
 
 ```sh
@@ -113,6 +130,12 @@ cargo install --path crates/ripbi-cli
 </details>
 
 ## Updating
+
+For a managed install, use `winget upgrade --id bgarcevic.ripbi -e`,
+`scoop update ripbi` or `brew upgrade ripbi`. In the standard manager layouts,
+`ripbi update` and `ripbi update --check` both print that guidance and exit 0
+without checking for a release or replacing files. A binary copied out of
+its manager directory can look like a script install.
 
 For a script installation, check for updates or install the latest release with these commands.
 
