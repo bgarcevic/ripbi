@@ -60,6 +60,7 @@ for f in \
   crates/ripbi-cli/docs/output.md \
   crates/ripbi-cli/docs/lint-rule-pack.schema.json \
   crates/ripbi-cli/docs/lint-result.schema.json \
+  crates/ripbi-cli/docs/mcp.md \
   crates/ripbi-cli/docs/search.md \
   crates/ripbi-cli/docs/report.md \
   crates/ripbi-cli/docs/fetch.md \

@@ -28,7 +28,11 @@ pub fn run(args: &LintArgs, streams: &mut Streams<'_>) -> i32 {
     }
 }
 
-fn execute(args: &LintArgs, cwd: &Path, streams: &mut Streams<'_>) -> Result<i32, ScanError> {
+pub(crate) fn execute(
+    args: &LintArgs,
+    cwd: &Path,
+    streams: &mut Streams<'_>,
+) -> Result<i32, ScanError> {
     let mut request = LintRequest {
         cwd: cwd.to_owned(),
         model: args.model.clone(),

@@ -38,6 +38,7 @@
 - [ripbi inventory — inspect model objects and settings](inventory.md)
 - [ripbi deps — trace dependencies](deps.md)
 - [ripbi filter-paths — follow a filter between tables](filter-paths.md)
+- [ripbi mcp — read-only analysis for agents](mcp.md)
 - [ripbi search — find expressions](search.md)
 - [ripbi report — inspect a report](report.md)
 - [ripbi fetch — download workspace definitions](fetch.md)

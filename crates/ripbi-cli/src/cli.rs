@@ -22,6 +22,14 @@ pub struct Cli {
 /// The subcommands.
 #[derive(Subcommand)]
 pub enum Command {
+    /// Serve read-only scan, deps, report_inventory and lint tools over MCP stdio.
+    #[command(after_help = "Example: ripbi mcp --root /path/to/project")]
+    Mcp {
+        /// Project directory for tool inputs. Use only a trusted checkout.
+        #[arg(long, default_value = ".", value_name = "DIR")]
+        root: PathBuf,
+    },
+
     /// Report the objects no report reaches: the dead measures, columns, and tables.
     #[command(after_help = EXAMPLES)]
     Scan(ScanArgs),

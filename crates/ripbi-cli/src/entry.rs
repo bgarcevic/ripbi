@@ -11,7 +11,7 @@ use crate::{Cli, Command, fetch, notify, report, search, stub, update};
 
 /// Parse argv, run one command, produce the process exit code, and then give
 /// the ambient update notifier its post-command turn (every command except
-/// `update`; see `ambient_notice_follows`). The notifier never changes the
+/// `update` and `mcp`; see `ambient_notice_follows`). The notifier never changes the
 /// exit code.
 pub fn run() -> std::process::ExitCode {
     if std::env::args_os().nth(1).is_none() {
@@ -34,7 +34,7 @@ pub fn run() -> std::process::ExitCode {
         Command::Fetch(args) => args.quiet,
         Command::StubReport(args) => args.quiet,
         Command::Update(args) => args.quiet,
-        Command::__UpdateCheck(_) => true,
+        Command::Mcp { .. } | Command::__UpdateCheck(_) => true,
     };
     let mut stdout = io::stdout().lock();
     // Unlocked: the scan's stage ticker (`progress.rs`) draws from its own
@@ -50,6 +50,7 @@ pub fn run() -> std::process::ExitCode {
         stderr_is_tty: io::stderr().is_terminal(),
     };
     let code = match &cli.command {
+        Command::Mcp { root } => crate::mcp::run(root, &mut streams),
         Command::Scan(args) => scan::run(args, &mut streams),
         Command::Lint(args) => crate::lint::run(args, &mut streams),
         Command::Deps(args) => deps::run(args, &mut streams),
@@ -75,9 +76,13 @@ pub fn run() -> std::process::ExitCode {
 /// running process still answers version questions with its old compile-time
 /// constant, so the notice would claim the just-installed release is missing
 /// (and `--check` already prints both versions). The hidden check child is the
-/// notifier's own process and never notifies.
+/// notifier's own process and never notifies. The offline MCP server must
+/// never spawn an update check or write a notice to the protocol transport.
 fn ambient_notice_follows(command: &Command) -> bool {
-    !matches!(command, Command::Update(_) | Command::__UpdateCheck(_))
+    !matches!(
+        command,
+        Command::Mcp { .. } | Command::Update(_) | Command::__UpdateCheck(_)
+    )
 }
 
 #[cfg(test)]
@@ -86,7 +91,8 @@ mod tests {
     use crate::cli::{UpdateArgs, UpdateCheckArgs};
 
     #[test]
-    fn ambient_notice_follows_every_command_but_update() {
+    fn ambient_notice_excludes_update_and_mcp() {
+        assert!(!ambient_notice_follows(&Command::Mcp { root: ".".into() }));
         assert!(ambient_notice_follows(&Command::Scan(Default::default())));
         assert!(!ambient_notice_follows(&Command::Update(
             UpdateArgs::default()
