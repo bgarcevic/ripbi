@@ -168,6 +168,7 @@ fn scan(
             ripbi_app::html::write(out, &outcome, args.strict)
         })?;
     }
+    let sources = args.sources.then(|| outcome.physical_sources());
     let broken_only = outcome.broken_only();
     let ScanOutcome {
         mut output,
@@ -185,7 +186,14 @@ fn scan(
     // verdict line, so the ticker just clears.
     progress.finish(streams.err).map_err(ScanError::from)?;
 
-    write_side_outputs(args, cwd, &output, &kept_existing, locator.as_ref())?;
+    write_side_outputs(
+        args,
+        cwd,
+        &output,
+        &kept_existing,
+        locator.as_ref(),
+        sources.as_deref(),
+    )?;
 
     let human =
         !(args.json || args.plain || args.sarif || args.azure_devops || args.emit.is_some());
@@ -211,7 +219,8 @@ fn scan(
             writeln!(streams.err).map_err(ScanError::from)?;
         }
         if args.json {
-            render::json(streams.out, &output).map_err(ScanError::from)?;
+            ripbi_app::json::write_with_sources(streams.out, &output, sources.as_deref())
+                .map_err(ScanError::from)?;
         } else if let Some(locator) = locator.as_ref().filter(|_| args.sarif || args.azure_devops) {
             if args.azure_devops {
                 vso::write(streams.out, &output, locator, cwd)
@@ -234,6 +243,9 @@ fn scan(
             render::human_summary(streams.out, &palette_out, &output, broken_only)
                 .map_err(ScanError::from)?;
         } else {
+            if let Some(rows) = &sources {
+                crate::sources::human(streams.out, rows)?;
+            }
             render::human(
                 streams.out,
                 &palette_out,
@@ -680,6 +692,7 @@ fn write_side_outputs(
     output: &ScanOutput,
     kept_existing: &sarif::Existing,
     locator: Option<&Locator>,
+    sources: Option<&[ripbi_core::m::sources::Usage]>,
 ) -> Result<(), ScanError> {
     if let (Some(path), Some(locator)) = (&args.sarif_file, locator) {
         write_file("--sarif-file", path, cwd, |out| {
@@ -687,7 +700,9 @@ fn write_side_outputs(
         })?;
     }
     if let Some(path) = &args.json_file {
-        write_file("--json-file", path, cwd, |out| render::json(out, output))?;
+        write_file("--json-file", path, cwd, |out| {
+            ripbi_app::json::write_with_sources(out, output, sources)
+        })?;
     }
     if let Some(path) = &args.markdown_file {
         write_file("--markdown-file", path, cwd, |out| {

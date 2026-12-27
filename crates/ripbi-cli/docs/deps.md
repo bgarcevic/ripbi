@@ -417,3 +417,19 @@ Add `--model Sales.SemanticModel` to follow dataset queries into the model. A mo
 impact identifies the report, source and dataset that query it. Explicit output aliases in
 top-level DAX ROW and SELECTCOLUMNS projections and verified MDX unique names also provide
 field-level lineage. Other query shapes retain dataset-level attribution.
+
+## Physical inputs
+
+```sh
+ripbi deps "'Sales'[Amount]" --model Sales.SemanticModel --sources --json
+```
+
+Use `--sources` to see physical paths for the selected objects' tables and
+their upstream dependency tables. Without a selection, the overview includes
+the whole model. A shared path keeps its complete consumer list so that a
+narrow selection cannot make another consumer disappear. This is table-level
+context. A measure's home table alone does not establish a column dependency.
+
+The [source rows](scan/json.md#physical-sources) have the same shape as in a
+scan. Usage is unknown where coverage is incomplete. Check other models,
+thin reports and Excel before changing a source.

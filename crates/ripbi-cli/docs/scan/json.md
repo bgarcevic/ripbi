@@ -6,6 +6,8 @@ Use `ripbi scan --json` when a script needs the findings and the evidence
 behind them. To save JSON while keeping the usual terminal output, use
 `ripbi scan --json-file findings.json`.
 
+Add `--sources` for the [physical source index](#physical-sources).
+
 Start with `target` and `reports` to confirm what was scanned. Read
 `summary.unused` for the unused count and `unused` for the individual
 objects. Check `skips.count` and `skips.notices` before treating a result as complete.
@@ -281,3 +283,45 @@ and later releases can add fields.
   Each affected partition contributes one `opaque_source` notice; exact duplicate
   notices are collapsed before rendering. In `--plain` and `--summary`, these
   notices use the same stderr block as every other skip kind.
+
+## Physical sources
+
+```sh
+ripbi scan Sales.pbip --sources --json
+```
+
+With `--sources`, the scan includes a top-level `sources` array in stdout JSON
+and `--json-file`. Each row groups observed paths with their model consumers.
+The scope is the current model and the inputs supplied to this scan, before
+type filters, ignores or comparison with another checkout.
+
+```json
+{
+  "source": {
+    "connector": "Value.NativeQuery",
+    "server": null, "database": "Warehouse",
+    "schema": "dbo", "table": "FactSales",
+    "uncertainty": "opaque_source"
+  },
+  "consumers": [
+    {"table": "Sales", "partitions": ["Import"], "reachable": true}
+  ],
+  "status": "unknown",
+  "reason": "opaque_source"
+}
+```
+
+- A `null` path component is absent or unresolved. Only literal values are
+  reported. For a three-part BigQuery path, read the parts as project,
+  dataset and table. SQL and ODBC connection strings are omitted.
+- `reachable` means a model table reading a resolved path is reachable.
+  `unused` means no reachable model table reads the observed path in a scan
+  with complete coverage. `unknown` means a claim would be unsafe. Check
+  `reason` and the scan's skip notices. Native SQL stays unknown even when
+  the scanner recovers names after `FROM` or `JOIN`.
+- An empty array means no supported sources were observed. A dynamic native
+  query or one without a visible relation produces an unknown row.
+
+These rows are informational. They never add findings or alter the verdict.
+Other models, thin reports and Excel workbooks may still rely on a source.
+Verify external usage with the warehouse owner before making changes.

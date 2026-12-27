@@ -358,6 +358,17 @@ impl std::fmt::Display for Verdict {
 }
 
 impl ScanOutcome {
+    /// Physical inputs and model consumers before display filters, using
+    /// the same raw reachability as the scan. Never feeds the verdict.
+    #[must_use]
+    pub fn physical_sources(&self) -> Vec<ripbi_core::m::sources::Usage> {
+        ripbi_core::m::sources::index(
+            &self.model,
+            &self.unused_tables,
+            self.output.skips.is_empty() && !self.output.reports.is_empty(),
+        )
+    }
+
     /// The gate's verdict. `strict` fails on any skip notice. Breakage gates
     /// only when the selection asked for it (issue #60): a pipeline gating on
     /// unused findings must not start failing because DAX or a visual binding

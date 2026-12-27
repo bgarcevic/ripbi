@@ -30,6 +30,7 @@ Fabric apps whose queries use the selected model. See [Inputs and pairing](overv
 |---|---|
 | `--type <TYPE>` | Show unused objects of these types. Repeat the flag or separate types with commas. The selection applies to every output and the exit code. |
 | `--broken` | Select broken report bindings and artifacts with unresolved DAX references. Combine with `--type` to report either kind of finding. A default scan shows breakage as advice. |
+| `--sources` | Include the [physical source index](json.md#physical-sources) in the human or JSON output. This information never changes the verdict. |
 | `--sort name\|size` | Sort by object name (default) or by storage size, largest first. Size ties use name order. Unknown sizes come last. Without storage data, ripbi uses name order and explains why on stderr. |
 | `--power-query` | In human output, show which Power Query steps also name a column. The JSON already contains this information. |
 | `--compare-root <DIR>` | Run the same scan against another checkout and report new findings. See [Comparing against another checkout](compare.md). |

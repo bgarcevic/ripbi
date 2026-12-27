@@ -89,7 +89,7 @@ fn explore(
         stdout_is_tty: streams.stdout_is_tty,
         stderr_is_tty: streams.stderr_is_tty,
     };
-    let outcome = ripbi_app::deps::run(
+    let outcome = ripbi_app::deps::run_with_evidence(
         &request(args, cwd),
         &mut CliObserver {
             streams: &mut *streams,
@@ -97,6 +97,9 @@ fn explore(
             progress: Some(&progress),
             quiet: args.quiet,
             verbose: Some(args.verbose),
+        },
+        ripbi_app::deps::EvidenceOptions {
+            sources: args.sources,
         },
     )?;
     let output = &outcome.output;
@@ -115,7 +118,7 @@ fn explore(
             writeln!(streams.err).map_err(ScanError::from)?;
         }
         if args.json {
-            render::json(streams.out, output)?;
+            ripbi_app::deps::json::write_with_evidence(streams.out, output, &outcome.evidence)?;
         } else if args.graph {
             render::graph(streams.out, &palette_out, output).map_err(ScanError::from)?;
         } else if args.plain {
@@ -124,6 +127,9 @@ fn explore(
             render::human(streams.out, &palette_out, output).map_err(ScanError::from)?;
         }
         if human {
+            if let Some(rows) = &outcome.evidence.sources {
+                crate::sources::human(streams.out, rows)?;
+            }
             render::closing(streams.out, &palette_out, output, elapsed).map_err(ScanError::from)?;
         }
         // Impact lists what ripbi sees; a consumer it cannot see is exactly
