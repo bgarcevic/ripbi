@@ -100,7 +100,11 @@ pub fn compare(cwd: &Path, paths: &[PathBuf]) -> Comparison {
             result.pairs.push(Pair {
                 left,
                 right,
-                score: (union > 0).then(|| matched.len() as f64 / union as f64),
+                score: if union == 0 {
+                    None
+                } else {
+                    Some(matched.len() as f64 / union as f64)
+                },
                 matched,
                 union,
             });
